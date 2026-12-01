@@ -25,7 +25,8 @@ test('the engineer agent drops the numbered delivery checklist', () => {
   const lifecycle = fs.readFileSync(path.join(packageRoot, 'corpus/skills/engineer/references/adaptive-lifecycle.md'), 'utf8');
   assert.match(lifecycle, /direct authorization or a matching standing grant/);
   assert.match(lifecycle, /verdict cannot grant trust, broaden a user grant/);
-  assert.match(source, /Before edits, call `ae orient --read --context-version 2` with task and target files/);
+  assert.match(source, /Start with `ae_orient` \(`deliver: true`\) or `ae orient --read --context-version 2 --deliver` with task and target files/);
+  assert.match(source, /Continue AE tasks to completion or a user blocker/);
   assert.match(source, /When blocked, read .*ensure-plan\/SKILL\.md/);
   const planning = fs.readFileSync(path.join(packageRoot, 'corpus/skills/ensure-plan/SKILL.md'), 'utf8');
   assert.match(planning, /checkReadiness.*separately from trust/);

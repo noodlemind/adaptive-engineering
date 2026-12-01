@@ -44,7 +44,7 @@ function parse(argv) {
   if (result.verb === 'export' && (result.host || !result.outputDirectory)) throw new Error('host export requires --output-directory and no --host (portable Agent Plugins package)');
   if (!['list', 'export'].includes(result.verb) && !result.host) throw new Error('Select --host claude-code, codex, cursor, terminal or a legacy copilot target');
   if (result.verb !== 'export' && result.outputDirectory) throw new Error('--output-directory requires host export');
-  result.home ||= harnessGlobalHome();
+  if (!Object.hasOwn(legacy, result.host)) result.home ||= harnessGlobalHome();
   return result;
 }
 
@@ -58,7 +58,8 @@ function runLegacy(options) {
     return { schema: 1, status: 'conflict', exitCode: 1, reason: 'This legacy home is shared by multiple Copilot surfaces. Use ae uninstall only when removing all of them.', capabilities };
   }
   const command = options.verb === 'remove' ? 'uninstall' : lock ? 'upgrade' : 'install';
-  const args = [path.join(packageRoot, 'bin/ae.mjs'), command, '--copilot-home', root, '--ae-home', options.home, '--workspace', options.workspace, '--json',
+  const args = [path.join(packageRoot, 'bin/ae.mjs'), command, '--copilot-home', root, '--workspace', options.workspace, '--json',
+    ...(options.home ? ['--ae-home', options.home] : []),
     ...(command === 'uninstall' ? [] : ['--target', target, ...(target === 'vscode' ? ['--configure-vscode'] : [])]), ...(options.dryRun ? ['--dry-run'] : [])];
   const child = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, ...(target === 'intellij' ? { AE_INTELLIJ_HOME: root } : {}) } });

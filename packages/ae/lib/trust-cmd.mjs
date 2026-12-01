@@ -32,7 +32,7 @@ export async function trustResultOf(argv, ctx = {}) {
     throw usageError(`unknown trust verb: ${verb}`, `one of ${TRUST_VERBS.join(', ')}`);
   }
 
-  if (verb === 'status') return { verb, ...trustStatus({ workspace, copilotHome, home: flags.harnessHome }), checkReadiness: inspectCheckReadiness({ workspace, copilotHome, home: flags.harnessHome }) };
+  if (verb === 'status') return { verb, ...trustStatus({ workspace, copilotHome, home: flags.harnessHome, readOnly: flags.dryRun }), checkReadiness: inspectCheckReadiness({ workspace, copilotHome, home: flags.harnessHome }) };
 
   const before = trustStatus({ workspace, copilotHome, home: flags.harnessHome });
   const after = verb === 'approve'

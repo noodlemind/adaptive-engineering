@@ -269,7 +269,9 @@ test('tool calls use the same CLI and cannot replace startup workspace or inject
   const expected = JSON.parse(direct.stdout);
   assert.equal(actual.slice.layout.boundRoot, expected.slice.layout.boundRoot);
   assert.deepEqual(actual.selection, expected.selection);
-  for (const [name, args] of [['ae_orient', { workspace: os.tmpdir() }], ['ae_get_reference', { reference: '--enforcement=observe' }], ['arbitrary_exec', { command: 'echo unsafe' }]]) {
+  const deliver = await c.request('tools/call', { name: 'ae_orient', arguments: { query: 'hello', deliver: true } }).response;
+  assert.equal(deliver.result.isError, false, JSON.stringify(deliver));
+  for (const [name, args] of [['ae_orient', { workspace: os.tmpdir() }], ['ae_orient', { deliver: true }], ['ae_orient', { query: 'hello', deliver: 'true' }], ['ae_get_reference', { reference: '--enforcement=observe' }], ['arbitrary_exec', { command: 'echo unsafe' }]]) {
     const result = await c.request('tools/call', { name, arguments: args }).response;
     assert.equal(result.error.code, -32602);
   }

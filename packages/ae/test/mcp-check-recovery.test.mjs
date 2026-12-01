@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -78,6 +79,31 @@ for (const existing of [null, '# existing upgraded policy\nversion: 1\nchecks: {
   if (existing !== null) assert.match(fs.readFileSync(f.shared, 'utf8'), /# existing upgraded policy/);
 });
 
+test('the existing MCP connection sees a terminal trust decision on its next bound read', async t => {
+  const f = session(t, 'version: 1\nchecks: {}\n');
+  await f.init();
+  const read = async () => f.data(await f.call('ae_status', { trustOnly: true }));
+  const approve = home => JSON.parse(execFileSync(process.execPath, [path.join(packageRoot, 'bin/ae.mjs'), 'trust', 'approve',
+    '--workspace', f.workspace, '--ae-home', home, '--json', '--no-events'], { cwd: f.workspace, encoding: 'utf8' }));
+  assert.equal((await read()).state, 'untrusted');
+  const original = approve(f.home);
+  assert.equal(original.trusted, true);
+  fs.appendFileSync(f.shared, '# Policy updated after the first approval.\n');
+  const before = await read();
+  assert.equal(before.state, 'stale');
+  assert.notEqual(before.digest, original.approvedDigest);
+  assert.equal(approve(path.join(f.root, 'other-state')).trusted, true);
+  assert.equal((await read()).state, 'stale', 'an approval in a different home does not authorize this session');
+  assert.equal(approve(f.home).trusted, true);
+  const after = await read();
+  assert.equal(after.state, 'trusted');
+  assert.equal(after.approvedDigest, before.digest);
+  assert.deepEqual(after.binding, before.binding);
+  assert.equal(after.binding.workspace, f.workspace);
+  assert.equal(after.binding.home, f.home);
+  assert.equal(after.recovery, null);
+});
+
 test('MCP denies root/argv/trust injection and preserves sources on invalid decisions', async t => {
   const bytes = 'version: 1\nchecks: {}\n', f = session(t, bytes); await f.init();
   for (const [name, args] of [
@@ -85,6 +111,7 @@ test('MCP denies root/argv/trust injection and preserves sources on invalid deci
     ['ae_checks_configure', { decision: {}, workspace: os.tmpdir() }], ['ae_checks_configure', { decision: {}, trust: true }],
     ['ae_checks_configure', { decision: {}, argv: ['trust', 'approve'] }], ['ae_checks_configure', {}],
     ['ae_checks_configure', { decision: [] }], ['ae_trust_approve', {}],
+    ['ae_status', { trustOnly: true, workspace: os.tmpdir() }], ['ae_status', { trustOnly: 'approve' }],
   ]) assert.equal((await f.call(name, args)).error?.code, -32602, JSON.stringify([name, args]));
   for (const decision of [
     { schema: 1, expectedDigest: digest(bytes), checks: { behavior: { command: [process.execPath, 'test/behavior.mjs'] } }, rationale: 'Prepare tests', workspace: f.root },

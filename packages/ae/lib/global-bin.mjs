@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { readLock } from './lock.mjs';
 import { resolveContainedPath } from './sync.mjs';
+import { resolveCopilotRuntime } from './paths.mjs';
 
 const PATH_MARKER = '# harness global bin';
 const PATH_EXPORT = 'export PATH="$HOME/.copilot/bin:$PATH"';
@@ -18,7 +19,7 @@ export function globalHarnessShimPath(copilotHome) {
   return path.join(globalBinDir(copilotHome), 'ae');
 }
 
-function harnessShimSource() {
+function harnessShimSource({ home, skillsHome }) {
   return `#!/usr/bin/env node
 /**
  * Global harness shim — installed by ae install.
@@ -30,8 +31,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const COPILOT_HOME = process.env.COPILOT_HOME || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const bin = path.join(COPILOT_HOME, '.ae-bin', 'bin', 'ae.mjs');
+const installedHome = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const copilotHome = path.resolve(process.env.COPILOT_HOME || installedHome);
+const bin = path.join(copilotHome, '.ae-bin', 'bin', 'ae.mjs');
 
 if (!fs.existsSync(bin)) {
   console.error('[x] E_NO_RUNTIME');
@@ -42,10 +44,15 @@ if (!fs.existsSync(bin)) {
 }
 
 const args = process.argv.slice(2);
+const env = { ...process.env, COPILOT_HOME: copilotHome };
+if (path.relative(installedHome, copilotHome) === '') {
+  if (!env.AE_HOME && !env.HARNESS_HOME) env.AE_HOME = ${JSON.stringify(home)};
+  if (!env.AE_SKILLS_HOME && !env.HARNESS_SKILLS_HOME) env.AE_SKILLS_HOME = ${JSON.stringify(skillsHome)};
+}
 const result = spawnSync(process.execPath, [bin, ...args], {
   stdio: 'inherit',
   cwd: process.cwd(),
-  env: process.env,
+  env,
 });
 process.exit(result.status ?? 1);
 `;
@@ -74,7 +81,8 @@ export function installGlobalHarnessShim(copilotHome, flags, log) {
   }
 
   fs.mkdirSync(path.dirname(shimPath), { recursive: true });
-  fs.writeFileSync(shimPath, harnessShimSource(), 'utf8');
+  const source = harnessShimSource(resolveCopilotRuntime({ ...flags, copilotHome }));
+  fs.writeFileSync(shimPath, source, 'utf8');
   try {
     fs.chmodSync(shimPath, 0o755);
   } catch {
@@ -88,7 +96,7 @@ export function installGlobalHarnessShim(copilotHome, flags, log) {
       const stat = fs.lstatSync(legacy);
       if (stat.isFile() && !stat.isSymbolicLink()
           && /Global harness shim[\s\S]*installed by (?:harness|ae) install/.test(fs.readFileSync(legacy, 'utf8'))) {
-        fs.writeFileSync(legacy, harnessShimSource(), 'utf8');
+        fs.writeFileSync(legacy, source, 'utf8');
         stats.legacyPath = legacy;
       }
     } catch (error) {

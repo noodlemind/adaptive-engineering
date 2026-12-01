@@ -162,15 +162,29 @@ test('policy changes during context assembly invalidate the record', (t) => {
   assert.equal(result.coverage.sourceState, 'changed-or-unavailable');
 });
 
-test('an oversized version two response returns a bounded read barrier', (t) => {
+test('an oversized version two response preserves fresh bound trust in its read barrier', (t) => {
   const f = fixture(t);
-  const facts = collectOrientationFacts({ workspace: f.workspace, copilotHome: f.copilotHome, flags: { contextVersion: 2 }, files: ['a.mjs'] });
-  facts.slice.planGoal = { intent: 'Preserve every accepted constraint', constraints: ['Never discard a constraint. '.repeat(4000)] };
-  const result = buildContextRecord({ workspace: f.workspace, facts });
+  const home = path.join(f.copilotHome, 'ae state');
+  const flags = { contextVersion: 2, home };
+  const compactRead = () => {
+    const facts = collectOrientationFacts({ workspace: f.workspace, copilotHome: f.copilotHome, flags, files: ['a.mjs'] });
+    facts.slice.planGoal = { intent: 'Preserve every accepted constraint', constraints: ['Never discard a constraint. '.repeat(4000)] };
+    return buildContextRecord({ workspace: f.workspace, flags, facts });
+  };
+  const result = compactRead();
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 32768);
   assert.equal(result.coverage.renderBarrier, true);
   assert.equal(result.slice, null);
   assert.match(result.expansion.reason, /read.*plan|task.*contract/i);
+  assert.equal(result.trust.cause, 'never-approved');
+  assert.ok(result.trust.statusCommand.includes(home));
+
+  approveProject({ workspace: f.workspace, copilotHome: f.copilotHome, home });
+  const current = compactRead();
+  assert.equal(current.coverage.renderBarrier, true);
+  assert.equal(current.trust.trusted, true);
+  assert.deepEqual(current.trust.binding, result.trust.binding);
+  assert.equal(current.trust.approvedDigest, result.trust.digest);
 });
 
 test('bare version two expansion restores selected files and accepts the equals spelling', (t) => {

@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { assertNoSymlinkAncestors } from './fs-safe.mjs';
+import { nativeHookCommand } from './hosts/native-hook.mjs';
+import { resolveCopilotRuntime } from './paths.mjs';
 
 const SYNC_TOP_LEVEL = ['skills', 'agents', 'instructions', 'hooks', 'knowledge', 'enterprise'];
 
@@ -80,17 +82,27 @@ export function installedCopilotInstructions(source) {
   return text.replace(REPOSITORY_PROJECT, '\n');
 }
 
-function renderTargetAsset(src, rel, targetRoot) {
+function renderTargetAsset(src, rel, targetRoot, flags) {
   if (rel !== 'hooks/hooks.json') return null;
   const config = JSON.parse(fs.readFileSync(src, 'utf8'));
-  for (const entries of Object.values(config.hooks || {})) {
+  config.version = 1;
+  const { copilotHome, home, skillsHome, bin } = resolveCopilotRuntime({ ...flags, copilotHome: targetRoot });
+  const hookRoot = path.join(copilotHome, 'hooks');
+  const env = {
+    COPILOT_HOME: copilotHome,
+    AE_HOME: home, HARNESS_HOME: home,
+    AE_SKILLS_HOME: skillsHome, HARNESS_SKILLS_HOME: skillsHome,
+    AE_BIN: bin, HARNESS_BIN: bin,
+  };
+  for (const [event, entries] of Object.entries(config.hooks || {})) {
     if (!Array.isArray(entries)) continue;
-    for (const entry of entries) {
-      const commands = Array.isArray(entry.hooks) ? entry.hooks : [entry];
-      for (const command of commands) {
-        if (command?.cwd === 'hooks') command.cwd = path.join(targetRoot, 'hooks');
-      }
-    }
+    // One flat registration works with both Copilot SDK and legacy VS Code.
+    // The shipped groups all apply to the full event, without tool filtering.
+    config.hooks[event] = entries.flatMap(entry => entry.hooks ?? [entry]).map(({ command, cwd, timeout, ...entry }) => {
+      const script = /^node ([\w-]+\.mjs)$/.exec(command)?.[1];
+      if (!script || cwd !== 'hooks') throw new Error(`Unsupported shipped Copilot hook command for ${event}`);
+      return { ...entry, command: nativeHookCommand([process.execPath, path.join(hookRoot, script)]), cwd: hookRoot, ...(timeout && { timeoutSec: timeout }), env };
+    });
   }
   return Buffer.from(`${JSON.stringify(config, null, 2)}\n`, 'utf8');
 }
@@ -187,7 +199,7 @@ export function syncAssetsToTarget(assetsRoot, targetRoot, flags, log) {
       const dest = installTarget(targetRoot, rel);
       const destDir = path.dirname(dest);
       const relPosix = rel.replace(/\\/g, '/');
-      const rendered = renderTargetAsset(src, relPosix, targetRoot);
+      const rendered = renderTargetAsset(src, relPosix, targetRoot, flags);
 
       if (shouldSkipDest(relPosix, flags, fs.existsSync(dest))) {
         stats.skipped++;

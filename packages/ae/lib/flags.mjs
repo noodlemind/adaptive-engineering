@@ -191,6 +191,7 @@ export function parseFlags(argv) {
     else if (a.startsWith('--learning-decision=')) flags.learningDecision = a.slice('--learning-decision='.length);
     else if (a === '--explain') flags.explain = true;
     else if (a === '--read') flags.read = true;
+    else if (a === '--deliver') flags.deliver = true;
     else if (a === '--context-version') flags.contextVersion = parseContextVersion(scan[++i]);
     else if (a.startsWith('--context-version=')) flags.contextVersion = parseContextVersion(a.slice('--context-version='.length));
     else if (a === '--question-kind') flags.questionKind = parseQuestionKind(scan[++i]);

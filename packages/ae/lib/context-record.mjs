@@ -74,12 +74,15 @@ export function buildContextRecord({ workspace, flags = {}, query = '', facts })
   const represented = new Set(evidence.map(item => item.location));
   const omittedNewFile = neighborhood?.inputs?.some(input => input.state === 'new' && !represented.has(input.rel));
   if (!omittedNewFile && Buffer.byteLength(JSON.stringify(record)) <= MAX_RECORD_BYTES) return record;
+  const { state, trusted, cause, digest: currentDigest, approvedDigest, inherited, inheritedFrom, binding, statusCommand, recovery } = facts.slice.trust;
   const barrier = {
     schema: record.schema, contextId: record.contextId, worktree: record.worktree,
     task: record.task, workflow: record.workflow && Buffer.byteLength(JSON.stringify(record.workflow)) > 8192 ? compactPlanWorkflow(record.workflow) : record.workflow, policyDigest: record.policyDigest,
     selection: { queryHash: identity.selection.queryHash, filesHash: digest(JSON.stringify(facts.namedFiles)), fileCount: facts.namedFiles.length },
     sourceState: snapshot.state ? { version: snapshot.state.version, digest: snapshot.state.digest, extractorRevision: snapshot.state.extractorRevision, configDigest: snapshot.state.configDigest } : null,
     evidence: [], slice: null,
+    trust: { state, trusted, cause, digest: currentDigest, approvedDigest, inherited, inheritedFrom, binding, statusCommand,
+      recovery: recovery ? { owner: recovery.owner, kind: recovery.kind } : null },
     checkReadiness: facts.slice.checkReadiness ? { status: facts.slice.checkReadiness.status, ready: facts.slice.checkReadiness.ready, source: facts.slice.checkReadiness.source, sourceDigest: facts.slice.checkReadiness.sourceDigest, message: facts.slice.checkReadiness.message, inspectionCommand: facts.slice.checkReadiness.inspectionCommand, remediation: facts.slice.checkReadiness.remediation } : null,
     coverage: { sourceState: record.coverage.sourceState, validationReason: record.coverage.validationReason, semanticCompleteness: 'unverified', maxBytes: MAX_RECORD_BYTES, renderBarrier: true, evidenceOmitted: paths.length },
     expansion: { command: 'ae orient --read --context-version 2', reason: 'Read the source plan or task contract, then request a smaller explicit file batch. This response contains no partial editing context.' },

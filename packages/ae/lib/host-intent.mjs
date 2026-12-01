@@ -163,6 +163,97 @@ export function inspectHostIntent({ workspace, sessionId, planPath, revision } =
     ...(state === 'accepted' ? { plan: accepted.plan, revision: accepted.revision, disposition: accepted.disposition } : {}) };
 }
 
+export function armHostDelivery({ workspace, sessionId, lastEditAt, eventTimestamp }) {
+  if (!line(sessionId)) return false;
+  const { root, sessionHash } = identity(workspace, sessionId);
+  if (barrier(root, sessionHash)) return false;
+  const observation = current(root, sessionHash);
+  if (observation?.host !== 'copilot') return false;
+  if (eventTimestamp !== undefined && observation.timestamp !== undefined && eventTimestamp < observation.timestamp) return false;
+  const relative = `${ROOT}/delivery/${observation.id}/armed.json`;
+  // Re-orienting an already armed turn preserves its original edit boundary.
+  if (read(root, relative)?.version === 1) return true;
+  const written = writeFileContained(root, relative, JSON.stringify({ version: 1, lastEditAt: lastEditAt ?? null }), { exclusive: true, mode: 0o600 });
+  return Boolean(written) || read(root, relative)?.version === 1;
+}
+
+function withDeliveryFileLock(root, relative, action) {
+  const lockPath = assertNoSymlinkAncestors(root, `${relative}.lock`);
+  if (!lockPath) return null;
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  const lock = acquireFileLock(lockPath);
+  try { return action(); }
+  finally { releaseFileLock(lock); }
+}
+
+export function hostDeliveryReceipt({ workspace, sessionId, lastEditAt, observationId, eventTimestamp }) {
+  if (!line(sessionId)) return null;
+  const { root, sessionHash } = identity(workspace, sessionId);
+  if (barrier(root, sessionHash)) return null;
+  const observation = current(root, sessionHash);
+  if (observation?.host !== 'copilot' || observationId && observation.id !== observationId) return null;
+  if (eventTimestamp !== undefined && observation.timestamp !== undefined && eventTimestamp < observation.timestamp) return null;
+  const relative = `${ROOT}/delivery/${observation.id}`;
+  const start = read(root, `${relative}/armed.json`);
+  if (start?.version !== 1 || start.lastEditAt !== (lastEditAt ?? null)) return null;
+  const claim = stage => {
+    if (!['checks', 'plan', 'start', 'work'].includes(stage) || barrier(root, sessionHash)
+      || current(root, sessionHash)?.id !== observation.id) return false;
+    // One continuation per stage and prompt, including concurrent Stop events.
+    return Boolean(writeFileContained(root, `${relative}/${stage}.json`, '{}\n', { exclusive: true, mode: 0o600 }));
+  };
+  const bindingPath = `${relative}/plan-binding.json`;
+  const binding = () => {
+    const bound = read(root, bindingPath);
+    return bound?.version === 2 && typeof bound.path === 'string' ? bound : null;
+  };
+  return {
+    observationId: observation.id,
+    claim,
+    planPath: binding()?.path || null,
+    bindPlan(planPath, timestamp) {
+      return withDeliveryFileLock(root, bindingPath, () => {
+        if (barrier(root, sessionHash) || current(root, sessionHash)?.id !== observation.id) return false;
+        const prior = binding();
+        if (prior && (!Number.isSafeInteger(timestamp) || !Number.isSafeInteger(prior.timestamp) || timestamp <= prior.timestamp)) return false;
+        return Boolean(writeFileContained(root, bindingPath, JSON.stringify({ version: 2, path: planPath, timestamp }), { mode: 0o600 }));
+      });
+    },
+  };
+}
+
+export function correlateHostDeliveryCall({ workspace, sessionId, lastEditAt, operation, phase, toolCallId, callSignature, eventTimestamp }) {
+  if (!line(sessionId) || !['orient', 'plan-new', 'plan-update'].includes(operation)) return null;
+  const identified = toolCallId !== undefined && toolCallId !== null;
+  const timestamped = Number.isSafeInteger(eventTimestamp) && eventTimestamp >= 0;
+  if (identified ? !line(toolCallId) : !timestamped || typeof callSignature !== 'string' || !callSignature.length || Buffer.byteLength(callSignature) > 1024 * 1024) return null;
+  const { root, sessionHash } = identity(workspace, sessionId);
+  const key = hash(JSON.stringify([operation, identified ? 'id' : 'signature', identified ? toolCallId : callSignature]));
+  const relative = `${ROOT}/delivery-calls/${sessionHash}/${key}.json`;
+  return withDeliveryFileLock(root, relative, () => {
+    const pending = read(root, relative);
+    if (pending && (pending.version !== 1 || !ID.test(pending.observationId || '') || !pending.observationId.startsWith(`${sessionHash.slice(0, 32)}.`)
+      || !Number.isSafeInteger(pending.count) || pending.count < 1 || typeof pending.ambiguous !== 'boolean'
+      || pending.timestamp !== null && (!Number.isSafeInteger(pending.timestamp) || pending.timestamp < 0))) fail('invalid delivery call record');
+    if (phase === 'pre') {
+      const active = hostDeliveryReceipt({ workspace, sessionId, lastEditAt, eventTimestamp });
+      if (!active) return null;
+      // An uncompleted identical call makes host events without separate IDs ambiguous.
+      // Wait for both results to drain instead of guessing their ordering.
+      const next = pending
+        ? { ...pending, count: pending.count + 1, ambiguous: true }
+        : { version: 1, observationId: active.observationId, timestamp: timestamped ? eventTimestamp : null, count: 1, ambiguous: false };
+      if (!Number.isSafeInteger(next.count)) fail('delivery call count exceeds its bound');
+      write(root, relative, next);
+      return null;
+    }
+    if (phase !== 'post' || !pending || timestamped && pending.timestamp !== null && eventTimestamp < pending.timestamp) return null;
+    if (pending.count > 1) write(root, relative, { ...pending, count: pending.count - 1 });
+    else fs.unlinkSync(assertNoSymlinkAncestors(root, relative));
+    return pending.ambiguous ? null : { observationId: pending.observationId, timestamp: pending.timestamp };
+  });
+}
+
 export function validateObservedIntent({ workspace, sessionId, input } = {}) {
   const value = input?.observedIntent;
   if (value === undefined) return null;

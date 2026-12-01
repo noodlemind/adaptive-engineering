@@ -1043,31 +1043,25 @@ test('stale study parents from dead runners are swept; live, foreign and unremov
   const zeroOwner = fs.mkdtempSync(path.join(base, 'aem-study-'));
   fs.writeFileSync(path.join(zeroOwner, 'owner.pid'), '0\n');
   fs.writeFileSync(path.join(stale, 'leftover'), 'x');
-  const swept = sweepStaleStudies(base);
+  const locked = fs.mkdtempSync(path.join(base, `aem-study-${dead}-`));
+  const lockedFile = path.join(locked, 'leftover');
+  fs.writeFileSync(lockedFile, 'x');
+  // Cleanup restores owner access before removing directories. Inject a removal failure only for this stale parent.
+  const realRm = fs.rmSync;
+  const removal = t.mock.method(fs, 'rmSync', function (target, ...rest) {
+    if (target === locked) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return realRm.call(this, target, ...rest);
+  });
+  let swept;
+  try { swept = sweepStaleStudies(base); }
+  finally { removal.mock.restore(); }
   assert.deepEqual(swept.sort(), [stale, legacy].sort(), 'an earlier-format parent is swept when its owner.pid is dead');
   assert.equal(fs.existsSync(stale), false);
   assert.equal(fs.existsSync(live), true);
   assert.equal(fs.existsSync(unnamed), true, 'a folder without an owner PID in its name is never swept');
   assert.equal(fs.existsSync(emptyOwner), true, 'an empty owner.pid is malformed, not a dead owner');
   assert.equal(fs.existsSync(zeroOwner), true, 'PID 0 is not a valid owner');
-  // A stale parent this user cannot remove is skipped instead of aborting the sweep. Root ignores directory permissions,
-  // so there the sub-check is skipped. Permissions are restored before the test ends, ahead of the directory cleanup hook.
-  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
-    const locked = fs.mkdtempSync(path.join(base, `aem-study-${dead}-`));
-    const inner = path.join(locked, 'inner');
-    fs.mkdirSync(inner);
-    fs.writeFileSync(path.join(inner, 'file'), 'x');
-    fs.chmodSync(inner, 0o500);
-    try {
-      let swept2;
-      assert.doesNotThrow(() => { swept2 = sweepStaleStudies(base); });
-      assert.equal(swept2.includes(locked), false, 'an unremovable parent is not reported as swept');
-      assert.equal(fs.existsSync(path.join(inner, 'file')), true);
-    } finally {
-      fs.chmodSync(inner, 0o755);
-      fs.chmodSync(locked, 0o755);
-    }
-  }
+  assert.equal(fs.readFileSync(lockedFile, 'utf8'), 'x', 'an unremovable parent is kept and is not reported as swept');
 });
 
 test('a crash mid-study saves finished attempt records and a partial results file', async t => {

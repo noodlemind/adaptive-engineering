@@ -59,6 +59,16 @@ export function harnessGlobalHome() {
   return runtimeHome();
 }
 
+export function resolveCopilotRuntime(flags = {}) {
+  const copilotHome = resolveCopilotHome(flags.copilotHome);
+  return {
+    copilotHome,
+    home: path.resolve(flags.harnessHome || flags.home || harnessGlobalHome()),
+    skillsHome: path.resolve(flags.skillsHome || process.env.AE_SKILLS_HOME || process.env.HARNESS_SKILLS_HOME || path.join(copilotHome, 'skills')),
+    bin: path.join(copilotHome, '.ae-bin', 'bin', 'ae.mjs'),
+  };
+}
+
 /** Apply --harness-home before any command reads the home. The flag wins over HARNESS_HOME. A repeated flag uses the last path, matching parseFlags. */
 export function applyHarnessHomeFlag(argv, { valueFlags = new Set() } = {}) {
   const scan = argv.slice(0, argv.indexOf('--') === -1 ? argv.length : argv.indexOf('--'));
@@ -70,7 +80,7 @@ export function applyHarnessHomeFlag(argv, { valueFlags = new Set() } = {}) {
     }
     const value = token === '--skills-home' ? scan[++i] : token.slice('--skills-home='.length);
     if (!value || value.startsWith('--') || /[\u0000-\u001f\u007f]/.test(value)) throw Object.assign(new Error('--skills-home requires a directory path'), { code: 'E_USAGE', exit: 2 });
-    process.env.AE_SKILLS_HOME = path.resolve(value);
+    process.env.AE_SKILLS_HOME = process.env.HARNESS_SKILLS_HOME = path.resolve(value);
   }
   let chosen = null;
   const selections = new Map();

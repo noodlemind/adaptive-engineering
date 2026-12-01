@@ -689,7 +689,7 @@ export function checkConfigurationRecoveryControl(tokens, workspace) {
     else if (command === 'plan-update') extra = ['--plan', '--file'];
     else if (command === 'orient') { extra = ['--plan', '--query', '--file', '--context-version', '--intent-page', '--intent-page-size']; repeatable = ['--file']; }
     else return null;
-    const values = boundedControlFlags(args, start, extra, { repeatable });
+    const values = boundedControlFlags(args, start, extra, { repeatable, additionalBoolean: command === 'orient' ? ['--deliver'] : [] });
     if (!selectedControlRoots(values, workspace)) return null;
     if (['plan-new', 'plan-update'].includes(command) && values.get('--file') !== '-') return null;
     if (command === 'plan-update' && !values.has('--plan')) return null;

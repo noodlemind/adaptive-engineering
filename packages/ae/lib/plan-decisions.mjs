@@ -14,6 +14,7 @@ import { currentSkillActivation } from './skill-provenance.mjs';
 import { inspectHostIntent } from './host-intent.mjs';
 
 export const PLAN_ACTIONS = Object.freeze(['start', 'amend', 'progress', 'finding', 'gap', 'complete']);
+export const MAX_PLAN_TASKS_PER_PHASE = 1000;
 export const planRevision = text => createHash('sha256').update(text).digest('hex');
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -50,7 +51,7 @@ export function renderPlanPhases(phases) {
   if (!Array.isArray(phases) || !phases.length || phases.length > 100) fail('phases must be a bounded nonempty list');
   return phases.map((phase, i) => {
     fields(phase, ['title', 'tasks'], 'phase');
-    if (!Array.isArray(phase.tasks) || !phase.tasks.length || phase.tasks.length > 1000) fail('phase tasks must be a bounded nonempty list');
+    if (!Array.isArray(phase.tasks) || !phase.tasks.length || phase.tasks.length > MAX_PLAN_TASKS_PER_PHASE) fail('phase tasks must be a bounded nonempty list');
     return `### Phase ${i + 1}: ${text(phase.title, 'phase title')}\n\n${phase.tasks.map((task, j) => `- [ ] **P${i + 1}T${j + 1}** ${text(task, 'task')} <!-- phase:${i + 1} -->`).join('\n')}`;
   }).join('\n\n');
 }

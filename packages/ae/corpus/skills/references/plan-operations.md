@@ -20,6 +20,8 @@ ae plan-new --file - --json
 
 Use `ae plan-new --file - --json` and pipe the creation JSON. `scope` is an array of repo-relative paths; Harness writes one path per line under `## Impacted Files`. A creation decision has version 1, format `full|short`, and a goal. Supply acceptance text, constraints, scope paths, the inspected named check, and selected intent-source paths. Copy the delivery classifier's `playbook` into this JSON. `ae plan-new --classification` validates the legacy flag form and cannot be combined with `--file`. Optional full-plan fields include type, slug, title, risk, outputs, authored notes, phases, and `skillsUsed`. Record only skills actually loaded. Primitive maintenance requires `create-primitive`; its declaration does not replace the successful skill read recorded for the session. Omit slug to let Harness derive it. Use open or needs-info status for an unlocked capture; such a draft can omit a check. Missing proof remains explicit.
 
+For an executable full delivery, author `phases` with tasks that cover implementation and proof for every acceptance criterion. For a standard project plan with no authored phases, Harness derives one default task per criterion. Amend that breakdown if the task needs more detail before starting implementation. Track execution with progress decisions against the saved AE task IDs. Use editor Todos only to display progress. Continue from the next saved AE task through completion or a blocker that requires the user.
+
 ```json
 {
   "version": 1,

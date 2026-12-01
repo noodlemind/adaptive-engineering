@@ -185,16 +185,27 @@ test('unreadable stores and competing authority require inspection without an ap
   });
 });
 
-test('bound recovery approves the selected workspace and homes from another cwd', t => {
+test('bound trust recheck observes approval in the selected workspace and homes from another cwd', t => {
   const s = fixture(t), other = path.join(s.root, 'other'); fs.mkdirSync(other);
   const result = trustStatus(s);
   assert.deepEqual(result.binding, { workspace: s.workspace, home: s.home, copilotHome: s.copilotHome, store: path.join(s.home, 'trust.yaml') });
   assert.equal(result.recovery.owner, 'person');
   const command = result.recovery.command;
   assert.deepEqual(command, [fs.realpathSync(process.execPath), bin, 'trust', 'approve', '--workspace', s.workspace, '--ae-home', s.home, '--copilot-home', s.copilotHome, '--json']);
+  const statusCommand = result.statusCommand;
+  assert.deepEqual(statusCommand, [fs.realpathSync(process.execPath), bin, 'trust', 'status', '--workspace', s.workspace, '--ae-home', s.home, '--copilot-home', s.copilotHome, '--dry-run', '--no-events', '--json']);
+  const recheck = () => {
+    const status = spawnSync(statusCommand[0], statusCommand.slice(1), { cwd: other, encoding: 'utf8' });
+    assert.equal(status.status, 0, status.stderr);
+    return JSON.parse(status.stdout);
+  };
+  assert.equal(recheck().cause, 'never-approved');
   const approved = spawnSync(command[0], [...command.slice(1), '--no-events'], { cwd: other, encoding: 'utf8' });
   assert.equal(approved.status, 0, approved.stderr);
-  assert.equal(trustStatus(s).trusted, true);
+  const current = recheck();
+  assert.equal(current.trusted, true);
+  assert.deepEqual(current.binding, result.binding);
+  assert.equal(current.approvedDigest, current.digest);
   assert.equal(trustStatus({ ...s, workspace: other }).trusted, false);
 });
 
@@ -209,6 +220,7 @@ test('a legacy split store and authority binding requires reconciliation', t => 
   try { selectedHome = harnessGlobalHome(); } finally { for (const [key, value] of Object.entries(before)) if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   assert.equal(status.binding.home, selectedHome);
   assert.equal(status.binding.store, path.join(s.copilotHome, 'trust.yaml'));
+  assert.equal(status.statusCommand, null);
   assert.equal(status.recovery.owner, 'engineer');
   assert.equal(status.recovery.kind, 'select-binding'); assert.equal(status.recovery.command, null);
 });
@@ -263,7 +275,12 @@ test('read-only diagnosis reads legacy approvals without migrating the store', t
   const file = trustStorePath(s), legacy = path.join(s.copilotHome, 'harness', 'trust.yaml');
   fs.mkdirSync(path.dirname(legacy), { recursive: true }); fs.renameSync(file, legacy);
   const before = fs.readFileSync(legacy);
-  assert.equal(trustStatus({ ...s, readOnly: true }).trusted, true);
+  const diagnosis = trustStatus({ ...s, readOnly: true });
+  assert.equal(diagnosis.trusted, true);
+  const [executable, ...argv] = diagnosis.statusCommand;
+  const result = spawnSync(executable, argv, { cwd: s.root, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).trusted, true);
   assert.equal(fs.existsSync(file), false);
   assert.deepEqual(fs.readFileSync(legacy), before);
 });
@@ -330,6 +347,16 @@ test('unapproved matching primary exposes its own bound person handoff', t => {
   assert.equal(result.primary.recovery.owner, 'person');
   assert.ok(result.primary.recovery.command.includes(s.workspace));
   assert.deepEqual(result.recovery.afterInspection, result.primary.recovery);
+  const [node, ...argv] = result.statusCommand;
+  assert.ok(argv.includes(child.workspace));
+  const approved = run(['trust', 'approve'], s);
+  assert.equal(approved.status, 0, approved.stderr);
+  const recheck = spawnSync(node, argv, { cwd: s.root, encoding: 'utf8' });
+  assert.equal(recheck.status, 0, recheck.stderr);
+  const current = JSON.parse(recheck.stdout);
+  assert.deepEqual(current.binding, result.binding);
+  assert.equal(current.trusted, true);
+  assert.equal(current.cause, 'inherited');
 });
 
 test('recovery formatting renders Windows PowerShell invocation and escapes apostrophes', () => {

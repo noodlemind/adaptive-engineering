@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { harnessGlobalHome, resolveCopilotHome, resolveVSCodeSettingsPaths } from './paths.mjs';
+import { resolveCopilotHome, resolveCopilotRuntime, resolveVSCodeSettingsPaths } from './paths.mjs';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
 import { EXIT } from './style.mjs';
 
@@ -126,27 +126,58 @@ function readConfiguration(full) {
 
 const serverHash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+function canonical(value) {
+  if (typeof value !== 'string' || !value) return null;
+  const full = path.resolve(value.replace(/^~(?=[/\\]|$)/, os.homedir()));
+  return process.platform === 'win32' ? full.toLowerCase() : full;
+}
+
+function readOptionalConfiguration(full) {
+  try { return readConfiguration(full).data; } catch { return null; }
+}
+
+function ownedVSCodeBinding(settingsPath, copilotHome) {
+  const profile = path.dirname(settingsPath);
+  const receipt = readOptionalConfiguration(path.join(profile, 'mcp.ae-lock.json'));
+  const server = readOptionalConfiguration(path.join(profile, 'mcp.json'))?.servers?.ae;
+  if (receipt?.version !== 1 || receipt.server !== 'ae' || !server || receipt.sha256 !== serverHash(server)
+    || server.type !== 'stdio' || server.cwd !== '${workspaceFolder}' || typeof server.command !== 'string' || !path.isAbsolute(server.command)
+    || !Array.isArray(server.args) || server.args.length !== 11) return null;
+  const [bin, command, verb, workspaceFlag, workspace, homeFlag, home, copilotFlag, selected, skillsFlag, skillsHome] = server.args;
+  if (command !== 'mcp' || verb !== 'serve' || workspaceFlag !== '--workspace' || workspace !== '${workspaceFolder}'
+    || homeFlag !== '--ae-home' || copilotFlag !== '--copilot-home' || skillsFlag !== '--skills-home'
+    || ![bin, home, selected, skillsHome].every(value => typeof value === 'string' && path.isAbsolute(value))
+    || canonical(bin) !== canonical(path.join(copilotHome, '.ae-bin', 'bin', 'ae.mjs')) || canonical(selected) !== canonical(copilotHome)) return null;
+  return { home, skillsHome };
+}
+
 export function configuredVSCodeSettingsPaths({ copilotHome } = {}) {
   const home = resolveCopilotHome(copilotHome);
-  const canonical = value => {
-    if (typeof value !== 'string' || !value) return null;
-    const full = path.resolve(value.replace(/^~(?=[/\\]|$)/, os.homedir()));
-    return process.platform === 'win32' ? full.toLowerCase() : full;
-  };
-  const read = full => { try { return readConfiguration(full).data; } catch { return null; } };
   return resolveVSCodeSettingsPaths().filter(settingsPath => {
-    const settings = read(settingsPath);
+    const settings = readOptionalConfiguration(settingsPath);
     if (Object.entries(LOCATION_KEYS).some(([key, directory]) => {
       const locations = settings?.[key];
       const enabled = Array.isArray(locations) ? locations : locations && typeof locations === 'object' ? Object.keys(locations).filter(key => locations[key] === true) : [];
       return enabled.some(location => canonical(location) === canonical(path.join(home, directory)));
     })) return true;
-    const receipt = read(path.join(path.dirname(settingsPath), 'mcp.ae-lock.json'));
-    const server = read(path.join(path.dirname(settingsPath), 'mcp.json'))?.servers?.ae;
-    return receipt?.version === 1 && receipt.server === 'ae' && server && receipt.sha256 === serverHash(server)
-      && Array.isArray(server.args) && canonical(server.args[0]) === canonical(path.join(home, '.ae-bin', 'bin', 'ae.mjs'))
-      && canonical(server.args[server.args.indexOf('--copilot-home') + 1]) === canonical(home);
+    return Boolean(ownedVSCodeBinding(settingsPath, home));
   });
+}
+
+export function preserveVSCodeHomes(flags, copilotHome, settingsPaths = resolveVSCodeSettingsPaths()) {
+  const selectHome = !(flags.harnessHome || flags.home || process.env.AE_HOME || process.env.HARNESS_HOME);
+  const selectSkills = !(flags.skillsHome || process.env.AE_SKILLS_HOME || process.env.HARNESS_SKILLS_HOME);
+  if (!selectHome && !selectSkills) return;
+  const bindings = settingsPaths.map(file => ownedVSCodeBinding(file, copilotHome)).filter(Boolean);
+  const select = (key, option) => {
+    const values = new Map(bindings.map(binding => [canonical(binding[key]), binding[key]]));
+    if (values.size > 1) throw Object.assign(new Error(`Owned VS Code profiles use different ${option} values. Choose ${option} explicitly to upgrade them together.`), {
+      code: 'E_VSCODE_SETTINGS', exit: EXIT.syncConflict,
+    });
+    return values.values().next().value;
+  };
+  if (selectHome) flags.harnessHome = select('home', '--ae-home');
+  if (selectSkills) flags.skillsHome = select('skillsHome', '--skills-home');
 }
 
 export function configureVSCodeSettings(flags, log, { settingsPaths = resolveVSCodeSettingsPaths() } = {}) {
@@ -155,12 +186,11 @@ export function configureVSCodeSettings(flags, log, { settingsPaths = resolveVSC
     code: 'E_VSCODE_SETTINGS', exit: EXIT.syncConflict,
     hint: 'Inspect the reported settings or MCP configuration and restore a readable regular JSONC object, then retry ae install --target vscode --configure-vscode with the same --copilot-home. Authored settings and conflicting MCP servers are not replaced.',
   });
-  const copilotHome = resolveCopilotHome(flags.copilotHome);
+  const { copilotHome, home, skillsHome, bin } = resolveCopilotRuntime(flags);
   const server = {
     type: 'stdio', command: process.execPath, cwd: '${workspaceFolder}',
-    args: [path.join(copilotHome, '.ae-bin', 'bin', 'ae.mjs'), 'mcp', 'serve', '--workspace', '${workspaceFolder}',
-      '--ae-home', path.resolve(flags.harnessHome || flags.home || harnessGlobalHome()), '--copilot-home', copilotHome,
-      '--skills-home', path.resolve(flags.skillsHome || process.env.AE_SKILLS_HOME || process.env.HARNESS_SKILLS_HOME || path.join(copilotHome, 'skills'))],
+    args: [bin, 'mcp', 'serve', '--workspace', '${workspaceFolder}',
+      '--ae-home', home, '--copilot-home', copilotHome, '--skills-home', skillsHome],
   };
   const read = full => {
     try {

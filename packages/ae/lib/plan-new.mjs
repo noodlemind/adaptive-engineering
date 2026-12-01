@@ -18,7 +18,7 @@ import { parseImpactedFiles } from './plan-scope.mjs';
 import { emptySnapshot, routeWorkspace } from './route.mjs';
 import { shortPlanDocument } from './plan-record.mjs';
 import { bindLockedIntentSources, lockIntentSources } from './intent-sources.mjs';
-import { planRevision, scopePaths, applyPlanNotes, renderPlanPhases, planState, planWorkflow } from './plan-decisions.mjs';
+import { planRevision, scopePaths, applyPlanNotes, renderPlanPhases, planState, planWorkflow, MAX_PLAN_TASKS_PER_PHASE } from './plan-decisions.mjs';
 import { readBoundedInput, readFileNoFollow, writeFileContainedExclusive } from './fs-safe.mjs';
 import { locateVerification } from './verification-location.mjs';
 import { authorizeDomainPlan, authorizeProjectPlan, validateDomainContext, domainPlanPath } from './domain-context.mjs';
@@ -205,6 +205,13 @@ export function buildPlanSkeleton({
 
   const impactedLines = domainParent ? 'The coordinator grants no product file edits.' : impactedList.length ? impactedList.map((f) => `- \`${f}\``).join('\n') : '- `TODO: add the files this plan will change`';
   const acLines = acs.map((ac) => `- [ ] **${ac.id}** ${ac.text}`).join('\n');
+  // Domain creation replays reserved plan digests by rendering the original decision again.
+  const defaultTasks = (domainParent || domainChild ? acs.slice(0, 1) : acs)
+    .map(ac => ac.text.replace(/[\r\n]+/g, ' '));
+  const defaultPhases = [];
+  for (let start = 0; start < defaultTasks.length; start += MAX_PLAN_TASKS_PER_PHASE) {
+    defaultPhases.push({ title: 'Implementation', tasks: defaultTasks.slice(start, start + MAX_PLAN_TASKS_PER_PHASE) });
+  }
 
   let content = `---
 ${YAML.stringify(frontmatter, { lineWidth: 0 })}---
@@ -238,7 +245,7 @@ Pending implementation reasoning.
 
 ## Plan
 
-${renderPlanPhases(phases || [{ title: 'Implementation', tasks: [acs[0].text.replace(/[\r\n]+/g, ' ')] }])}
+${renderPlanPhases(phases || defaultPhases)}
 
 ## Research Notes
 

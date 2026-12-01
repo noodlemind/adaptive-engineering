@@ -4,6 +4,7 @@ import { readPolicySource } from './lib/policy-snapshot.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { validateEvidenceBinding, callProofAuthority } from './lib/proof-authority.mjs';
 import { writeHookEvent } from './lib/events.mjs';
 import { stopBlockOutput } from './lib/hook-output.mjs';
@@ -11,6 +12,7 @@ import { loadHookPolicy } from './lib/policy.mjs';
 import { writeSessionState } from './lib/session-state.mjs';
 import { resolveHookWorkspace } from './lib/tool-payload.mjs';
 import { nodeAuthority } from './lib/authority-bin.mjs';
+import { runtimeCopilotHome, runtimeHome } from './lib/runtime-identity.mjs';
 
 const startedAt = Date.now();
 // Leave five seconds for hook startup/output within the configured 90-second deadline.
@@ -79,17 +81,6 @@ function allow(reason) {
   process.exit(0);
 }
 
-if (!fs.existsSync(sessionPath)) {
-  output({ continue: true });
-  process.exit(0);
-}
-
-try {
-  session = JSON.parse(readPolicySource(sessionPath)?.toString('utf8') || 'null');
-} catch {
-  deny('session is unreadable');
-}
-
 function refreshVerification(current) {
   const node = nodeAuthority();
   if (!node) return current;
@@ -110,7 +101,37 @@ function refreshVerification(current) {
   }
 }
 
-if (!session || typeof session !== 'object') deny('session is unreadable');
+if (fs.existsSync(sessionPath)) {
+  try { session = JSON.parse(readPolicySource(sessionPath)?.toString('utf8') || 'null'); }
+  catch { deny('session is unreadable'); }
+  if (!session || typeof session !== 'object' || Array.isArray(session)) deny('session is unreadable');
+}
+const sessionId = input.session_id || input.sessionId;
+const stopReason = input.stop_reason || input.stopReason;
+if (policy.enforcement === 'enforce' && sessionId && (!stopReason || stopReason === 'end_turn')) {
+  let continuation;
+  try {
+    const node = nodeAuthority();
+    if (node) {
+      const { preEditDeliveryContinuation } = await import(pathToFileURL(path.resolve(path.dirname(node.args[0]), '../lib/host-delivery.mjs')).href);
+      continuation = preEditDeliveryContinuation({ workspace, sessionId, session: session || {}, home: runtimeHome(), copilotHome: runtimeCopilotHome() });
+    }
+  } catch (error) {
+    console.error(`[harness hook] Deliver continuation unavailable: ${error.message}`);
+  }
+  if (continuation?.reason) {
+    event({ decision: 'block', result: 'fail', blockedReason: continuation.reason });
+    output(stopBlockOutput(continuation.reason));
+    process.exit(0);
+  }
+  if (continuation && session?.lastEditAt && session.lastCompletedEditAt === session.lastEditAt) {
+    allow('Earlier governed work was completed. No new mutation requires verification for this request.');
+  }
+}
+if (!session) {
+  output({ continue: true });
+  process.exit(0);
+}
 if (!session.lastEditAt) allow('No successful governed mutation requires verification.');
 const lastEditAt = Date.parse(session.lastEditAt);
 if (!Number.isFinite(lastEditAt)) deny('last edit timestamp is missing or invalid');

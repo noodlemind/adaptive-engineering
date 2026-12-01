@@ -30,7 +30,7 @@ import { selectIntent, intentSourcesCheck } from './intent-sources.mjs';
 import { runGate, publishGateSession } from './gate.mjs';
 import { prepareNextTool } from './prepare.mjs';
 import { runIndexKnowledge } from './index-knowledge.mjs';
-import { configuredVSCodeSettingsPaths, configureVSCodeSettings } from './vscode-settings.mjs';
+import { configuredVSCodeSettingsPaths, configureVSCodeSettings, preserveVSCodeHomes } from './vscode-settings.mjs';
 import { parseQueryFromArgv } from './argv.mjs';
 import { readEvents, summarizeEvents, writeEvent } from './events.mjs';
 import { usageFields } from './token-meter.mjs';
@@ -188,7 +188,10 @@ export async function cmdInstallOrUpgrade(command, argv) {
   const configuredProfiles = copilotSelected && command === 'upgrade' && !flags.configureVsCode ? configuredVSCodeSettingsPaths({ copilotHome }) : [];
   const refreshVSCode = copilotSelected && (flags.configureVsCode || configuredProfiles.length > 0);
   const vscodeOptions = flags.configureVsCode ? {} : { settingsPaths: configuredProfiles };
-  if (refreshVSCode) configureVSCodeSettings({ ...flags, dryRun: true }, () => {}, vscodeOptions);
+  if (refreshVSCode) {
+    if (command === 'upgrade') preserveVSCodeHomes(flags, copilotHome, vscodeOptions.settingsPaths);
+    configureVSCodeSettings({ ...flags, dryRun: true }, () => {}, vscodeOptions);
+  }
   // Validate every selected path before deduplicating physical home ownership.
   for (const target of flags.targets) {
     const home = target === 'intellij' ? intellijHome : copilotHome;
@@ -867,6 +870,9 @@ export async function computeOrientResult(argv) {
   const copilotHome = resolveCopilotHome(flags.copilotHome);
   const query = parseQueryFromArgv(argv, flags);
   let graphPreparation;
+  if (flags.deliver && (!flags.read || flags.contextVersion !== 2 || !query.trim())) {
+    throw Object.assign(new Error('--deliver requires --read --context-version 2 and a task query'), { code: 'E_USAGE', exit: 2 });
+  }
   if (flags.questionKind) {
     if (!flags.read || flags.contextVersion !== 2) throw Object.assign(new Error('--question-kind requires --read --context-version 2'), { code: 'E_USAGE', exit: 2 });
     if (['dependency-path', 'change-impact'].includes(flags.questionKind)) {
