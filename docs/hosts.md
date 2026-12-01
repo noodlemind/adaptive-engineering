@@ -78,6 +78,10 @@ ae doctor --target vscode       # health of the installed surface
 
 `ae host setup --host copilot-vscode` (or `copilot-cli`, `copilot-intellij`) runs the same installer. IntelliJ customizations can be healthy while native lifecycle hooks are unavailable, so edits there are not gated.
 
+The installer writes one flat Copilot hook bundle under the selected `COPILOT_HOME/hooks`. Both VS Code session targets can use this format. The Copilot harness discovers its user hooks from `COPILOT_HOME` or `~/.copilot`; `chat.hookFilesLocations` is for the legacy Local harness. If you selected a custom Copilot home, make that same home available to the session's execution host. The hook launcher and workspace-bound MCP server use the Node executable selected during setup. If Node moves, rerun `ae upgrade` from the intended Node installation using the same home overrides.
+
+`ae doctor --target vscode` checks installed assets and exercises hook scripts in a fixture. In the actual Copilot session, check the Session Target and look for AE under **Chat: Open Customizations → Hooks / MCP Servers**. Confirm that an AE tool runs against the checkout shown in the session. Follow the [VS Code delivery qualification](reference/vscode-delivery-qualification.md) for the full check.
+
 ## Details
 
 ### Setup guarantees
@@ -137,18 +141,23 @@ Existing trust, native skill-read evidence, review and proof requirements still
 apply. MCP guards routed AE operations, not unrelated host tools.
 
 `ae_checks_list` reports the bound workspace's selected check source and digest.
+`ae_status` with `trustOnly: true` reads current project trust for that same
+checkout and AE state directory. After terminal approval, the Engineer rechecks
+that binding before it resumes the plan.
 `ae_checks_configure` forwards the bounded configuration decision without
 executing its commands or granting trust, so MCP delivery has the same recovery
 path as the CLI.
 
 `ae install --configure-vscode` also configures this server in the VS Code user
-profile. Each startup resolves `${workspaceFolder}` and keeps that checkout
-bound for the server's lifetime. Reconnect in the opened worktree instead of
-reusing a server bound to the primary checkout. Setup preserves other servers
-and approval settings; native MCP trust remains a host decision. Authored
-configuration conflicts are reported before installation writes.
-`ae upgrade` refreshes profiles already configured for the selected AE home;
-use `--configure-vscode` to configure previously unconfigured profiles.
+profile. The Copilot harness can receive the eligible profile definition by editor
+forwarding. With the server available, startup resolves `${workspaceFolder}` and
+keeps that checkout bound for the server's lifetime. Reconnect in the opened
+worktree to bind its root. Setup preserves other servers and approval settings.
+Native MCP trust remains a host decision. Authored configuration conflicts are
+reported before installation writes.
+`ae upgrade` refreshes profiles already configured for the selected Copilot home.
+When the owned profiles agree, a bare upgrade reuses their AE and skills homes.
+Use `--configure-vscode` to configure previously unconfigured profiles.
 
 Plan tools advertise action-specific decision schemas. Orient, status and plan
 operations return a shared `workflow` containing the current plan revision and

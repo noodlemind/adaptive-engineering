@@ -698,6 +698,7 @@ registerCommand({
             { name: '--explain', type: 'boolean', description: 'decompose learning ranking (deterministic)', required: false, default: false, tui: 'verb' },
       { name: '--file', type: 'string', valueName: 'path', description: 'one file to place in the change neighborhood (repeatable)', required: false, default: null, tui: 'prompt' },
       { name: '--read', type: 'boolean', description: 'print the bounded session slice and write no context pack', required: false, default: false, tui: 'cli-only' },
+      { name: '--deliver', type: 'boolean', description: 'track the current observed Copilot request as active delivery; requires --read --context-version 2', required: false, default: false, tui: 'cli-only' },
       { name: '--context-version', type: 'number', valueName: '1|2', description: 'select legacy facts or source-bound context evidence', required: false, default: 1, tui: 'cli-only' },
       { name: '--question-kind', type: 'string', valueName: 'kind', description: 'explicit lookup, dependency-path, change-impact or prior-lesson packet; requires --read --context-version 2', required: false, default: null, tui: 'cli-only' },
     ],

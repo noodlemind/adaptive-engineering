@@ -15,10 +15,11 @@ import { syncSessionIdentity } from './lib/session-state.mjs';
 import { skillActivationSourceCurrent } from './lib/skill-activation.mjs';
 import { preToolDenyOutput } from './lib/hook-output.mjs';
 import { inspectHostIntent } from './lib/host-intent.mjs';
-import { loadHookPolicy, projectTrustIsCurrent } from './lib/policy.mjs';
+import { loadHookPolicy, inspectProjectTrust } from './lib/policy.mjs';
 import { checkConfigurationRecoveryControl, harnessControlCommand, isPersonalWritePath, isPrimitivePath, normalizeToolPayload, planUsesCreatePrimitive, unwrapShellSegments } from './lib/tool-payload.mjs';
 import { parseImpactedText } from './lib/impacted-files.mjs';
 import { decisionInputStaging, decisionInputTarget } from './lib/decision-staging.mjs';
+import { observeDeliveryTool } from './lib/delivery-action.mjs';
 
 const startedAt = Date.now();
 let payload = {};
@@ -394,6 +395,7 @@ if (normalized.command) {
     }
 }
 if (!normalized.mutation) {
+  await observeDeliveryTool(payload, normalized, 'pre');
   output({ continue: true });
   process.exit(0);
 }
@@ -487,16 +489,15 @@ if (opaque) {
   if (!Object.hasOwn(session, 'gatedChecksDigest') || session.gatedChecksDigest !== configuredChecksDigest(normalized.workspace)) {
     deny('unbound-terminal-command', 'Opaque execution needs a frozen current check manifest; next: rerun ae gate, then use the exact required check command', 'invalid');
   }
-  if (!projectTrustIsCurrent(normalized.workspace)) {
-    deny('untrusted-terminal-command', 'Project checks are not currently approved; next: request explicit project trust approval, then rerun ae gate and use ae verify', 'invalid');
-  }
+  const trust = inspectProjectTrust(normalized.workspace);
+  if (!trust.trusted) deny(trust.code, `${trust.message} Recheck trust in this checkout and AE home using the bound statusCommand from AE orientation. Once trust is current, refresh the gate and use ae verify.`, 'invalid');
   const required = new Set(requiredChecks(planText));
   const commands = Array.isArray(session.gatedCheckCommands) ? session.gatedCheckCommands : [];
   const admitted = normalized.terminalEffects.opaqueInvocations.every(actual => commands.some(({ name, argv }) =>
     required.has(name) && Array.isArray(argv) && actual.length === argv.length && actual.every((part, index) => part === argv[index])
   ));
   if (!admitted) {
-    deny('unclassified-terminal-command', 'Executable effects are unknown and the invocation is not an exact required named check; next: declare and approve the check, rerun ae gate, then use ae verify', 'invalid');
+    deny('unclassified-terminal-command', 'Executable effects are unknown and the invocation is not an exact required named check. Use ae verify for the accepted checks. If delivery needs a new check, prepare it and inspect the resulting trust status.', 'invalid');
   }
 }
 const planRecord = readPlanRecord(planText);

@@ -12,8 +12,8 @@ const DEFAULT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TEXT = { type: 'string', minLength: 1, maxLength: 4096 };
 const DECISION = { type: 'object' };
 const DEFINITIONS = [
-  { name: 'ae_orient', command: 'orient', description: 'Read current AE context for the startup-bound workspace. Does not establish skill activation.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 } }, read: true },
-  { name: 'ae_status', command: 'status', description: 'Read AE installation and workspace status.', properties: {}, read: true },
+  { name: 'ae_orient', command: 'orient', description: 'Read AE context for the startup-bound workspace. Set deliver for implementation and specify plan when resuming a known plan. Does not establish skill activation.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 }, deliver: { type: 'boolean' }, plan: TEXT }, read: true },
+  { name: 'ae_status', command: 'status', description: 'Read AE installation status. Set trustOnly to recheck current trust for this server’s checkout and state directory, including after terminal approval.', properties: { trustOnly: { type: 'boolean' } }, read: true },
   { name: 'ae_checks_list', command: 'checks', verb: 'list', description: 'Inspect named checks and the exact source digest for the startup-bound workspace without running commands.', properties: {}, read: true },
   { name: 'ae_checks_configure', command: 'checks', verb: 'configure', description: 'Prepare digest-bound named checks in the selected project configuration. Does not execute checks or approve trust; a person reviews the resulting commands before approval.', properties: { decision: DECISION }, required: ['decision'] },
   { name: 'ae_get_reference', command: 'get', description: 'Read a reference from the selected AE corpus. Not a substitute for required native skill activation.', properties: { reference: TEXT }, required: ['reference'], read: true },
@@ -43,8 +43,10 @@ function validateArguments(definition, args) {
     const type = definition.properties[key].type;
     if (type === 'string' && (typeof value !== 'string' || !value.trim() || value.length > 4096 || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value))) throw invalid(`Invalid string argument: ${key}`);
     if (type === 'object' && !object(value)) throw invalid(`Invalid decision object: ${key}`);
+    if (type === 'boolean' && typeof value !== 'boolean') throw invalid(`Invalid boolean argument: ${key}`);
     if (type === 'array' && (!Array.isArray(value) || value.length > 64 || value.some(item => typeof item !== 'string' || !item.trim() || item.length > 4096 || item.startsWith('-') || /[\u0000-\u001f\u007f]/.test(item)))) throw invalid(`Invalid file list: ${key}`);
   }
+  if (definition.command === 'orient' && args.deliver && !args.query) throw invalid('Deliver orientation requires a task query');
   if (definition.command === 'plan-update' && args.decision.action !== 'convert') {
     try { validatePlanDecision(args.decision); }
     catch (error) { throw invalid(error.message); }
@@ -52,10 +54,13 @@ function validateArguments(definition, args) {
 }
 
 function invocation(definition, args) {
+  if (definition.command === 'status' && args.trustOnly) return { argv: ['trust', 'status', '--dry-run'], stdin: '' };
   const argv = [definition.command];
   if (definition.verb) argv.push(definition.verb);
   if (definition.command === 'orient') {
     argv.push('--read', '--context-version', '2');
+    if (args.deliver) argv.push('--deliver');
+    if (args.plan) argv.push('--plan', args.plan);
     if (args.query) argv.push('--query', args.query);
     for (const file of args.files || []) argv.push('--file', file);
   } else if (definition.command === 'get') argv.push('--reference', args.reference);
@@ -114,8 +119,8 @@ export function startMcpServer({ workspace = process.cwd(), home, corpusHome, sk
     request.argv.push('--json', '--no-events', '--workspace', workspace);
     if (home) request.argv.push('--ae-home', path.resolve(home));
     if (corpusHome) request.argv.push('--copilot-home', path.resolve(corpusHome));
-    const env = { ...process.env, HARNESS_HOST: 'mcp' };
-    if (skillsHome) env.AE_SKILLS_HOME = path.resolve(skillsHome);
+    const env = { ...process.env, AE_HOST: 'mcp', HARNESS_HOST: 'mcp' };
+    if (skillsHome) env.AE_SKILLS_HOME = env.HARNESS_SKILLS_HOME = path.resolve(skillsHome);
     const child = spawn(process.execPath, [bin, ...request.argv], { cwd: workspace, env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const state = { child, cancellation: null };

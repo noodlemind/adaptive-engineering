@@ -348,6 +348,32 @@ test('cmdPlanNew requires a configured check and an explicit choice when several
   fs.rmSync(ws, { recursive: true, force: true });
 });
 
+test('full plan creation without authored phases preserves every acceptance criterion in default tasks', () => {
+  const ws = workspace();
+  const acceptance = ['Normal input succeeds.', 'Invalid input returns an error.', 'Retry preserves state.'];
+  fs.writeFileSync(path.join(ws, 'decision.json'), JSON.stringify({
+    version: 1, format: 'full', goal: 'Preserve parser behavior', acceptance,
+    scope: ['src/parser.js'], check: 'unit-tests',
+  }));
+
+  const result = harness(ws, ['plan-new', '--file', 'decision.json', '--json']);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const created = JSON.parse(result.stdout);
+  assert.deepEqual(created.planState, { phases: 1, tasks: acceptance.length, completedTasks: 0 });
+  const plan = fs.readFileSync(created.path, 'utf8');
+  assert.deepEqual([...plan.matchAll(/^- \[ \] \*\*P1T\d+\*\* (.+) <!-- phase:1 -->$/gm)].map(match => match[1]), acceptance);
+});
+
+test('default tasks respect the per-phase limit without dropping acceptance criteria', () => {
+  const criteria = Array.from({ length: 1001 }, (_, index) => `Outcome ${index + 1} holds.`);
+  const { content } = buildPlanSkeleton({
+    slug: 'many-criteria', intent: 'Preserve behavior', date: '2026-07-21', criteria, check: 'unit-tests',
+  });
+  assert.match(content, /\*\*P1T1000\*\* Outcome 1000 holds\./);
+  assert.match(content, /\*\*P2T1\*\* Outcome 1001 holds\./);
+});
+
 test('plan YAML safely serializes quotes, multiline intents, and Windows paths', () => {
   const intent = 'Handle "quoted" input\nwithout decoding C:\\temp';
   const { content } = buildPlanSkeleton({

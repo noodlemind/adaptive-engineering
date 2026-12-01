@@ -76,25 +76,40 @@ test('preserved knowledge files are not reported as harness-owned', () => {
   assert.deepEqual(stats.files, []);
 });
 
-test('hook install rewrites source cwd to the hydrated user hook directory', () => {
+test('hook install registers one flat command with the selected runtime roots', () => {
   const assetsRoot = tempDir('harness-assets-');
   const targetRoot = tempDir('harness-target-');
   const hooksDir = path.join(assetsRoot, 'hooks');
   fs.mkdirSync(hooksDir, { recursive: true });
-  fs.writeFileSync(path.join(hooksDir, 'gate.mjs'), 'process.exit(0);\n');
+  fs.writeFileSync(path.join(hooksDir, 'gate.mjs'), 'console.log(JSON.stringify({ home: process.env.AE_HOME, skills: process.env.AE_SKILLS_HOME }));\n');
   fs.writeFileSync(
     path.join(hooksDir, 'hooks.json'),
     JSON.stringify({
       hooks: {
-        PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'node gate.mjs', cwd: 'hooks' }] }],
+        PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'node gate.mjs', cwd: 'hooks', timeout: 20 }] }],
       },
     })
   );
 
-  syncAssetsToTarget(assetsRoot, targetRoot, { dryRun: false, preserveKnowledge: true, verbose: false }, () => {});
+  const aeHome = path.join(targetRoot, 'selected state');
+  const skillsHome = path.join(targetRoot, 'selected skills');
+  syncAssetsToTarget(assetsRoot, targetRoot, { harnessHome: aeHome, skillsHome }, () => {});
 
   const installed = JSON.parse(fs.readFileSync(path.join(targetRoot, 'hooks', 'hooks.json'), 'utf8'));
-  assert.equal(installed.hooks.PreToolUse[0].hooks[0].cwd, path.join(targetRoot, 'hooks'));
+  assert.equal(installed.version, 1);
+  assert.equal(installed.hooks.PreToolUse.length, 1);
+  const [hook] = installed.hooks.PreToolUse;
+  assert.equal(hook.type, 'command');
+  assert.equal(hook.cwd, path.join(targetRoot, 'hooks'));
+  assert.equal(hook.timeoutSec, 20);
+  assert.equal(hook.env.COPILOT_HOME, targetRoot);
+  assert.equal(hook.env.AE_BIN, path.join(targetRoot, '.ae-bin', 'bin', 'ae.mjs'));
+  assert.equal(hook.env.HARNESS_BIN, hook.env.AE_BIN);
+  assert.equal(hook.env.HARNESS_HOME, aeHome);
+  assert.equal(hook.env.HARNESS_SKILLS_HOME, skillsHome);
+  const launched = spawnSync(hook.command, { shell: true, cwd: hook.cwd, env: { ...process.env, ...hook.env }, encoding: 'utf8' });
+  assert.equal(launched.status, 0, launched.stderr);
+  assert.deepEqual(JSON.parse(launched.stdout), { home: aeHome, skills: skillsHome });
 });
 
 test('VS Code doctor distinguishes a missing installed hook bundle from package assets', async () => {

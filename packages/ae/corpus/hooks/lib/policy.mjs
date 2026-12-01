@@ -44,15 +44,46 @@ export function enforcementExitCode(enforcement) {
   return enforcement === 'enforce' ? 2 : 0;
 }
 
-export function projectTrustIsCurrent(workspace) {
-  const node = nodeAuthority();
-  if (!node) return false;
-  const result = spawnSync(node.command, [...node.args, 'trust', 'status', '--json', '--no-events', '--workspace', workspace], {
+export function inspectProjectTrust(workspace) {
+  const unavailable = (message) => ({ trusted: false, code: 'trust-status-unavailable', message });
+  let node, checkout, home;
+  try {
+    node = nodeAuthority();
+    checkout = fs.realpathSync.native(workspace);
+    home = harnessHome();
+  } catch {
+    return unavailable('Could not resolve the checkout or selected AE home for project trust. Inspect the host binding before retrying.');
+  }
+  if (!node) return unavailable('Could not find the installed AE runtime for project trust. Inspect the host installation before retrying.');
+  const result = spawnSync(node.command, [...node.args, 'trust', 'status', '--dry-run', '--json', '--no-events', '--workspace', workspace], {
     cwd: workspace, encoding: 'utf8', timeout: PROOF_AUTHORITY_TIMEOUT_MS, maxBuffer: 128 * 1024,
   });
-  if (result.error || result.status !== 0) return false;
+  if (result.error?.code === 'ETIMEDOUT') return unavailable('The installed AE trust status command timed out. Retry the check in the same checkout and AE home.');
+  if (result.error || result.status !== 0) return unavailable('The installed AE trust status command could not run. Inspect the host runtime and selected AE home before retrying.');
+  let status;
   try {
-    const status = JSON.parse(result.stdout);
-    return status.trusted === true && status.state === 'trusted' && status.project === fs.realpathSync.native(workspace);
-  } catch { return false; }
+    status = JSON.parse(result.stdout);
+  } catch {
+    return unavailable('The installed AE trust status command returned invalid JSON. Inspect the host installation before retrying.');
+  }
+  if (status?.schema !== 1 || !['trusted', 'untrusted', 'stale', 'revoked'].includes(status.state)
+    || status.trusted !== (status.state === 'trusted') || !status.binding) {
+    return unavailable('The installed AE runtime returned incompatible trust status. Inspect the installed runtime version before retrying.');
+  }
+  const { binding } = status;
+  if (status.project !== checkout || binding.workspace !== checkout || binding.home !== home
+    || binding.copilotHome !== path.resolve(process.env.COPILOT_HOME) || binding.store !== status.store
+    || binding.store !== path.join(home, 'trust.yaml')) {
+    return unavailable('The trust result belongs to a different checkout or AE installation. Reconcile the host checkout, AE home, Copilot home, and trust store before retrying.');
+  }
+  if (status.trusted) return { trusted: true };
+
+  const recovery = status.recovery?.owner === 'person' && status.checkReadiness?.ready === false
+    ? status.checkReadiness.remediation : status.recovery;
+  const personApproval = recovery?.owner === 'person' && recovery.kind === 'review-and-approve';
+  if (typeof recovery?.message !== 'string' || (recovery.owner !== 'engineer' && !personApproval)) {
+    return unavailable('The installed AE runtime did not provide a trust recovery. Inspect the selected checkout and runtime before retrying.');
+  }
+  const message = personApproval && typeof status.reason === 'string' ? `${status.reason}. ${recovery.message}` : recovery.message;
+  return { trusted: false, code: 'untrusted-terminal-command', message };
 }

@@ -203,10 +203,17 @@ function comparePolicyFiles(workspace, primary, options) {
   return { differs, missingInChild };
 }
 
-function personRecovery(binding, inspect, skillsHome) {
-  const command = [fs.realpathSync(process.execPath), fileURLToPath(new URL('../bin/ae.mjs', import.meta.url)), 'trust', 'approve', '--workspace', binding.workspace, '--ae-home', binding.home, '--copilot-home', binding.copilotHome];
-  if (skillsHome || process.env.AE_SKILLS_HOME) command.push('--skills-home', path.resolve(skillsHome || process.env.AE_SKILLS_HOME));
+function boundTrustCommand(action, binding, skillsHome) {
+  const command = [fs.realpathSync(process.execPath), fileURLToPath(new URL('../bin/ae.mjs', import.meta.url)), 'trust', action, '--workspace', binding.workspace, '--ae-home', binding.home, '--copilot-home', binding.copilotHome];
+  const selectedSkills = skillsHome || runtimeSetting('SKILLS_HOME');
+  if (selectedSkills) command.push('--skills-home', path.resolve(selectedSkills));
+  if (action === 'status') command.push('--dry-run', '--no-events');
   command.push('--json');
+  return command;
+}
+
+function personRecovery(binding, inspect, skillsHome) {
+  const command = boundTrustCommand('approve', binding, skillsHome);
   return { owner: 'person', kind: 'review-and-approve', message: 'A person must review the selected policy files and approve this workspace before project-authored commands run.', inspect, command };
 }
 
@@ -333,6 +340,8 @@ export function trustStatus({ workspace, copilotHome, home, skillsHome, readOnly
     authority,
     store: binding.store,
     binding,
+    // Explicitly selecting the AE home would change a legacy split approval store.
+    statusCommand: binding.store === path.join(binding.home, 'trust.yaml') ? boundTrustCommand('status', binding, skillsHome) : null,
     cause,
     primary,
     recovery: recoveryFor({ trusted, cause, reason, authority, pinned, binding, primary, digest, skillsHome }),

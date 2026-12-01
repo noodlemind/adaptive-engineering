@@ -38,6 +38,7 @@ import { leftoverWorkspaceArtifacts } from './migrate-layout.mjs';
 import { planReadDirs } from './project-layout.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
+import { nativeHookCommand } from './hosts/native-hook.mjs';
 
 const MIN_ENRICHED_RATIO = 0.5;
 
@@ -55,31 +56,30 @@ function manifestStamp(value) {
   return null;
 }
 
-function hookCommands(config, event) {
-  return (config?.hooks?.[event] || []).flatMap((entry) => (Array.isArray(entry.hooks) ? entry.hooks : [entry]));
-}
-
-function commandScript(command, hookRoot) {
-  const match = String(command?.command || '').match(/^node\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
-  if (!match) return null;
-  const script = match[1] || match[2] || match[3];
-  const cwd = command.cwd ? path.resolve(command.cwd) : hookRoot;
-  return path.isAbsolute(script) ? script : path.resolve(cwd, script);
-}
-
 function loadInstalledHookConfig(hookRoot) {
   const configPath = path.join(hookRoot, 'hooks.json');
   if (!fs.existsSync(configPath)) return { config: null, error: 'Installed hooks/hooks.json is missing' };
   try {
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const requiredEvents = ['PreToolUse', 'PostToolUse', 'Stop'];
+    const requiredEvents = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'];
     for (const event of requiredEvents) {
-      if (hookCommands(config, event).length === 0) throw new Error(`${event} is not registered`);
+      if (!Array.isArray(config.hooks?.[event]) || config.hooks[event].length === 0) throw new Error(`${event} is not registered`);
     }
-    for (const event of Object.keys(config.hooks || {})) {
-      for (const command of hookCommands(config, event)) {
-        const script = commandScript(command, hookRoot);
-        if (!script || !fs.existsSync(script)) throw new Error(`${event} command is not resolvable: ${command.command}`);
+    const copilotHome = path.dirname(hookRoot);
+    const bin = path.join(copilotHome, '.ae-bin', 'bin', 'ae.mjs');
+    const commands = new Set(fs.readdirSync(hookRoot, { withFileTypes: true })
+      .filter(entry => entry.isFile() && entry.name.endsWith('.mjs'))
+      .map(entry => nativeHookCommand([process.execPath, path.join(hookRoot, entry.name)])));
+    for (const [event, entries] of Object.entries(config.hooks)) {
+      for (const entry of entries) {
+        if (entry.hooks) throw new Error('The installed hooks use legacy groups. Run ae upgrade with the selected homes to refresh the Copilot registration.');
+        const { env = {} } = entry;
+        if (entry.type !== 'command' || !commands.has(entry.command) || entry.cwd !== hookRoot
+          || env.COPILOT_HOME !== copilotHome || env.AE_BIN !== bin || env.HARNESS_BIN !== bin
+          || !path.isAbsolute(env.AE_HOME || '') || env.AE_HOME !== env.HARNESS_HOME
+          || !path.isAbsolute(env.AE_SKILLS_HOME || '') || env.AE_SKILLS_HOME !== env.HARNESS_SKILLS_HOME) {
+          throw new Error(`${event} does not use the active Node and installed AE binding. Run ae upgrade from the Node installation used for setup.`);
+        }
       }
     }
     return { config, error: null };

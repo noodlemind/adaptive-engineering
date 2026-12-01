@@ -99,7 +99,7 @@ test('doctor retains Node and failed Git diagnostics when Windows executable sel
   assert.match(git.hint, /Git executable is unavailable in absolute PATH directories/);
 });
 
-test('installed-home doctor returns failed hook checks when Windows Git is unavailable', t => {
+test('installed-home doctor returns failed hook checks when Git is unavailable', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-doctor-no-git-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const workspace = path.join(root, 'workspace'), copilotHome = path.join(root, 'copilot'), home = path.join(root, 'home');
@@ -109,15 +109,15 @@ test('installed-home doctor returns failed hook checks when Windows Git is unava
   assert.equal(installed.status, 0, installed.stderr + installed.stdout);
   const options = { copilotHome, assetsRoot: path.join(packageRoot, 'corpus'), pkgRoot: packageRoot, workspace,
     flags: { workspace, copilotHome, harnessHome: home, targetsExplicit: true, targets: ['cli'] } };
-  // Platform substitution is confined to this child. Exercise the real Windows
-  // resolver and complete installed-home report without changing the test host.
-  const script = `Object.defineProperty(process, 'platform', { value: 'win32' }); process.env.PATH = ';.;relative;C:relative'; const { runDoctor } = await import(${JSON.stringify(new URL('../lib/doctor.mjs', import.meta.url).href)}); console.log(JSON.stringify(await runDoctor(${JSON.stringify(options)})));`;
+  // Use the platform that generated the installed hook commands and remove Git
+  // only from the probe environment. The Windows-only resolver is tested above.
+  const script = `process.env.PATH = ${JSON.stringify(workspace)}; const { runDoctor } = await import(${JSON.stringify(new URL('../lib/doctor.mjs', import.meta.url).href)}); console.log(JSON.stringify(await runDoctor(${JSON.stringify(options)})));`;
   const checked = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: workspace, env, encoding: 'utf8', timeout: 30000 });
   assert.equal(checked.status, 0, checked.stderr + checked.stdout);
   const report = JSON.parse(checked.stdout);
   assert.equal(report.pass, false);
   assert.equal(report.checks.find(check => check.id === 'R1').pass, true);
-  assert.match(report.checks.find(check => check.id === 'R2').hint, /Git executable is unavailable in absolute PATH directories/);
+  assert.match(report.checks.find(check => check.id === 'R2').hint, /Git executable is unavailable|git is not installed or not on PATH/);
   assert.equal(report.checks.find(check => check.id === 'R2').pass, false);
   assert.equal(report.checks.find(check => check.id === 'C2').pass, true, 'installed hook configuration must enter the behavioral probe');
   for (const id of ['C4', 'C5', 'C6', 'C7', 'C8', 'C9']) assert.equal(report.checks.find(check => check.id === id).pass, false, id);

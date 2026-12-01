@@ -6,6 +6,7 @@ import { readSessionState, writeSessionState } from './lib/session-state.mjs';
 import { normalizeToolPayload, toolMutationSucceeded } from './lib/tool-payload.mjs';
 import { readSkillActivation } from './lib/skill-activation.mjs';
 import { observeNativeDecision, nativeSkillSources } from './lib/decision-bridge.mjs';
+import { observeDeliveryTool } from './lib/delivery-action.mjs';
 
 const startedAt = Date.now();
 
@@ -29,6 +30,7 @@ catch (error) {
   writeHookEvent(normalized.workspace, payload, { type: 'post_tool', mutation: false, decision: 'decision-observation-unavailable', blockedReason: error.message });
 }
 const success = toolMutationSucceeded(payload);
+await observeDeliveryTool(payload, normalized, 'post', success);
 let sourceSelection = null;
 try { sourceSelection = await nativeSkillSources(payload); } catch { sourceSelection = []; }
 const activation = readSkillActivation(payload, { additionalSources: sourceSelection || [], restrictSources: sourceSelection !== null });

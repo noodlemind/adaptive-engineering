@@ -1,4 +1,4 @@
-import { PLAN_ACTIONS } from '../plan-decisions.mjs';
+import { MAX_PLAN_TASKS_PER_PHASE, PLAN_ACTIONS } from '../plan-decisions.mjs';
 
 const LINE = { type: 'string', minLength: 1, pattern: '^[^\\u0000\\r\\n]+$' };
 const HASH = { type: 'string', pattern: '^[a-f0-9]{64}$' };
@@ -8,7 +8,7 @@ const record = (properties, required = []) => ({ type: 'object', properties, req
 const list = (items, minItems = 1, limits = {}) => ({ type: 'array', items, minItems, ...limits });
 const AUTHORITY = record({ scope: LINE, basis: LINE }, ['scope', 'basis']);
 const NOTES = record(Object.fromEntries(['overview', 'context', 'memory', 'technical', 'research', 'routing', 'implementation'].map(name => [name, { type: 'string', minLength: 1 }])));
-const PHASES = list(record({ title: LINE, tasks: list(LINE, 1, { maxItems: 1000 }) }, ['title', 'tasks']), 1, { maxItems: 100 });
+const PHASES = list(record({ title: LINE, tasks: list(LINE, 1, { maxItems: MAX_PLAN_TASKS_PER_PHASE }) }, ['title', 'tasks']), 1, { maxItems: 100 });
 const BINDING = record({ path: LINE, sha256: HASH }, ['path', 'sha256']);
 const GAP = record({ id: ID, class: { enum: ['soft', 'bridge', 'hard'] }, scope: { enum: ['operation', 'criterion', 'plan'] }, required_for: LINE, evidence: list(LINE, 1, { maxItems: 32 }) }, ['id', 'class', 'scope', 'required_for', 'evidence']);
 const CHANGES = record({
@@ -28,6 +28,7 @@ export function planCreationDecisionSchema() {
   };
   return { type: 'object', oneOf: [
     record({ ...common, format: { const: 'full' }, type: { enum: ['feat', 'fix', 'docs', 'refactor', 'chore'] }, title: LINE,
+      phases: { ...PHASES, description: 'For an executable full delivery, author the implementation and verification tasks that cover the acceptance criteria.' },
       risk: { enum: ['green', 'amber', 'red'] }, outputs: list(LINE), skillsUsed: list(NAME), experiment: { type: 'object' } }, ['version', 'format', 'goal', 'acceptance']),
     record({ ...common, format: { const: 'short' } }, ['version', 'format', 'goal', 'acceptance']),
   ] };

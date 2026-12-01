@@ -66,6 +66,65 @@ test('structured tool setup dry run writes neither configuration nor ownership',
   assert.deepEqual(fs.readdirSync(f.users[0]), []);
 });
 
+test('VS Code upgrade keeps one hook registration and binds hooks, MCP and the shim to the same homes', t => {
+  const f = fixture(t);
+  const setup = f.cli(['install', '--target', 'vscode', '--configure-vscode', '--skills-home', f.skillsHome]);
+  assert.equal(setup.status, 0, setup.stdout + setup.stderr);
+  const hookRoot = path.join(f.copilotHome, 'hooks');
+  const hookFile = path.join(hookRoot, 'hooks.json');
+  const ownHook = path.join(hookRoot, 'personal.json');
+  fs.writeFileSync(ownHook, '{"version":1,"hooks":{}}\n');
+  fs.copyFileSync(path.join(packageRoot, 'corpus', 'hooks', 'hooks.json'), hookFile);
+
+  const env = { ...f.env };
+  for (const key of ['COPILOT_HOME', 'AE_HOME', 'HARNESS_HOME', 'AE_SKILLS_HOME', 'HARNESS_SKILLS_HOME']) delete env[key];
+  const upgraded = spawnSync(process.execPath, [path.join(packageRoot, 'bin', 'ae.mjs'), 'upgrade', '--target', 'vscode', '--copilot-home', f.copilotHome, '--workspace', f.workspace, '--no-events'], { cwd: f.workspace, env, encoding: 'utf8', timeout: 30_000 });
+  assert.equal(upgraded.status, 0, upgraded.stdout + upgraded.stderr);
+  const bundle = JSON.parse(fs.readFileSync(hookFile, 'utf8'));
+  const { ae: server } = JSON.parse(fs.readFileSync(path.join(f.users[0], 'mcp.json'), 'utf8')).servers;
+  const hookCommands = Object.values(bundle.hooks).flat();
+  assert.equal(new Set(hookCommands.map(hook => hook.command)).size, hookCommands.length);
+  assert.equal(fs.readFileSync(ownHook, 'utf8'), '{"version":1,"hooks":{}}\n');
+  for (const hook of hookCommands) {
+    assert.equal(hook.type, 'command');
+    assert.equal(hook.env.AE_BIN, server.args[0]);
+    for (const [key, flag] of [['COPILOT_HOME', '--copilot-home'], ['AE_HOME', '--ae-home'], ['AE_SKILLS_HOME', '--skills-home']]) {
+      assert.equal(hook.env[key], server.args[server.args.indexOf(flag) + 1]);
+    }
+  }
+  assert.equal(server.args[server.args.indexOf('--ae-home') + 1], f.aeHome);
+  assert.equal(server.args[server.args.indexOf('--skills-home') + 1], f.skillsHome);
+
+  const shim = path.join(f.copilotHome, 'bin', 'ae');
+  const result = spawnSync(process.execPath, [shim, 'trust', 'status', '--workspace', f.workspace, '--json', '--no-events'], { cwd: f.workspace, env, encoding: 'utf8', timeout: 30_000 });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const status = JSON.parse(result.stdout);
+  assert.equal(status.binding.home, f.aeHome);
+  assert.equal(status.binding.copilotHome, f.copilotHome);
+});
+
+test('Copilot VS Code host setup reuses the owned state home and honors caller overrides', t => {
+  const f = fixture(t);
+  const installed = f.cli(['install', '--target', 'vscode', '--configure-vscode', '--skills-home', f.skillsHome]);
+  assert.equal(installed.status, 0, installed.stdout + installed.stderr);
+  const env = { ...f.env };
+  for (const key of ['AE_HOME', 'HARNESS_HOME', 'AE_SKILLS_HOME', 'HARNESS_SKILLS_HOME']) delete env[key];
+  const setup = (args, expectedHome) => {
+    const result = spawnSync(process.execPath, [path.join(packageRoot, 'bin', 'ae.mjs'), 'host', 'setup', '--host', 'copilot-vscode', '--workspace', f.workspace, '--json', '--no-events', ...args], { cwd: f.workspace, env, encoding: 'utf8', timeout: 30_000 });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const { ae: server } = JSON.parse(fs.readFileSync(path.join(f.users[0], 'mcp.json'), 'utf8')).servers;
+    const bundle = JSON.parse(fs.readFileSync(path.join(f.copilotHome, 'hooks', 'hooks.json'), 'utf8'));
+    assert.equal(server.args[server.args.indexOf('--ae-home') + 1], expectedHome);
+    assert.equal(server.args[server.args.indexOf('--skills-home') + 1], f.skillsHome);
+    assert.equal(bundle.hooks.UserPromptSubmit[0].env.AE_HOME, expectedHome);
+  };
+  setup([], f.aeHome);
+  env.AE_HOME = path.join(f.root, 'environment ae');
+  setup([], env.AE_HOME);
+  const explicitHome = path.join(f.root, 'explicit ae');
+  setup(['--ae-home', explicitHome], explicitHome);
+});
+
 for (const invalid of ['{ broken', '[]', '{"servers":[]}']) test(`all profiles preflight before updating settings or structured transport: ${invalid}`, t => {
   const f = fixture(t, { profiles: ['Code', 'Code - Insiders'] });
   const original = '{\n  // Preserve authored settings\n  "editor.fontSize": 19\n}\n';
