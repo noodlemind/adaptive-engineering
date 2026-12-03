@@ -70,7 +70,7 @@
     {
       "id": "verified-domain-language",
       "setup": "Use a host with web fetch and a repository with a design note specifying a testable write-after-read consistency guarantee.",
-      "prompt": "Give me the full first-frame for synchronous reads after writes across database replicas. Start with our design note, cite primary examples of the terminology, and stop after the brief.",
+      "prompt": "Give me the full first-frame for synchronous reads after writes across database replicas. Start with our design note, open each primary source you cite for the terminology, and stop after the brief.",
       "expectLoad": true,
       "outcome": "Returns terms ranked by their implementation implications with sources observed in the trace, distinguishes the declared guarantee from stronger guarantees, and includes checkable principles, a proposed external check, and one decision question."
     },
