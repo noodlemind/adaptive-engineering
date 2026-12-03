@@ -14,14 +14,16 @@ The Engineer's behavior is authored once, in [the Engineer contract](../packages
 
 The Engineer is the only entry point. You describe an outcome; it chooses a mode, loads the skills that fit, and delegates narrow questions to specialists when that helps.
 
+When framing is requested or uncertainty could change the outcome, scope or proof, the Engineer uses `first-frame` before committing to a mode. It reads the original request and directly relevant sources, then proposes a clearer description. If a decision remains open, it asks one question and waits before executing the request or opening a delivery plan. Clear requests and accepted plans take the direct path. On a continuation, the Engineer carries forward agreed intent and current evidence and revisits only material changes.
+
 ### Task modes
 
-Every request runs in one of four task modes. The Engineer names the mode before it starts.
+Every request runs in one of four task modes. The Engineer names the mode before executing the task.
 
 | Mode | What you get | Can it edit files? |
 | --- | --- | --- |
 | **Answer** | A direct reply to a question. No ceremony. | No |
-| **Investigate** | An evidence-backed report: what is true, how you know, how confident it is. | No |
+| **Investigate** | An evidence-backed diagnosis or research report with sources and confidence. | No |
 | **Deliver** | A change, taken from intent to verified completion. | Yes, after the gate |
 | **Review** | An independent assessment of a change or document. | No |
 

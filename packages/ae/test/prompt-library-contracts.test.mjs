@@ -211,6 +211,23 @@ test('engineer agent is frozen, thin, and leaves the delivery checklist to the h
   assert.doesNotMatch(read('packages/ae/corpus/skills/references/tool-native-loop.md'), /1\. Orient[\s\S]*9\. Report/i);
 });
 
+test('Engineer can load internal first-frame before selecting a mode or starting delivery', () => {
+  const contract = read('packages/ae/corpus/skills/engineer/references/contract.md');
+  const skillPath = '<skills-root>/first-frame/SKILL.md';
+  const load = contract.indexOf(skillPath);
+  assert.ok(load >= 0, 'the shared Engineer contract must explicitly load first-frame');
+  const intakeLine = contract.slice(contract.lastIndexOf('\n', load) + 1, contract.indexOf('\n', load));
+  assert.match(intakeLine, /\b(?:read|load)\b/i);
+  assert.ok(load < contract.indexOf('## Select the task mode'), 'first-frame must precede mode selection');
+  assert.ok(load < contract.indexOf('ae_orient'), 'first-frame must precede Deliver orientation');
+
+  const skill = read('packages/ae/corpus/skills/first-frame/SKILL.md');
+  const metadata = YAML.parse(skill.match(/^---\n([\s\S]*?)\n---/)?.[1] || '');
+  assert.equal(metadata.name, 'first-frame');
+  assert.equal(metadata['user-invocable'], false, 'first-frame belongs inside Engineer, not the slash menu');
+  assert.notEqual(metadata['disable-model-invocation'], true, 'first-frame must permit Engineer-selected activation');
+});
+
 test('engineer recovers blocked mutations, routes primitives, and exposes finding disposition', () => {
   const engineer = read('packages/ae/corpus/agents/engineer.agent.md');
   const globalWorkflow = read('packages/ae/corpus/instructions/harness-global.instructions.md');
@@ -224,7 +241,7 @@ test('engineer recovers blocked mutations, routes primitives, and exposes findin
   assert.match(engineer, /host read tool[\s\S]{0,220}not activation/i);
   assert.doesNotMatch(engineer, /ae get --reference skills\/create-primitive\/SKILL\.md/);
   assert.match(engineer, /Capture for Later[\s\S]{0,120}Plan and Fix[\s\S]{0,120}Leave in Chat/i);
-  assert.match(engineer, /Name the mode first/i);
+  assert.match(engineer, /^## Select the task mode$/m);
   assert.match(engineer, /shared state and interleavings[\s\S]{0,100}confirmed only when evidence demonstrates/i);
   assert.doesNotMatch(engineer, /MUST call.*confirmed race/i);
   assert.match(engineer, /evidence, impact, confidence, and recommendation/i);
@@ -232,7 +249,8 @@ test('engineer recovers blocked mutations, routes primitives, and exposes findin
   assert.match(handoffs.get('Capture for Later')?.prompt || '', /open, unlocked issue/i);
   assert.equal(handoffs.get('Plan and Fix')?.send, false);
   assert.match(handoffs.get('Plan and Fix')?.prompt || '', /proportional plan/i);
-  assert.match(globalWorkflow, /@engineer[\s\S]{0,160}name the mode first/i);
+  assert.match(globalWorkflow, /@engineer[^\n]*engineer\.agent\.md/i);
+  assert.doesNotMatch(globalWorkflow, /name the mode first/i);
   assert.doesNotMatch(globalWorkflow, /confirmed only when evidence demonstrates/i);
   assert.doesNotMatch(globalWorkflow, /confirmed race/i);
 });
