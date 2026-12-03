@@ -392,11 +392,11 @@ test('engineer loads capabilities on demand and owns bounded consultations', () 
   assert.doesNotMatch(surfaces, /read these SKILL\.md files before acting/i);
   assert.match(surfaces, /on[- ]demand/i);
 
-  const engineer = read('packages/ae/corpus/agents/engineer.agent.md');
+  const lifecycle = read('packages/ae/corpus/skills/engineer/references/adaptive-lifecycle.md');
   for (const field of ['question', 'acceptance criterion', 'evidence', 'constraints', 'expected response']) {
-    assert.match(engineer, new RegExp(field, 'i'), `consultation packet missing ${field}`);
+    assert.match(lifecycle, new RegExp(field, 'i'), `consultation packet missing ${field}`);
   }
-  assert.match(engineer, /own(?:s| the) final/i);
+  assert.match(lifecycle, /Engineer owns the final decision/i);
 });
 
 test('README maintenance enters proportional docs delivery before mutation', () => {

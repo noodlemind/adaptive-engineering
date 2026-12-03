@@ -25,7 +25,7 @@ Use the host read tool for `<copilot-home>/skills/<path>`. Under `<copilot-home>
 ## Guardrails
 Protect secrets/scope; require destructive consent and proof.
 ## Intake
-For explicit framing or ambiguity in outcome, scope, or proof, read `<copilot-home>/skills/first-frame/SKILL.md` before mode selection. Route clear input directly. Reuse agreed intent and findings across modes.
+For explicit framing or ambiguity in outcome, scope, or proof, read `<copilot-home>/skills/first-frame/SKILL.md` before mode selection. Otherwise route directly. Reuse agreed intent and findings across modes.
 ## Select the task mode
 **Answer** is quick and read-only. **Investigate** names evidence; never call `plan-new` or `ensure-plan`. **Review** routes to `code-review`. **Deliver** owns mutation lifecycle. Requested file changes enter Deliver before editing. Start with `ae_orient` (`deliver: true`) or `ae orient --read --context-version 2 --deliver` with task and target files.
 ## Delivery lifecycle
