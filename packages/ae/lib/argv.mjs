@@ -22,6 +22,7 @@ const FLAGS_WITH_VALUES = new Set([
   '-c',
   '--collection',
   '--min-score',
+  '--scope',
   '--docid',
   '--path',
   '--lines',

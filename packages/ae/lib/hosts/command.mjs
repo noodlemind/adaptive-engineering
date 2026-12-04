@@ -13,6 +13,7 @@ import { resolveCopilotHome, resolveIntelliJHome, harnessGlobalHome } from '../p
 import { assertNoSymlinkAncestors } from '../fs-safe.mjs';
 import { redactedJson } from '../redact.mjs';
 import { readWorkspaceOutcome, formatWorkspaceOutcome } from '../workspace-outcome.mjs';
+import { withSetupStateDirectory } from '../setup-state-directory.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const HOST_VERBS = ['list', 'setup', 'status', 'remove', 'export'];
@@ -21,7 +22,7 @@ const aliases = { vscode: 'copilot-vscode', cli: 'copilot-cli', intellij: 'copil
 
 function parse(argv) {
   const result = { verb: null, packageRoot, workspace: process.cwd() };
-  const values = { '--host': 'host', '--config-home': 'configHome', '--host-home': 'configHome', '--copilot-home': 'configHome', '--skills-home': 'skillsHome', '--ae-home': 'home', '--harness-home': 'home', '--workspace': 'workspace', '--output-directory': 'outputDirectory' };
+  const values = { '--host': 'host', '--config-home': 'configHome', '--host-home': 'configHome', '--copilot-home': 'configHome', '--skills-home': 'skillsHome', '--ae-home': 'home', '--harness-home': 'home', '--workspace': 'workspace', '--output-directory': 'outputDirectory', '--state-directory': 'stateDirectory' };
   const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -35,6 +36,7 @@ function parse(argv) {
       const value = equal < 0 ? argv[++i] : token.slice(equal + 1);
       if (!value || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${name} requires a value`);
       result[key] = key === 'host' ? (aliases[value] || value) : path.resolve(value);
+      if (key === 'workspace') result.workspaceExplicit = true;
     } else if (!result.verb) result.verb = token;
     else throw new Error('Unexpected host argument');
   }
@@ -44,7 +46,8 @@ function parse(argv) {
   if (result.verb === 'export' && (result.host || !result.outputDirectory)) throw new Error('host export requires --output-directory and no --host (portable Agent Plugins package)');
   if (!['list', 'export'].includes(result.verb) && !result.host) throw new Error('Select --host claude-code, codex, cursor, terminal or a legacy copilot target');
   if (result.verb !== 'export' && result.outputDirectory) throw new Error('--output-directory requires host export');
-  if (!Object.hasOwn(legacy, result.host)) result.home ||= harnessGlobalHome();
+  if (result.verb !== 'setup' && result.stateDirectory) throw new Error('--state-directory requires host setup');
+  if (!result.stateDirectory && !Object.hasOwn(legacy, result.host)) result.home ||= harnessGlobalHome();
   return result;
 }
 
@@ -58,14 +61,17 @@ function runLegacy(options) {
     return { schema: 1, status: 'conflict', exitCode: 1, reason: 'This legacy home is shared by multiple Copilot surfaces. Use ae uninstall only when removing all of them.', capabilities };
   }
   const command = options.verb === 'remove' ? 'uninstall' : lock ? 'upgrade' : 'install';
-  const args = [path.join(packageRoot, 'bin/ae.mjs'), command, '--copilot-home', root, '--workspace', options.workspace, '--json',
+  const args = [path.join(packageRoot, 'bin/ae.mjs'), command, '--copilot-home', root, '--json',
     ...(options.home ? ['--ae-home', options.home] : []),
+    ...(options.stateDirectory ? ['--state-directory', options.stateDirectory] : []),
+    ...(options.workspaceExplicit || !options.stateDirectory ? ['--workspace', options.workspace] : []),
     ...(command === 'uninstall' ? [] : ['--target', target, ...(target === 'vscode' ? ['--configure-vscode'] : [])]), ...(options.dryRun ? ['--dry-run'] : [])];
   const child = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, ...(target === 'intellij' ? { AE_INTELLIJ_HOME: root } : {}) } });
   let details;
   try { details = JSON.parse(child.stdout); } catch { details = { stdout: child.stdout, stderr: child.stderr }; }
   return { schema: 1, host: options.host, status: child.status === 0 ? 'ok' : 'failed', exitCode: child.status ?? 1, details,
+    ...(details.stateDirectory ? { stateDirectory: details.stateDirectory } : {}),
     ...(details.discovery ? { discovery: details.discovery } : {}), capabilities, nativeQualification: 'unverified' };
 }
 
@@ -90,23 +96,33 @@ function exportPlugin(options) {
   return { schema: 1, status: 'ok', exitCode: 0, output, files: built.files.length, requirements: built.requirements, limitations: built.limitations };
 }
 
+function configuredHostResult(options, run) {
+  return withSetupStateDirectory({ ...options, directory: options.stateDirectory, explicitHome: options.home }, selection => {
+    const result = run(selection ? { ...options, home: selection.directory, reportWorkspace: Boolean(selection.workspace), publishStateDirectory: selection.publish } : options);
+    if (selection && result.exitCode === 0) result.stateDirectory = { path: selection.directory, status: selection.status };
+    return result;
+  });
+}
+
 export function hostResultOf(argv) {
   try {
     const options = parse(argv);
     if (options.verb === 'export') return exportPlugin(options);
     if (Object.hasOwn(legacy, options.host)) return runLegacy(options);
-    const roots = options.verb === 'list' ? null : resolveHostRoots(options);
-    const discoveryOptions = roots ? { ...roots, copilotHome: roots.configHome, host: options.host, workspace: options.workspace } : null;
-    const discovery = options.verb === 'setup' ? onboardingDiscovery(discoveryOptions) : null;
-    const delegation = options.verb === 'setup' ? personalDelegationSelection({ ...options, ...roots }) : null;
-    const result = runHostSetup({ ...options, ...(delegation ? { personalAgents: delegation.personalAgents, validatePublication: delegation.validatePublication } : {}) });
-    if (discovery) result.discovery = discovery;
-    if (options.verb === 'setup' && result.roots) result.workspace = readWorkspaceOutcome({ workspace: options.workspace, ...result.roots, copilotHome: result.roots.configHome });
-    if (options.verb === 'list') {
-      result.hosts = result.hosts.map(item => ({ ...item, id: item.id || item.host }));
-      result.hosts.push(...Object.keys(legacy).map(id => ({ id, legacy: true, nativeQualification: 'unverified' })));
-    }
-    return result;
+    return configuredHostResult(options, selected => {
+      const roots = selected.verb === 'list' ? null : resolveHostRoots(selected);
+      const discoveryOptions = roots ? { ...roots, copilotHome: roots.configHome, host: selected.host, workspace: selected.reportWorkspace === false ? undefined : selected.workspace } : null;
+      const discovery = selected.verb === 'setup' ? onboardingDiscovery(discoveryOptions) : null;
+      const delegation = selected.verb === 'setup' ? personalDelegationSelection({ ...selected, ...roots }) : null;
+      const result = runHostSetup({ ...selected, ...(delegation ? { personalAgents: delegation.personalAgents, validatePublication: delegation.validatePublication } : {}) });
+      if (discovery) result.discovery = discovery;
+      if (selected.verb === 'setup' && result.roots && selected.reportWorkspace !== false) result.workspace = readWorkspaceOutcome({ workspace: selected.workspace, ...result.roots, copilotHome: result.roots.configHome });
+      if (selected.verb === 'list') {
+        result.hosts = result.hosts.map(item => ({ ...item, id: item.id || item.host }));
+        result.hosts.push(...Object.keys(legacy).map(id => ({ id, legacy: true, nativeQualification: 'unverified' })));
+      }
+      return result;
+    });
   } catch (error) { return { schema: 1, status: 'failed', exitCode: 2, reason: error.message }; }
 }
 
@@ -114,16 +130,19 @@ export function upgradeHostResultOf(argv) {
   try {
     const options = parse(['setup', ...argv]);
     options.skillsHome ||= process.env.AE_SKILLS_HOME;
-    let integration;
+    let integration, reportWorkspace;
     try {
-      const roots = resolveHostRoots(options);
-      const delegation = personalDelegationSelection({ ...options, ...roots });
-      integration = runHostSetup({ ...options, requireExisting: true, personalAgents: delegation.personalAgents, validatePublication: delegation.validatePublication });
+      integration = configuredHostResult(options, selected => {
+        reportWorkspace = selected.reportWorkspace !== false;
+        const roots = resolveHostRoots(selected);
+        const delegation = personalDelegationSelection({ ...selected, ...roots });
+        return runHostSetup({ ...selected, requireExisting: true, personalAgents: delegation.personalAgents, validatePublication: delegation.validatePublication });
+      });
     } catch (error) {
       integration = { schema: 1, mode: 'host', verb: 'setup', host: options.host, status: 'failed', exitCode: 2, configured: false,
         nativeQualification: 'unverified', actions: [], conflicts: [], preserved: [], capabilities: {}, limitations: [], reason: error.message };
     }
-    const workspace = integration.roots ? readWorkspaceOutcome({ workspace: options.workspace, ...integration.roots, copilotHome: integration.roots.configHome }) : null;
+    const workspace = reportWorkspace && integration.roots ? readWorkspaceOutcome({ workspace: options.workspace, ...integration.roots, copilotHome: integration.roots.configHome }) : null;
     return {
       command: 'upgrade', version: JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version,
       dryRun: Boolean(options.dryRun), installation: { status: 'current', runtime: path.join(packageRoot, 'bin/ae.mjs') },
@@ -138,6 +157,8 @@ export function cmdHost(argv) {
   else if (result.hosts) for (const host of result.hosts) console.log(`${host.id}${host.legacy ? ' (legacy Copilot setup)' : ''}`);
   else {
     console.log(result.reason || `${result.status}: ${result.host || result.output || 'host export'}`);
+    if (result.stateDirectory) console.log(`AE state directory ${result.stateDirectory.status}: ${result.stateDirectory.path}`);
+    if (result.configuredStateHome) console.log(`Configured AE state directory: ${result.configuredStateHome}`);
     if (result.workspace) console.log(formatWorkspaceOutcome(result.workspace));
     if (result.discovery?.questions?.length) for (const question of result.discovery.questions) console.log(question.prompt);
   }

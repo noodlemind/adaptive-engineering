@@ -175,7 +175,7 @@ export async function main() {
   try {
     const valuedFlags = new Set([...GLOBAL_FLAGS, ...(getCommand(command)?.args?.flags || [])]
       .filter(flag => flag.type !== 'boolean').flatMap(flag => [flag.name, ...(flag.aliases || [])]));
-    applyHarnessHomeFlag(args, { valueFlags: valuedFlags });
+    applyHarnessHomeFlag(args, { valueFlags: valuedFlags, useConfiguredHome: !['host', 'install', 'upgrade'].includes(command) });
     // Apply the new shared skill-root binding once; legacy command parsers need
     // not interpret a host setup flag as a positional query or primitive name.
     if (!['host', 'mcp'].includes(command)) for (let i = 0; i < args.length; i++) {
@@ -219,7 +219,9 @@ export async function main() {
       const domainInput = {};
       const domainContext = command === 'domain' ? resolveDomainCommandContext(laneArgs, { domainInput }) : null;
       const runWorkspace = domainContext ? domainContext.root : executionWorkspace;
-      const journaling = (getCommand(command)?.workspaceJournal !== false || domainContext !== null) && !shouldSkipRunJournal(runFlags);
+      const journalFor = getCommand(command)?.workspaceJournal;
+      const recordsWorkspace = typeof journalFor === 'function' ? journalFor(laneArgs) : journalFor !== false;
+      const journaling = (recordsWorkspace || domainContext !== null) && !shouldSkipRunJournal(runFlags);
       runId = newRunId();
       runStartedAt = Date.now();
       setRunContext({ run: runId, actor: detectActor() });

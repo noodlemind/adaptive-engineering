@@ -6,7 +6,7 @@ export const VALUE_FLAGS = Object.freeze(new Set([
   '--intent-page', '--intent-page-size',
   '--from-workspace', '--from-spec', '--repo', '--asset', '--clone-root', '--ref',
   '--editor', '--name', '--launcher', '--installation', '--user-data', '--config-root', '--plugins-root',
-  '--config-home', '--host-home', '--skills-home', '--output-directory',
+  '--config-home', '--host-home', '--skills-home', '--output-directory', '--state-directory',
   '--limit', '--lines', '--match', '--max-bytes', '--max-seconds', '--max-turns',
   '--min-score', '--model', '--new', '--offset', '--old', '--ops', '--output', '--path', '--phase', '--plan',
   '--profile', '--provider', '--query', '--reason', '--reference', '--review-completed', '--risk', '--scope', '--session', '--shows', '--since',

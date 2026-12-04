@@ -1482,6 +1482,24 @@ test('preserve-context names an external plan directory and still names docs/pla
   }
 });
 
+test('pre-compaction keeps a plan candidate and directs a fresh authority check', () => {
+  withExternalHome((workspace) => {
+    const plan = 'docs/plans/resume-this-plan.md';
+    writeScoredPlan(path.join(workspace, plan), { lock: true, status: 'in-progress' });
+    fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, '.harness', 'session.json'), JSON.stringify({
+      activePlan: plan, gateStatus: 'pass',
+    }));
+    const preserved = runHook('preserve-context.mjs', workspace, {});
+    assert.equal(preserved.status, 0, preserved.stderr);
+    const { additionalContext } = outputJson(preserved);
+    assert.ok(additionalContext.includes(`Active plan candidate: ${plan}`));
+    assert.match(additionalContext, /orient --read --context-version 2 --plan/);
+    assert.match(additionalContext, /current gate and proof/);
+    assert.doesNotMatch(additionalContext, /gateStatus|\bpass\b/);
+  });
+});
+
 test('shell analyzer catches clobber redirects, dd, nested shells, and PowerShell writers', () => {
   const cases = [
     ['echo x >| .harness/session.json', ['.harness/session.json']],

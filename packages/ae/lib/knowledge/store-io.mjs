@@ -28,6 +28,8 @@ const BUCKET_FILES = new Set(['INDEX.md', 'consolidated.jsonl', 'meta.json']);
 const NESTED_STORE_FILES = new Set(['.git/harness-txn.json', '.lock/owner.json']);
 
 const STORE_PARENT_DIR = 'knowledge';
+export const PERSONAL_MEMORY_DIRECTORY = path.join('memory', 'personal');
+const PERSONAL_MEMORY_RECORD = /^[a-f0-9]{64}\.json$/;
 
 function isPlausibleStoreRoot(storeRoot) {
   return path.basename(path.dirname(storeRoot)) === STORE_PARENT_DIR;
@@ -82,11 +84,14 @@ export function learningPathParts(file) {
 
 export function storeFileState(file) {
   const p = storePathParts(file);
-  if (!p) return 'blocked';
-  if (!assertNoSymlinkAncestors(p.storeRoot, path.dirname(p.rel))) return 'blocked';
+  return p ? observeFile(p.storeRoot, p.rel) : 'blocked';
+}
+
+function observeFile(root, rel) {
+  if (!assertNoSymlinkAncestors(root, path.dirname(rel))) return 'blocked';
   let stat;
   try {
-    stat = fs.lstatSync(p.full);
+    stat = fs.lstatSync(path.join(root, rel));
   } catch {
     return 'absent';
   }
@@ -117,8 +122,11 @@ export function appendStoreFile(file, content, { newlineGuard = false } = {}) {
 
 export function removeStoreFile(file) {
   const p = storePathParts(file);
-  if (!p) return false;
-  const full = assertRealpathContained(p.storeRoot, p.rel);
+  return p ? removeContainedFile(p.storeRoot, p.rel) : false;
+}
+
+function removeContainedFile(root, rel) {
+  const full = assertRealpathContained(root, rel);
   if (!full) return false;
   try {
     fs.rmSync(full, { force: true });
@@ -126,6 +134,22 @@ export function removeStoreFile(file) {
   } catch {
     return false;
   }
+}
+
+export function personalMemoryFileState(home, name) {
+  return PERSONAL_MEMORY_RECORD.test(name) ? observeFile(home, path.join(PERSONAL_MEMORY_DIRECTORY, name)) : 'blocked';
+}
+
+export function listPersonalMemoryFiles(home) {
+  const directory = assertRealpathContained(home, PERSONAL_MEMORY_DIRECTORY);
+  if (!directory) return [];
+  return fs.readdirSync(directory, { withFileTypes: true })
+    .filter(entry => entry.isFile() && PERSONAL_MEMORY_RECORD.test(entry.name))
+    .map(entry => entry.name);
+}
+
+export function removePersonalMemoryFile(home, name) {
+  return PERSONAL_MEMORY_RECORD.test(name) && removeContainedFile(home, path.join(PERSONAL_MEMORY_DIRECTORY, name));
 }
 
 export function quarantineSymlinkedStorePath(file) {

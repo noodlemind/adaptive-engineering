@@ -169,10 +169,11 @@ export function aeWorktreePrimary(workspace) {
   const primary = linkedPrimaryCheckout(workspace);
   if (!primary) return null;
   const file = worktreeRecordFile(workspace);
-  if (!file || !fs.existsSync(file)) return null;
+  const records = file && readFileNoFollow(file, { root: path.dirname(file), maxBytes: 1024 * 1024 });
+  if (!records) return null;
   const real = physicalPath(path.resolve(workspace));
   if (!real) return null;
-  const listed = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const listed = records.split('\n').filter(Boolean);
   if (!listed.some(entry => physicalPath(entry) === real)) return null;
   const primaryCommon = gitCommonDir(primary);
   const here = gitCommonDir(workspace);

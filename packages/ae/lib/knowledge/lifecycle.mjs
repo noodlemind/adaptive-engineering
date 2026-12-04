@@ -8,7 +8,18 @@ import { absorbOrAbort, mirrorLearnings } from './admin.mjs';
 const ACTIONS = new Set(['retire', 'dispute', 'confirm', 'promote']);
 const TARGET_STATUS = { retire: 'retired', dispute: 'disputed', confirm: 'active' };
 
-export function setLearningStatus({ workspace, id, action, reason, to, home, log = () => {} }) {
+function invalidTarget(learning, id, action) {
+  if (!learning) return { pass: false, exitCode: 1, id, status: null, blockedReason: `E_TARGET: no learning ${id}` };
+  if (action !== 'promote' && learning.fm.promoted_to) {
+    return {
+      pass: false, exitCode: 2, id, status: null,
+      blockedReason: `${id} is promoted (behavior lives in ${learning.fm.promoted_to}) — lifecycle actions don't apply; edit the primitive or purge`,
+    };
+  }
+  return null;
+}
+
+export function setLearningStatus({ workspace, id, action, reason, to, home, previewRetirement = false, log = () => {} }) {
   if (!ACTIONS.has(action) || !id) {
     return { pass: false, exitCode: 2, id: id || null, status: null,
       blockedReason: 'usage: ae learning <retire|dispute|confirm|promote> <id> --reason "<r>" | --to <path>' };
@@ -23,6 +34,11 @@ export function setLearningStatus({ workspace, id, action, reason, to, home, log
     const storePath = storeDir(workspace, { home });
   if (!fs.existsSync(storePath)) {
     return { pass: false, exitCode: 1, id, status: null, blockedReason: `E_TARGET: no learning ${id}` };
+  }
+  if (previewRetirement) {
+    const learning = listLearnings(storePath).find(l => l.id === id);
+    return invalidTarget(learning, id, 'retire')
+      || { pass: true, exitCode: 0, id, status: 'retired', blockedReason: null, dryRun: true };
   }
 
   const tx = withStoreTransaction(
@@ -42,16 +58,8 @@ export function setLearningStatus({ workspace, id, action, reason, to, home, log
       if (err instanceof StoreTransactionAbort) throw err;
     }
     const learning = listLearnings(dir).find((l) => l.id === id);
-    if (!learning) {
-      return { kind: 'reject', pass: false, exitCode: 1, id, status: null, blockedReason: `E_TARGET: no learning ${id}` };
-    }
-
-    if (action !== 'promote' && learning.fm.promoted_to) {
-      return {
-        kind: 'reject', pass: false, exitCode: 2, id, status: null,
-        blockedReason: `${id} is promoted (behavior lives in ${learning.fm.promoted_to}) — lifecycle actions don't apply; edit the primitive or purge`,
-      };
-    }
+    const invalid = invalidTarget(learning, id, action);
+    if (invalid) return { kind: 'reject', ...invalid };
 
     if (action === 'promote') {
       const root = path.resolve(workspace);

@@ -785,6 +785,21 @@ function nativeDecisionControl(args, workspace) {
   } catch { return null; }
 }
 
+/** Personal memory writes only to the selected user state directory. */
+function personalMemoryControl(args, workspace) {
+  try {
+    const remember = args[0] === 'remember';
+    const start = remember ? 2 : 3;
+    const target = args[start - 1];
+    if (!target || target.startsWith('-') || /[\x00-\x1f\x7f]/.test(target) || Buffer.byteLength(target, 'utf8') > 1200) return null;
+    if (!remember && (args[1] !== 'retire' || !/^[a-z0-9-]{1,60}\/[a-z0-9-]{1,60}$/.test(target))) return null;
+    const values = boundedControlFlags(args, start, remember ? ['--scope', '--trigger', '--domain'] : ['--scope']);
+    if (!values || values.get('--scope') !== 'personal' || remember && !values.has('--trigger')) return null;
+    if (!values.has('--workspace')) values.set('--workspace', workspace);
+    return selectedControlRoots(values, workspace) ? args[0] : null;
+  } catch { return null; }
+}
+
 export function harnessControlCommand(tokens, workspace) {
   let args, nativeWriterAuthority = false;
   if (tokens[0] === 'ae' || tokens[0] === 'harness') args = tokens.slice(1);
@@ -802,6 +817,7 @@ export function harnessControlCommand(tokens, workspace) {
   if (HARNESS_CONTROL.has(args[0])) return args[0];
   if (args[0] === 'checks' && args[1] === 'configure') return nativeWriterAuthority ? checkConfigurationControl(args, workspace) : null;
   if (args[0] === 'resources') return nativeWriterAuthority ? nativeDecisionControl(args, workspace) || nativePersonalSkillControl(args, workspace) : null;
+  if (args[0] === 'remember' || args[0] === 'learning') return nativeWriterAuthority ? personalMemoryControl(args, workspace) : null;
   if (args[0] === 'diagrams') {
     // Hydrated hooks cannot import package lib/. Keep this bounded grammar in
     // step with diagram-cmd.mjs; diagram-native tests cover the shared forms.
@@ -1029,8 +1045,9 @@ export function analyzeTerminalEffects(command, workspace = process.cwd()) {
       || (['node', 'python', 'python3', 'npm'].includes(base) && args.length === 1 && ['--version', '-v', '--help'].includes(args[0])));
     const controlCommand = !parsed.ambiguous && !wrapped ? harnessControlCommand(tokens, workspace) : null;
     const configuration = controlCommand === 'checks' && tokens[2] === 'checks' && tokens[3] === 'configure';
+    const standalone = configuration || controlCommand === 'remember' || controlCommand === 'learning';
     if (!parsed.ambiguous && !wrapped && (query || controlCommand)
-      && (!configuration || parsed.segments.length === 1 && !parsed.redirection)) continue;
+      && (!standalone || parsed.segments.length === 1 && !parsed.redirection)) continue;
     const inner = wrapped ? unwrapShellSegments(segment) : [tokens];
     const explicit = inner.length > 0 && inner.every(argv => {
       const executable = path.basename(argv[0] || '').toLowerCase();

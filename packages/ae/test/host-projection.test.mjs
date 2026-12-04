@@ -47,6 +47,24 @@ test('Claude native roles preserve read-only tool boundaries and bounded main-th
   assert.ok(result.limitations.some(line => /subagent.*allowlist/i.test(line)));
 });
 
+test('Engineer orchestration routes ship together with worker return boundaries across projections', () => {
+  const reference = 'engineer/references/orchestration.md';
+  for (const host of ['claude-code', 'codex', 'cursor', 'terminal']) {
+    const projection = project(host);
+    const ext = host === 'codex' ? 'toml' : 'md';
+    const engineer = find(projection, 'config', `agents/engineer.${ext}`);
+    const worker = find(projection, 'config', `agents/code-implementer.${ext}`);
+    const guidance = find(projection, 'skills', reference);
+    assert.ok(engineer.includes(`${portablePath(skillsHome)}/${reference}`), host);
+    assert.match(guidance, /two or three independent read-only tracks/i);
+    assert.match(guidance, /omit unauthorized tracks/i);
+    assert.match(guidance, /inspect them serially/i);
+    assert.match(guidance, /require a fresh implement gate/i);
+    assert.match(worker, /same required check fails twice/i);
+    assert.match(worker, /return control to the Engineer/i);
+  }
+});
+
 test('native edit group preserves writer authority and legacy editFiles remains compatible', t => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-projection-writer-'));
   t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));

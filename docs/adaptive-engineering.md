@@ -14,6 +14,8 @@ The Engineer's behavior is authored once, in [the Engineer contract](../packages
 
 The Engineer is the only entry point. You describe an outcome; it chooses a mode, loads the skills that fit, and delegates narrow questions to specialists when that helps.
 
+For an implementation handoff or an explicitly requested swarm investigation, the Engineer follows [Engineer orchestration](reference/engineer-orchestration.md).
+
 ### Task modes
 
 Every request runs in one of four task modes. The Engineer names the mode before it starts.
@@ -232,6 +234,23 @@ flowchart LR
 2. **Learnings.** `/consolidate` clusters episodes into learnings, stored in a local Git repository at `~/.ae/knowledge/<repo-id>/`, outside your working tree. Only `ae` commands write that store: `ae consolidate --apply` and `ae remember` add learnings, and `ae learning` changes their status. `ae orient` injects the best-matching learnings into the next task's context.
 3. **Behavior.** A pattern that should change how every task runs becomes a skill, agent or instruction, through a reviewed change to the corpus.
 
+### Personal and workspace memory
+
+- **Personal** memory holds preferences and reusable practices you explicitly want across repositories on the same AE installation. AE retrieves them only when you request personal recall. Personal results are advisory, and AE keeps these commands out of workspace journals and indexes.
+- **Workspace** memory uses the existing governed learning store. An explicit workspace teaching is available across the repository's linked worktrees. Workspace recall returns active repository-wide learnings. Ordinary `ae remember` without a scope continues to follow the current branch's learning route.
+
+```bash
+ae remember "Start review summaries with the highest-impact finding." --trigger "review summary" --scope personal
+ae recall "review summary" --scope personal
+ae learning retire general/review-summary --scope personal
+
+ae remember "Run integration tests with the seeded Postgres fixture." --trigger "integration tests" --scope workspace
+ae recall "integration tests" --scope workspace
+ae learning retire general/integration-tests --scope workspace --reason "The fixture was replaced."
+```
+
+Re-teaching the same domain and trigger updates the active memory. Retiring a personal memory deletes its local record. Retiring a workspace learning removes it from ranking and preserves its provenance.
+
 ### Feedback on recall and review
 
 AE records which learnings each context pack delivered for a plan. When the work finishes, the learning decision can say whether each one `helped`, was `irrelevant` or was `wrong`, and whether each review finding was `fixed` or `dismissed`. Harness checks every ID against what the plan actually saw and writes the verdicts to an immutable record in `~/.ae/projects/<repo-id>/feedback/`, so verdicts from every worktree reach consolidation. Each disposition carries Harness's own observation of whether the latest review still reports the finding, and the record cites the decision agent's latest readiness receipt for the plan, so outcomes can later measure how well that agent judged readiness.
@@ -288,13 +307,14 @@ A person can confirm, dispute, retire or promote a learning with `ae learning`. 
 | Host integration (skills, agents, hooks) | The host's configuration directory, for example `~/.claude`, `~/.codex` or `~/.cursor` |
 | Plans, private configuration, solution episodes | `~/.ae/projects/<repo-id>/` |
 | Learnings | `~/.ae/knowledge/<repo-id>/` |
+| Personal memory | `~/.ae/memory/personal/` |
 | Knowledge search index | `~/.ae/index/<repo-id>/knowledge/` |
 | Trust approvals | `~/.ae/trust.yaml` |
 | Recall and review feedback records | `~/.ae/projects/<repo-id>/feedback/` |
 | Runtime evidence for one checkout | `.harness/` in the checkout, excluded from Git |
 | Shared team configuration (optional) | `.github/harness/` in the repository |
 
-`--ae-home <path>` selects a different root for one command; `AE_HOME` sets it for every command. The state home must be outside the product checkout. Every checkout maps to one repository ID: the normalized `origin` remote, or the path of the main worktree when there is no remote. Linked worktrees share it.
+The paths above use the default `~/.ae` root. Set a [saved state directory](hosts.md#choose-where-ae-saves-its-state) with `--state-directory <path>` during setup. `AE_HOME` overrides the saved default for the process, and `--ae-home <path>` selects a root for one command. The state home must be outside the product checkout. Every checkout maps to one repository ID based on the normalized `origin` remote or, without a remote, the main worktree path. Linked worktrees share it.
 
 ## What AE does not claim
 

@@ -4,7 +4,7 @@ import YAML from 'yaml';
 import { isProjectTrusted } from './trust.mjs';
 import { harnessGlobalHome } from './paths.mjs';
 import { writeFileContained, readFileNoFollow } from './fs-safe.mjs';
-import { ENFORCEMENT_MODES, policySourceBinding, snapshotRel } from '../corpus/hooks/lib/policy-snapshot.mjs';
+import { canCachePolicySnapshot, ENFORCEMENT_MODES, policySourceBinding, snapshotRel } from '../corpus/hooks/lib/policy-snapshot.mjs';
 
 import { projectAuthorityFile, resolveProjectAuthority } from './project-authority.mjs';
 
@@ -127,7 +127,7 @@ export function publishPolicySnapshot(workspace, { copilotHome = null, override 
   const policy = loadPolicy(workspace, override, { copilotHome });
   if (JSON.stringify(binding) !== JSON.stringify(policySourceBinding(workspace, home, process.env.HARNESS_ENFORCEMENT, resolveProjectAuthority(workspace, { home })))) throw new Error('Policy or trust changed during resolution; retry');
   const snapshot = { version: 1, scope: override === null ? 'environment' : 'invocation', binding, policy };
-  if (override === null && !writeFileContained(home, snapshotRel(workspace), `${JSON.stringify(snapshot)}\n`)) throw new Error('Could not publish effective policy snapshot');
+  if (override === null && canCachePolicySnapshot(workspace) && !writeFileContained(home, snapshotRel(workspace), `${JSON.stringify(snapshot)}\n`)) throw new Error('Could not publish effective policy snapshot');
   return snapshot;
 }
 

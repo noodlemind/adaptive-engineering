@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { nodeAuthority } from './authority-bin.mjs';
 import { PROOF_AUTHORITY_TIMEOUT_MS } from './proof-authority.mjs';
 import { harnessHome, projectStoreDir } from './external-plans.mjs';
-import { policySourceBinding, snapshotRel, validPolicySnapshot, readPolicySource } from './policy-snapshot.mjs';
+import { canCachePolicySnapshot, policySourceBinding, snapshotRel, validPolicySnapshot, readPolicySource } from './policy-snapshot.mjs';
 
 import { selectProjectAuthority } from './project-authority.mjs';
 
@@ -19,9 +19,11 @@ export function loadHookPolicy(workspace, { ttlKey = 'gate_ttl_minutes', ttlDefa
   let snapshot;
   try {
     binding = sourceBinding(workspace, home);
-    const full = path.join(home, snapshotRel(workspace));
-    if (fs.lstatSync(path.dirname(full)).isSymbolicLink() || fs.lstatSync(full).isSymbolicLink()) return safe;
-    snapshot = JSON.parse(readPolicySource(full)?.toString('utf8') || 'null');
+    if (canCachePolicySnapshot(workspace)) {
+      const full = path.join(home, snapshotRel(workspace));
+      if (fs.lstatSync(path.dirname(full)).isSymbolicLink() || fs.lstatSync(full).isSymbolicLink()) return safe;
+      snapshot = JSON.parse(readPolicySource(full)?.toString('utf8') || 'null');
+    }
   } catch { /* A cold or invalid cache must be refreshed by the authority. */ }
   if (!validPolicySnapshot(snapshot, binding)) {
     const node = nodeAuthority();

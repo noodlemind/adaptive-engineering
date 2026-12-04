@@ -32,6 +32,7 @@ export function buildContextRecord({ workspace, flags = {}, query = '', facts })
   const identity = {
     schema: 'harness.context.v2',
     worktree: worktreeId(workspace),
+    gitHead: snapshot.head ?? null,
     task: { plan: facts.active?.path || null, contractDigest: facts.active ? planDigest(facts.active.text) : null },
     workflow: facts.slice.workflow,
     selection: { queryHash: digest(facts.query ?? query), files: facts.namedFiles },
@@ -77,6 +78,7 @@ export function buildContextRecord({ workspace, flags = {}, query = '', facts })
   const { state, trusted, cause, digest: currentDigest, approvedDigest, inherited, inheritedFrom, binding, statusCommand, recovery } = facts.slice.trust;
   const barrier = {
     schema: record.schema, contextId: record.contextId, worktree: record.worktree,
+    gitHead: record.gitHead,
     task: record.task, workflow: record.workflow && Buffer.byteLength(JSON.stringify(record.workflow)) > 8192 ? compactPlanWorkflow(record.workflow) : record.workflow, policyDigest: record.policyDigest,
     selection: { queryHash: identity.selection.queryHash, filesHash: digest(JSON.stringify(facts.namedFiles)), fileCount: facts.namedFiles.length },
     sourceState: snapshot.state ? { version: snapshot.state.version, digest: snapshot.state.digest, extractorRevision: snapshot.state.extractorRevision, configDigest: snapshot.state.configDigest } : null,

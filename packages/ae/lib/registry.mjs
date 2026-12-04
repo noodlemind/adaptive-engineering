@@ -38,6 +38,7 @@ import { cmdPrepare } from './prepare.mjs';
 import { cmdRoute } from './route.mjs';
 import { cmdLookup, lookupResultOf } from './retrieval/lookup-cmd.mjs';
 import { recallResultOf, getResultOf } from './retrieval/compat-results.mjs';
+import { MEMORY_SCOPES } from './knowledge/personal-memory.mjs';
 import { cmdChecks, checksResultOf, checksExitFor, CHECKS_VERBS } from './checks-cmd.mjs';
 import { cmdConfig, configResultOf, configExitFor, CONFIG_VERBS } from './config-cmd.mjs';
 import { cmdTrust, trustResultOf, TRUST_VERBS } from './trust-cmd.mjs';
@@ -545,6 +546,8 @@ function recallRequireArgs(rest, flags) {
   if (!query) return 'recall requires a query string, e.g. ae recall "orders timeout"';
 }
 
+const recordWorkspaceMemory = argv => parseFlags(argv).scope !== 'personal';
+
 function agentRequireArgs(rest) {
   if (!taskFromArgv(rest)) return 'agent needs a task, e.g. ae agent "make the failing test pass"';
 }
@@ -798,7 +801,10 @@ registerCommand({
 
 // --- setup ------------------------------------------------------------
 
+const STATE_DIRECTORY_FLAG = { name: '--state-directory', type: 'string', valueName: 'path', description: 'save the default AE state directory for future commands', tui: 'cli-only' };
+
 const INSTALL_FLAGS = [
+  STATE_DIRECTORY_FLAG,
   { name: '--target', type: 'string', valueName: 't,..', description: 'installed: vscode, cli, intellij. cursor, codex, and grok are recognized but not installed', required: false, default: null, tui: 'cli-only' },
   { name: '--autonomy', type: 'string', valueName: 'mode', description: 'full | balanced | strict', required: false, default: null, tui: 'cli-only' },
   { name: '--configure-vscode', type: 'boolean', description: 'merge VS Code chat.* discovery settings', required: false, default: false, tui: 'cli-only' },
@@ -810,13 +816,14 @@ const INSTALL_FLAGS = [
 
 registerCommand({
   name: 'host', summary: 'select, configure, inspect or remove an AE host integration', group: 'setup', sideEffect: 'mutate',
-  usage: '<list|setup|status|remove|export> [--host <id>] [--config-home <path>] [--skills-home <path>] [--output-directory <path>]',
+  usage: '<list|setup|status|remove|export> [--host <id>] [--config-home <path>] [--skills-home <path>] [--state-directory <path>] [--output-directory <path>]',
   instrument: false, workspaceJournal: false, surfaces: ['cli'],
   verbs: HOST_VERBS.map(verb => ({ verb, summary: `${verb} host integration`, ...(['list', 'status'].includes(verb) ? { sideEffect: 'read' } : {}) })),
   args: { positionals: [{ name: 'verb', required: false, description: HOST_VERBS.join('|'), default: 'list' }], flags: [
     { name: '--host', type: 'string', valueName: 'id', description: 'claude-code, codex, cursor, terminal or copilot-vscode/cli/intellij' },
     { name: '--config-home', aliases: ['--host-home'], type: 'string', valueName: 'path', description: 'selected host configuration directory' },
     { name: '--skills-home', type: 'string', valueName: 'path', description: 'native skill directory (Codex defaults to ~/.agents/skills)' },
+    { ...STATE_DIRECTORY_FLAG, verbs: ['setup'] },
     { name: '--output-directory', type: 'string', valueName: 'path', description: 'new directory for portable Agent Plugins export', verbs: ['export'] },
   ] }, handler: cmdHost, resultOf: hostResultOf, exitOf: result => result.exitCode,
 });
@@ -1170,15 +1177,18 @@ registerCommand({
 
 registerCommand({
   name: 'recall',
-  summary: 'search team knowledge',
+  summary: 'search team knowledge or a selected memory scope',
   group: 'engineer loop',
   sideEffect: 'read',
+  instrument: recordWorkspaceMemory,
+  workspaceJournal: recordWorkspaceMemory,
   args: {
     positionals: [{ name: 'query', description: 'free-text search terms (joined)', required: true, default: '', variadic: true }],
     flags: [
       { name: '--limit', type: 'number', valueName: 'n', description: 'result count (default 3)', required: false, default: 3, tui: 'prompt' },
       { name: '--collection', aliases: ['-c'], type: 'string', valueName: 'name', description: 'filter by knowledge/collections.yaml', required: false, default: null, tui: 'prompt' },
       { name: '--min-score', type: 'number', valueName: 'n', description: 'minimum score (default 0.15)', required: false, default: 0.15, tui: 'prompt' },
+      { name: '--scope', type: 'string', valueName: 'personal|workspace', description: 'read personal preferences or active workspace learnings', tui: 'cli-only', choices: MEMORY_SCOPES },
             { name: '--include-plans', type: 'boolean', description: 'include matching plans', required: false, default: false, tui: 'cli-only' },
     ],
   },
@@ -1778,7 +1788,7 @@ registerCommand({
   sideEffect: 'mutate',
   capabilities: [],
   outputModes: ['ledger', 'json'],
-  usage: '<status|approve|revoke>',
+  usage: '<status|approve|revoke> [--linked-worktrees]',
   verbs: [
     { verb: 'status', summary: 'whether this project is trusted, why, and which files an approval pins', sideEffect: 'read' },
     { verb: 'approve', summary: 'grant this project permission and pin its policy files by content' },
@@ -1788,7 +1798,9 @@ registerCommand({
     positionals: [
       { name: 'verb', description: TRUST_VERBS.join('|'), required: false, default: 'status' },
     ],
-    flags: [],
+    flags: [
+      { name: '--linked-worktrees', type: 'boolean', description: 'approve matching policy in all registered worktrees from the primary checkout', default: false, verbs: ['approve'], tui: 'cli-only' },
+    ],
   },
     bareSideEffect: 'read',
   handler: cmdTrust,
@@ -2103,13 +2115,16 @@ registerCommand({
 
 registerCommand({
   name: 'remember',
-  summary: 'teach the harness a durable claim (human-teaching episode + learning)',
+  summary: 'remember a personal preference or teach the workspace a durable claim',
   group: 'knowledge',
   sideEffect: 'mutate',
+  instrument: recordWorkspaceMemory,
+  workspaceJournal: recordWorkspaceMemory,
   args: {
     positionals: [{ name: 'claim', description: 'the durable claim text', required: true, default: null }],
     flags: [
       { name: '--trigger', type: 'string', valueName: 't', description: 'applicability condition (required)', required: true, default: null, tui: 'prompt' },
+      { name: '--scope', type: 'string', valueName: 'personal|workspace', description: 'personal across repos or workspace across linked worktrees', tui: 'cli-only', choices: MEMORY_SCOPES },
       { name: '--domain', type: 'string', valueName: 'd', description: 'learning domain directory (default general)', required: false, default: null, tui: 'prompt' },
             { name: '--category', type: 'string', valueName: 'c', description: 'docs/solutions/<category>/ (default teachings)', required: false, default: null, tui: 'prompt' },
       { name: '--tags', type: 'string', valueName: 'a,b', description: 'comma-separated tags', required: false, default: null, tui: 'prompt' },
@@ -2144,9 +2159,11 @@ registerCommand({
   summary: 'human authority over one learning: retire, dispute, confirm, or promote',
   group: 'knowledge',
   sideEffect: 'mutate',
-  usage: '<retire|dispute|confirm|promote> <id> [--reason "<r>"] [--to <path>]',
+  instrument: recordWorkspaceMemory,
+  workspaceJournal: recordWorkspaceMemory,
+  usage: '<retire|dispute|confirm|promote> <id> [--reason "<r>"] [--to <path>] [--scope <personal|workspace>]',
     verbs: [
-    { verb: 'retire', summary: 'retire the learning from ranking (requires --reason)', positionals: ['id'] },
+    { verb: 'retire', summary: 'retire a workspace learning (requires --reason) or erase a personal memory', positionals: ['id'] },
     { verb: 'dispute', summary: 'mark the learning contested pending review (requires --reason)', positionals: ['id'] },
     { verb: 'confirm', summary: 'reaffirm the learning as active and stamp last_confirmed', positionals: ['id'] },
     { verb: 'promote', summary: 'record that behavior now lives in a primitive (requires --to); terminal for the other three', positionals: ['id'] },
@@ -2158,6 +2175,7 @@ registerCommand({
     ],
     flags: [
       { name: '--reason', type: 'string', valueName: 'r', description: 'required for retire/dispute; recorded in the store commit', required: false, default: null, tui: 'prompt' },
+      { name: '--scope', type: 'string', valueName: 'personal|workspace', description: 'retire from the selected scope', tui: 'cli-only', verbs: ['retire'], choices: MEMORY_SCOPES },
             { name: '--to', type: 'string', valueName: 'path', description: 'primitive path recorded on promote (behavior supersedes knowledge)', required: false, default: null, tui: 'prompt', verbs: ['promote'], choices: 'path' },
     ],
   },

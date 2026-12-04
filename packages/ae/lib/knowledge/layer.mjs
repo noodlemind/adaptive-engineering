@@ -138,7 +138,8 @@ export function migrateRenamedBucket(dir, { workspace, context }) {
   }
 }
 
-export function episodeEligibleForLayer(episodeBranch, { layer, currentBranch, defaultBranchName, storeHasBuckets }) {
+export function episodeEligibleForLayer(episodeBranch, { layer, currentBranch, defaultBranchName, storeHasBuckets }, workspaceTeaching = false) {
+  if (workspaceTeaching) return layer === 'golden';
   if (!storeHasBuckets) return true;
   if (layer === 'golden') {
     return Boolean(episodeBranch) && Boolean(defaultBranchName) && episodeBranch === defaultBranchName;

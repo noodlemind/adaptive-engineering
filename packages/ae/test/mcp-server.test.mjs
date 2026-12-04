@@ -279,6 +279,45 @@ test('tool calls use the same CLI and cannot replace startup workspace or inject
   assert.equal(failure.result.isError, true, 'CLI refusal must not become successful tool output');
 });
 
+test('MCP orientation resumes an explicit plan without updating the current session', async t => {
+  const f = fixture(t);
+  const plan = writeVersionedPlan(f.workspace, { name: 'resume an existing plan.md', impacted: ['hello.txt'], taskChecked: false });
+  const outsidePlan = path.join(f.root, 'outside.md');
+  fs.copyFileSync(path.join(f.workspace, plan), outsidePlan);
+  writeSessionState(f.workspace, { activePlan: 'docs/plans/other.md', lastQuery: 'unrelated prior task' });
+  const sessionFile = path.join(f.workspace, '.harness/session.json');
+  const session = fs.readFileSync(sessionFile);
+  const c = client(t, f);
+  await c.init();
+  const query = 'Resume the focused checkout work';
+  const orient = (plan, deliver = false) => c.request('tools/call', { name: 'ae_orient', arguments: { plan, query, deliver } }).response;
+  const read = async (plan, deliver) => {
+    const response = await orient(plan, deliver);
+    assert.equal(response.result?.isError, false, JSON.stringify(response));
+    return JSON.parse(response.result.content[0].text);
+  };
+  const resumed = await read(plan);
+  assert.equal(resumed.task.plan, plan);
+  assert.equal(resumed.workflow.mutationAuthority, 'none');
+  assert.equal(resumed.slice.continuation.state, 'selected');
+  assert.match(resumed.slice.continuation.progress, /Implement the example/);
+
+  const unavailable = await read(outsidePlan);
+  assert.equal(unavailable.slice.continuation.state, 'plan-unavailable');
+  assert.deepEqual(unavailable.workflow.actions, []);
+  assert.equal((await orient('--workspace=/tmp')).error.code, -32602);
+  assert.deepEqual(fs.readFileSync(sessionFile), session);
+  assert.equal(fs.existsSync(path.join(f.workspace, '.harness/events.jsonl')), false);
+
+  const delivery = await read(plan, true);
+  assert.equal(delivery.task.plan, plan);
+  assert.equal(delivery.workflow.mutationAuthority, 'none');
+  const armed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+  assert.equal(armed.lastQuery, query);
+  assert.equal(armed.activePlan, plan);
+  assert.equal(armed.contextSnapshot.plan, plan);
+});
+
 test('malformed messages and newer protocol negotiation remain valid JSON-RPC responses', async t => {
   const f = fixture(t), c = client(t, f);
   const initialized = await c.request('initialize', { protocolVersion: 'future-version', capabilities: {}, clientInfo: { name: 'test', version: '1' } }).response;

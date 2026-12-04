@@ -10,6 +10,7 @@ import { buildContextRecord } from '../lib/context-record.mjs';
 import { validateContextSnapshot } from '../lib/task-handoff.mjs';
 import { addIsolatedWorktree } from '../lib/worktree.mjs';
 import { trustStatus } from '../lib/trust.mjs';
+import { externalPlansDir } from '../lib/project-layout.mjs';
 
 function fixture(t) {
   const f = makeScopes();
@@ -52,6 +53,110 @@ test('both orientation paths assemble the same facts and stable context identity
   assert.equal(f.invoke('--read', '--context-version', '2', '--file', 'a.mjs', '--dry-run').contextId, read.contextId);
   fs.writeFileSync(path.join(f.workspace, 'a.mjs'), 'export const alpha = 2;\n');
   assert.notEqual(f.invoke('--read', '--context-version', '2', '--file', 'a.mjs', '--dry-run').contextId, read.contextId);
+});
+
+test('a fresh worktree and host recover the selected plan progress from the same AE home', (t) => {
+  const primary = fixture(t);
+  const unrelated = fixture(t);
+  const home = path.join(primary.copilotHome, 'continuity');
+  const child = path.join(primary.copilotHome, 'fresh-worktree');
+  const worktree = git(primary.workspace, ['worktree', 'add', '--detach', child, 'HEAD']);
+  assert.equal(worktree.status, 0, worktree.stderr);
+  const plans = externalPlansDir(primary.workspace, { home });
+  fs.mkdirSync(plans, { recursive: true });
+  const plan = path.join(plans, 'recover-retries.md');
+  const content = [
+    '---', 'title: Recover retries', 'status: in-progress', 'plan_lock: true', 'phase: 1', '---',
+    '', '## Plan', '', '### Phase 1: Retry behavior', '', '- [x] Reproduce the retry',
+    '- [ ] Add the focused retry check', '', '## Impacted Files', '', '- `a.mjs`',
+    '', '## Activity', '', '- Reproduced locally.', '- Recorded the outstanding retry check.', '',
+  ].join('\n');
+  fs.writeFileSync(plan, content);
+  fs.writeFileSync(path.join(plans, 'competing-plan.md'), content.replaceAll('retry', 'unrelated'));
+  fs.writeFileSync(path.join(child, 'a.mjs'), 'export const alpha = 9;\n');
+
+  const resume = (workspace, copilotHome, selected = plan) => {
+    const result = runHarness([
+      'orient', '--workspace', workspace, '--copilot-home', copilotHome, '--ae-home', home,
+      '--read', '--context-version', '2', '--dry-run', '--plan', selected, '--json',
+    ], { trust: false });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  const before = resume(primary.workspace, primary.copilotHome);
+  const resumed = resume(child, unrelated.copilotHome);
+  assert.equal(resumed.task.plan, plan);
+  assert.equal(resumed.workflow.plan.revision, before.workflow.plan.revision);
+  assert.equal(resumed.workflow.plan.completedTasks, 1);
+  assert.equal(resumed.workflow.mutationAuthority, 'none');
+  assert.notEqual(resumed.evidence[0].sha256, before.evidence[0].sha256);
+  assert.equal(resumed.slice.continuation.state, 'selected');
+  assert.match(resumed.slice.continuation.progress, /Add the focused retry check/);
+  assert.doesNotMatch(resumed.slice.continuation.progress, /Reproduce the retry|unrelated/);
+  assert.equal(resumed.slice.continuation.latestActivity, 'Recorded the outstanding retry check.');
+  assert.equal(fs.existsSync(path.join(child, '.harness')), false);
+
+  const session = path.join(child, '.harness', 'session.json');
+  fs.mkdirSync(path.dirname(session));
+  fs.writeFileSync(session, JSON.stringify({
+    activePlan: path.join(plans, 'competing-plan.md'), lastQuery: 'competing checkout task', lastContextFiles: ['unrelated.mjs'],
+  }));
+  assert.deepEqual(resume(child, unrelated.copilotHome).selection, resumed.selection);
+  const missing = resume(child, unrelated.copilotHome, path.join(plans, 'missing.md'));
+  assert.equal(missing.slice.continuation.state, 'plan-unavailable');
+  assert.deepEqual(missing.selection.files, []);
+
+  const wrongRepository = resume(unrelated.workspace, unrelated.copilotHome);
+  assert.equal(wrongRepository.slice.continuation.state, 'plan-unavailable');
+  assert.equal(wrongRepository.task.plan, null);
+  assert.deepEqual(wrongRepository.workflow.actions, []);
+});
+
+test('cross-repository research retains the Git baseline and exact local evidence without changing sessions', (t) => {
+  const primary = fixture(t);
+  const secondary = fixture(t);
+  const home = path.join(primary.copilotHome, 'research-state');
+  const secondaryFile = path.join(secondary.workspace, 'a.mjs');
+  fs.writeFileSync(secondaryFile, 'export const beta = 2;\n');
+  assert.equal(git(secondary.workspace, ['add', 'a.mjs']).status, 0);
+  assert.equal(git(secondary.workspace, ['commit', '-qm', 'secondary baseline']).status, 0);
+  fs.writeFileSync(secondaryFile, 'export const beta = 3;\n');
+
+  const scope = ['--ae-home', home, '--context-version', '2'];
+  const args = ['--read', '--dry-run', '--query', 'compare retry behavior', '--file', 'a.mjs', ...scope];
+  const primarySession = path.join(primary.workspace, '.harness', 'session.json');
+  fs.mkdirSync(path.dirname(primarySession));
+  const session = '{"version":1,"lastQuery":"preserve active delivery"}\n';
+  fs.writeFileSync(primarySession, session);
+  const a = primary.invoke(...args);
+  const b = secondary.invoke(...args);
+
+  for (const [record, repo] of [[a, primary], [b, secondary]]) {
+    assert.equal(record.gitHead, git(repo.workspace, ['rev-parse', 'HEAD']).stdout.trim());
+    assert.equal(record.slice.layout.boundRoot, repo.workspace);
+    assert.equal(record.coverage.sourceState, 'validated');
+    assert.equal(record.slice.trust.trusted, false);
+  }
+  assert.notEqual(a.gitHead, b.gitHead);
+  assert.notEqual(a.worktree, b.worktree);
+  assert.equal(a.evidence[0].location, b.evidence[0].location);
+  assert.notEqual(a.evidence[0].sha256, b.evidence[0].sha256);
+
+  const get = (repo, reference) => runHarness([
+    'get', '--workspace', repo.workspace, '--copilot-home', repo.copilotHome,
+    '--path', path.join(repo.workspace, reference), '--dry-run', '--json', ...scope,
+  ], { trust: false });
+  const local = get(secondary, b.evidence[0].reference);
+  assert.equal(local.status, 0, local.stderr);
+  const excerpt = JSON.parse(local.stdout);
+  assert.match(excerpt.excerpt, /beta = 3/);
+  assert.deepEqual(excerpt.evidence.provenance, { root: secondary.workspace, scope: 'workspace' });
+  const wrongRepository = get(primary, b.evidence[0].reference);
+  assert.equal(wrongRepository.status, 3);
+  assert.match(wrongRepository.stdout + wrongRepository.stderr, /E_SOURCE_CHANGED|source changed/);
+  assert.equal(fs.readFileSync(primarySession, 'utf8'), session);
+  assert.equal(fs.existsSync(path.join(secondary.workspace, '.harness')), false);
+  assert.equal(fs.existsSync(home), false);
 });
 
 test('orientation exposes its trust diagnosis and bound recovery without another status request', t => {
@@ -174,6 +279,7 @@ test('an oversized version two response preserves fresh bound trust in its read 
   const result = compactRead();
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 32768);
   assert.equal(result.coverage.renderBarrier, true);
+  assert.equal(result.gitHead, git(f.workspace, ['rev-parse', 'HEAD']).stdout.trim());
   assert.equal(result.slice, null);
   assert.match(result.expansion.reason, /read.*plan|task.*contract/i);
   assert.equal(result.trust.cause, 'never-approved');

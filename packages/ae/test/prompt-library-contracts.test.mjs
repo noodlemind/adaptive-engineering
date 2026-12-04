@@ -375,8 +375,12 @@ test('engineer loads capabilities on demand and owns bounded consultations', () 
   assert.match(surfaces, /on[- ]demand/i);
 
   const engineer = read('packages/ae/corpus/agents/engineer.agent.md');
-  for (const field of ['question', 'acceptance criterion', 'evidence', 'constraints', 'expected response']) {
-    assert.match(engineer, new RegExp(field, 'i'), `consultation packet missing ${field}`);
+  assert.match(engineer, /Use scoped packets[\s\S]*orchestration\.md/);
+  const orchestration = read('packages/ae/corpus/skills/engineer/references/orchestration.md');
+  assert.match(orchestration, /subagent-context-packet\.md/);
+  const packet = read('packages/ae/corpus/skills/references/subagent-context-packet.md');
+  for (const field of ['question', 'acceptance criteria', 'evidence', 'constraints', 'expected response']) {
+    assert.match(packet, new RegExp(field, 'i'), `consultation packet missing ${field}`);
   }
   assert.match(engineer, /own(?:s| the) final/i);
 });
@@ -870,8 +874,8 @@ test('knowledge layer surface: consolidate command and insight lane stay documen
   );
   assert.equal(
     describeCommand('learning')?.usage,
-    '<retire|dispute|confirm|promote> <id> [--reason "<r>"] [--to <path>]',
-    'help documents learning promote'
+    '<retire|dispute|confirm|promote> <id> [--reason "<r>"] [--to <path>] [--scope <personal|workspace>]',
+    'help documents learning promotion and scoped retirement'
   );
   // The skill never writes learnings directly — apply is the sole writer.
   const apply = read('packages/ae/lib/knowledge/apply.mjs');

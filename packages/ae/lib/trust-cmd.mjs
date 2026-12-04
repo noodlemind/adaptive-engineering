@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { parseFlags } from './flags.mjs';
+import { hasFlag, parseFlags } from './flags.mjs';
 import { verbOf } from './positionals.mjs';
 import { resolveCopilotHome } from './paths.mjs';
 import { createStyle, keyWidthFor, EXIT } from './style.mjs';
@@ -28,16 +28,20 @@ function context(argv) {
 
 export async function trustResultOf(argv, ctx = {}) {
   const { verb, workspace, copilotHome, flags } = context(argv);
+  const linkedWorktrees = hasFlag(argv, '--linked-worktrees');
   if (!TRUST_VERBS.includes(verb)) {
     throw usageError(`unknown trust verb: ${verb}`, `one of ${TRUST_VERBS.join(', ')}`);
   }
+  if (linkedWorktrees && verb !== 'approve') throw usageError('--linked-worktrees requires ae trust approve', 'ae help trust');
+  if (flags.dryRun && verb !== 'status') throw usageError('--dry-run cannot approve or revoke trust', 'use ae trust status --dry-run to inspect trust without changes');
 
-  if (verb === 'status') return { verb, ...trustStatus({ workspace, copilotHome, home: flags.harnessHome, readOnly: flags.dryRun }), checkReadiness: inspectCheckReadiness({ workspace, copilotHome, home: flags.harnessHome }) };
+  const binding = { workspace, copilotHome, home: flags.harnessHome, skillsHome: flags.skillsHome, readOnly: flags.dryRun };
+  if (verb === 'status') return { verb, ...trustStatus(binding), checkReadiness: inspectCheckReadiness(binding) };
 
-  const before = trustStatus({ workspace, copilotHome, home: flags.harnessHome });
+  const before = trustStatus(binding);
   const after = verb === 'approve'
-    ? approveProject({ workspace, copilotHome, home: flags.harnessHome })
-    : revokeProject({ workspace, copilotHome, home: flags.harnessHome });
+    ? approveProject({ ...binding, linkedWorktrees })
+    : revokeProject(binding);
 
     const events = ctx?.events;
   const sink = typeof events?.withCommand === 'function' ? events.withCommand('trust') : events;
@@ -69,6 +73,7 @@ export async function cmdTrust(argv, ctx = {}) {
     const keyWidth = keyWidthFor(['project', 'trust', 'pinned', 'store']);
     console.log(ui.line({ state: STATE_STYLE[result.state] || 'warn', key: 'trust', value: result.state, note: result.reason, keyWidth }));
     if (result.inherited) console.log(ui.line({ key: 'inherited', value: result.inheritedFrom, keyWidth }));
+    if (result.linkedWorktrees) console.log(ui.line({ key: 'scope', value: 'primary and registered linked worktrees with matching policy', keyWidth }));
     console.log(ui.line({ key: 'project', value: result.project, keyWidth }));
     console.log(ui.line({ key: 'pinned', value: result.pinned.join(', '), keyWidth }));
     console.log(ui.line({ key: 'store', value: result.store, keyWidth }));

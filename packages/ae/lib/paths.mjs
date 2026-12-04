@@ -70,7 +70,7 @@ export function resolveCopilotRuntime(flags = {}) {
 }
 
 /** Apply --harness-home before any command reads the home. The flag wins over HARNESS_HOME. A repeated flag uses the last path, matching parseFlags. */
-export function applyHarnessHomeFlag(argv, { valueFlags = new Set() } = {}) {
+export function applyHarnessHomeFlag(argv, { valueFlags = new Set(), useConfiguredHome = true } = {}) {
   const scan = argv.slice(0, argv.indexOf('--') === -1 ? argv.length : argv.indexOf('--'));
   for (let i = 0; i < scan.length; i++) {
     const token = scan[i];
@@ -95,7 +95,10 @@ export function applyHarnessHomeFlag(argv, { valueFlags = new Set() } = {}) {
       name = token;
       value = scan[++i];
     }
-    else continue;
+    else {
+      if (!token.includes('=') && valueFlags.has(token)) i++;
+      continue;
+    }
     if (!value || value.startsWith('--')) {
       throw Object.assign(new Error('invalid --harness-home: requires a directory path'), {
         code: 'E_USAGE',
@@ -110,7 +113,7 @@ export function applyHarnessHomeFlag(argv, { valueFlags = new Set() } = {}) {
     throw Object.assign(new Error('--ae-home conflicts with --harness-home'), { code: 'E_USAGE', exit: 2 });
   }
   if (!chosen) {
-    normalizeRuntimeEnvironment();
+    normalizeRuntimeEnvironment(process.env, { useConfiguredHome });
     return null;
   }
   process.env.HARNESS_HOME = path.resolve(chosen);

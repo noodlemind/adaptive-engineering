@@ -210,6 +210,7 @@ export function runInsightCompound({ workspace, copilotHome, flags, log = () => 
         .join(',')
     : '';
   const fmLines = [`title: ${yamlQuote(title)}`, `kind: ${kind}`, `date: ${date}`];
+  if (kind === 'human-teaching' && flags.scope === 'workspace') fmLines.push('memory_scope: workspace');
   if (verifiedProof) fmLines.push(`verification: ${yamlQuote(verifiedProof.evidencePath)}`, `work_contract: ${verifiedProof.binding.planDigest}`, `proof_identity: ${verifiedProof.verificationIdentity}`);
   const resourceUses = verifiedProof ? loadedResourceUses({ workspace, copilotHome, home, plan: publicationPlan }) : [];
   if (resourceUses.length) fmLines.push(`resource_uses: ${JSON.stringify(resourceUses)}`);

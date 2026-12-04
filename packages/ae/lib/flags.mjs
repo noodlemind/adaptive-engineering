@@ -165,6 +165,7 @@ export function parseFlags(argv) {
     doesNotApply: null,
     shows: null,
     authority: null,
+    scope: null,
     yes: false,
     layer: null,
     branch: null,
@@ -254,6 +255,11 @@ export function parseFlags(argv) {
       if (!value || value.startsWith('--')) invalidFlag('--from-home', value, 'requires a directory path');
       flags.fromHome = value;
     }
+    else if (a === '--state-directory' || a.startsWith('--state-directory=')) {
+      const value = a === '--state-directory' ? scan[++i] : a.slice('--state-directory='.length);
+      if (!value || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value)) invalidFlag('--state-directory', value, 'requires a directory path');
+      flags.stateDirectory = value;
+    }
     else if (a.startsWith('--from-id=') || a === '--from-id') {
       const value = a === '--from-id' ? scan[++i] : a.slice('--from-id='.length);
       if (!validStorageSourceId(value)) invalidFlag('--from-id', value, 'requires local-<12 hex digits> or a canonical remote storage ID');
@@ -290,10 +296,12 @@ export function parseFlags(argv) {
       const value = a.split('=').slice(1).join('=');
       if (!value) invalidFlag('--workspace', value, 'requires a workspace path');
       flags.workspace = value;
+      flags.workspaceExplicit = true;
     } else if (a === '--workspace') {
       const next = scan[++i];
       if (next === undefined || next === '' || next.startsWith('--')) invalidFlag('--workspace', next, 'requires a workspace path');
       flags.workspace = next;
+      flags.workspaceExplicit = true;
     }
     else if (a === '-c' || a === '--collection') flags.collection = scan[++i];
     else if (a.startsWith('--collection=')) flags.collection = a.split('=')[1];
@@ -392,6 +400,11 @@ export function parseFlags(argv) {
     else if (a === '--authority') {
       const next = scan[i + 1];
       if (next !== undefined && !next.startsWith('--')) flags.authority = scan[++i];
+    }
+    else if (a === '--scope' || a.startsWith('--scope=')) {
+      const value = a === '--scope' ? scan[++i] : a.slice('--scope='.length);
+      if (!value || value.startsWith('--')) invalidFlag('--scope', value, 'requires a scope');
+      flags.scope = value;
     }
     else if (a.startsWith('--since=')) {
       const value = a.split('=').slice(1).join('=');

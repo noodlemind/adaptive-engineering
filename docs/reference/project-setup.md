@@ -56,10 +56,22 @@ package installation.
 The trust diagnosis carries its workspace, selected authority home, and exact
 approval store. Recovery names the Engineer or the person who owns the next
 action. Invalid stores and unavailable or mismatched policy require inspection
-before approval. A stale direct worktree grant can yield to an independently
-current primary grant when the recorded worktree belongs to the same repository
-and contains exactly the approved policy. Direct revocation remains decisive.
-Read-only status and recovery inspection belong to the Engineer.
+before approval. Once the person confirms approval, Engineer reruns
+`ae trust status --json` with the same workspace and homes and retries the
+blocked step when it reports current trust.
+
+Worktrees recorded by `ae worktree` inherit the primary's current approval when
+their pinned policy matches exactly. From the primary checkout, a person can run
+`ae trust approve --linked-worktrees` to cover matching worktrees created by Git
+or a coding host, including worktrees created later. AE validates Git's worktree
+registration and the physical common Git directory. This scope stays with that
+local repository and selected AE home. A policy change can require review again.
+Reapproving a policy in the same primary checkout preserves scope. Revoking the
+primary stops inherited trust, and a direct worktree revocation blocks fallback
+to the primary. Independently approved worktrees retain their direct approval.
+Linked checkouts refresh effective policy through the CLI when an installed AE
+hook needs it. A primary policy edit takes effect on the next check even when
+the child files and approval store did not change.
 
 Ignored shared policy is not carried into a worktree. Initialization refuses to create competing private authority when that primary policy is absent from the linked checkout. Matching interrupted shared publication can be inspected with `ae init-repo --shared --dry-run` and recovered through the existing reconciler when shared publication is authorized. All supported policy sources matter; one matching check does not resolve a conflict. An unapplied shared-promotion preview reports readiness as `deferred`. Apply the reviewed promotion before inspecting delivery prerequisites.
 
