@@ -122,11 +122,10 @@ export function appendStoreFile(file, content, { newlineGuard = false } = {}) {
 
 export function removeStoreFile(file) {
   const p = storePathParts(file);
-  return p ? removeContainedFile(p.storeRoot, p.rel) : false;
+  return p ? removeContainedFile(assertRealpathContained(p.storeRoot, p.rel)) : false;
 }
 
-function removeContainedFile(root, rel) {
-  const full = assertRealpathContained(root, rel);
+function removeContainedFile(full) {
   if (!full) return false;
   try {
     fs.rmSync(full, { force: true });
@@ -149,7 +148,8 @@ export function listPersonalMemoryFiles(home) {
 }
 
 export function removePersonalMemoryFile(home, name) {
-  return PERSONAL_MEMORY_RECORD.test(name) && removeContainedFile(home, path.join(PERSONAL_MEMORY_DIRECTORY, name));
+  return PERSONAL_MEMORY_RECORD.test(name)
+    && removeContainedFile(assertRealpathContained(home, path.join(PERSONAL_MEMORY_DIRECTORY, name)));
 }
 
 export function quarantineSymlinkedStorePath(file) {
