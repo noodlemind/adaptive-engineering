@@ -1,6 +1,6 @@
 # Discoverable capability inventory. Skill metadata remains the primary trigger surface.
 version: 2
-updated: 2026-11-06
+updated: 2026-12-02
 lifecycle_states: [candidate, experimental, active, deprecated, retired]
 
 engineer:
@@ -123,6 +123,14 @@ capabilities:
     origin: starter
     triggers: [missing plan, unlocked plan, implement gate C1 C3]
     usage_count: 0
+  first-frame:
+    type: skill
+    status: experimental
+    owner: developer-experience
+    version: 1
+    origin: engineer-intake
+    triggers: [explicit framing, material ambiguity about outcome, material ambiguity about scope, material ambiguity about proof]
+    eval_suite: packages/ae/eval/host/first-frame-cases.json
   harness-doctor: {type: skill, status: active, owner: developer-experience, version: 1, origin: starter}
   import-conventions: {type: skill, status: active, owner: developer-experience, version: 1, origin: starter}
   index-memory: {type: skill, status: active, owner: developer-experience, version: 1, origin: starter}

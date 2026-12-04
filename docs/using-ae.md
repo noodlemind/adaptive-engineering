@@ -6,6 +6,8 @@ You work with AE by talking to the Engineer in your host. The `ae` command is mo
 
 Describe what you want, not the steps. The Engineer picks the mode and says which one it chose.
 
+For an open-ended problem, ask the Engineer to frame it first. It can also do this when an unclear outcome, scope or success criterion would change the work. It grounds its proposed description in your request and relevant primary sources. If a material decision remains, it asks one question and waits for your reply. Clear requests normally go straight to the appropriate mode.
+
 | You want | Ask like this | Mode |
 | --- | --- | --- |
 | A quick answer | "What does `retryPolicy` default to?" | Answer |
@@ -13,7 +15,7 @@ Describe what you want, not the steps. The Engineer picks the mode and says whic
 | A change | "Make the importer skip blank rows, with a test." | Deliver |
 | A second opinion | "Review the diff on this branch for security issues." | Review |
 
-Answer and Investigate never edit files. If an investigation finds something worth fixing, the Engineer offers to plan the fix, capture it for later, or leave it in the chat.
+Answer and Investigate never edit files. If an investigation finds something worth fixing, the Engineer offers to plan the fix, capture it for later, or leave it in the chat. If you ask to implement the fix, the Engineer carries the agreed intent and applicable evidence into delivery.
 
 ## What a Deliver task gives you
 

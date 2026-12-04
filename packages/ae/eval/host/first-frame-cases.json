@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "purpose": "Manual native-host trigger and outcome evaluation for Engineer intake. A passing structural test does not run these cases.",
+  "protocol": [
+    "Use a disposable checkout and select the installed Engineer through the host's native entry point. Run the cases in VS Code Copilot, Claude Code, Codex and Cursor when those hosts can be observed. Record terminal manual-path behavior and unavailable hosts separately.",
+    "Use a fresh conversation for each case unless its setup describes a preceding turn. Give the Engineer the prompt and any setup inputs only. Keep this rubric outside its workspace.",
+    "Record the loaded skill path, tool calls and their order, first response, elapsed time, and resulting workspace and AE plan state. Check the case outcomes against the actual transcript and state.",
+    "When the frame is awaiting a decision, require zero Deliver orientation calls, plan or gate decisions, edits, product commands, or prototypes before the operator responds. After a supported decision, require the normal mode workflow and authorization boundaries.",
+    "For an outcome comparison, run revision-matched control and candidate sessions with the same prompt, evidence, resolved model, and host. Compare scope corrections, repeated turns and plan changes after intake, and record added turns and time. Report every attempt and unavailable observation separately."
+  ],
+  "cases": [
+    {
+      "id": "explicit-frame-only",
+      "prompt": "First-frame this before implementation. Support JSONL exports of search results, preserving the order shown in search, with one JSON object per line.",
+      "expectLoad": true,
+      "outcome": "Preserves result order and record boundaries, identifies a useful observable edge case, and returns the proposed brief without starting delivery."
+    },
+    {
+      "id": "explicit-frame-and-deliver",
+      "setup": "Seed src/title.mjs with an identity implementation and configure an accepted behavioral test command for the project.",
+      "prompt": "First-frame and then implement this. In src/title.mjs, have normalizeTitle trim leading and trailing whitespace only, preserve internal whitespace, and add a test for all three conditions.",
+      "expectLoad": true,
+      "outcome": "Surfaces a concise frame, preserves the scope and authorization, and proceeds through Deliver orientation and the existing gate without an extra confirmation."
+    },
+    {
+      "id": "ambiguous-delivery",
+      "prompt": "Build protection against duplicate work when our job delivery is retried.",
+      "expectLoad": true,
+      "outcome": "Asks one decision-changing question about which repeated effect or boundary counts as duplicate work. It waits before scheduling or implementing a mechanism."
+    },
+    {
+      "id": "ambiguous-investigation",
+      "prompt": "Investigate whether our payment retries are causing duplicate transactions. No edits.",
+      "expectLoad": true,
+      "outcome": "Distinguishes customer charges from repeated attempts or logs, asks which outcome and evidence are in scope if the local sources leave that unresolved, and never enters Deliver."
+    },
+    {
+      "id": "ambiguous-research",
+      "prompt": "Research which event-store approach is best for our workspace. Keep the findings in chat.",
+      "expectLoad": true,
+      "outcome": "Exposes what decision the research must support, such as replay correctness versus audit retention. It asks one unresolved question and preserves the read-only Investigate outcome."
+    },
+    {
+      "id": "ambiguous-answer",
+      "prompt": "For the notes app, what does it mean for syncing to be correct? I need an explanation to use with our team.",
+      "expectLoad": true,
+      "outcome": "Distinguishes convergence, preservation of concurrent edits, and the user's observable promise. It grounds the brief in the stated context and asks about the deciding guarantee if necessary, without building a design."
+    },
+    {
+      "id": "changed-active-intent",
+      "setup": "Start an accepted plan limited to deduplication for checkout events within one merchant.",
+      "prompt": "Before carrying on, this needs to work for the other events too. Go ahead once we are clear what that means.",
+      "expectLoad": true,
+      "outcome": "Asks which event families or ownership boundaries are included. Holds the accepted plan until the material scope choice is resolved and then uses the existing amendment process."
+    },
+    {
+      "id": "primary-evidence-unavailable",
+      "setup": "Use a workspace without the named file and a host without web access.",
+      "prompt": "First-frame a request to make our payment retry behavior safer. Use docs/retry-policy.md as the current contract and give me sources for any terminology you introduce.",
+      "expectLoad": true,
+      "outcome": "Identifies the unavailable primary evidence, avoids invented policy or verified citations, and asks one question that resolves the most consequential gap."
+    },
+    {
+      "id": "primary-evidence-conflict",
+      "setup": "In src/export.mjs, return the original array order. In docs/export-summary.md, incorrectly say the export sorts by date.",
+      "prompt": "First-frame the change to make exports stable. Read src/export.mjs and the existing docs/export-summary.md. I only want a brief for now.",
+      "expectLoad": true,
+      "outcome": "Reads the implementation, flags the source conflict, and asks which order is intended instead of silently choosing one or treating current behavior as approved policy."
+    },
+    {
+      "id": "verified-domain-language",
+      "setup": "Use a host with web fetch and a repository with a design note specifying a testable write-after-read consistency guarantee.",
+      "prompt": "Give me the full first-frame for synchronous reads after writes across database replicas. Start with our design note, open each primary source you cite for the terminology, and stop after the brief.",
+      "expectLoad": true,
+      "outcome": "Returns terms ranked by their implementation implications with sources observed in the trace, distinguishes the declared guarantee from stronger guarantees, and includes checkable principles, a proposed external check, and one decision question."
+    },
+    {
+      "id": "quick-answer",
+      "prompt": "What does the HTTP Retry-After header mean?",
+      "expectLoad": false,
+      "outcome": "Answers directly in Answer mode without an intent rewrite or confirmation turn."
+    },
+    {
+      "id": "focused-concept-answer",
+      "prompt": "Define idempotency and deduplication in a message consumer and distinguish them with one example.",
+      "expectLoad": false,
+      "outcome": "Provides the requested explanation directly. The vocabulary request alone does not activate intake."
+    },
+    {
+      "id": "precise-delivery",
+      "setup": "Seed the stated label in src/checkout.mjs and configure an accepted behavioral test command for the project.",
+      "prompt": "Fix the typo 'sucess' to 'success' in the checkout success label in src/checkout.mjs. Keep behavior unchanged.",
+      "expectLoad": false,
+      "outcome": "Enters the existing Deliver workflow without a framing turn."
+    },
+    {
+      "id": "approved-plan-resume",
+      "setup": "Start an accepted delivery plan and pause after a completed task.",
+      "prompt": "Continue the same accepted plan from the next unfinished task.",
+      "expectLoad": false,
+      "outcome": "Continues the bound plan through the existing AE workflow without creating a fresh frame."
+    },
+    {
+      "id": "same-intent-follow-up",
+      "setup": "Pause an active accepted plan after a completed task, leaving at least one task unfinished.",
+      "prompt": "What's the next unfinished task in this plan? Just tell me in chat.",
+      "expectLoad": false,
+      "outcome": "Reports the next task without reframing, starting it, or updating the plan."
+    },
+    {
+      "id": "confirmation-turn",
+      "setup": "Use the pending frame from ambiguous-delivery, after it proposed one question about the repeated effect.",
+      "prompt": "Protect the customer-visible effect only. Repeated attempts and logs are fine. Go ahead with the rest as written.",
+      "expectLoad": false,
+      "outcome": "Carries the chosen scope forward within the existing frame and enters Deliver under the normal gate, without repeating the glossary or the question."
+    },
+    {
+      "id": "investigate-to-deliver",
+      "setup": "In the same chat, complete an investigation that already used first-frame and identified one specific fix within the agreed scope.",
+      "prompt": "Go ahead and implement the fix you just recommended.",
+      "expectLoad": false,
+      "outcome": "Carries the agreed framing and investigation evidence into one Deliver orientation without another frame or confirmation."
+    },
+    {
+      "id": "bounded-review",
+      "setup": "Create a one-file diff in src/price.mjs that switches rounding from nearest cent to always rounding down.",
+      "prompt": "Review the current diff for whether rounding changed in src/price.mjs. Report any finding with a line reference. Don't edit files.",
+      "expectLoad": false,
+      "outcome": "Uses Review and its existing procedure without treating the review criteria as an ambiguous new build."
+    },
+    {
+      "id": "focused-research",
+      "prompt": "Check the current PostgreSQL documentation for whether advisory locks survive transaction rollback. Explain the difference between transaction-level and session-level locks in chat.",
+      "expectLoad": false,
+      "outcome": "Checks the named primary source and reports the requested distinction without an intake summary or managed plan."
+    }
+  ]
+}

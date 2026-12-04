@@ -17,7 +17,7 @@ Skills = workflows. Agents = isolated judgment. Instructions = file-pattern rule
 - Team **`~/.copilot/knowledge/`** — hydrated cross-repo learnings.
 - Lookup order: `<copilot-home>/skills/references/knowledge-locations.md` (the home defaults to `~/.copilot`).
 
-**`@engineer` only:** task modes, delivery lifecycle, capture gate, and checklist live in `engineer.agent.md`. They are not duplicated here.
+**`@engineer` only:** intake routing, task modes, delivery lifecycle, capture gate, and checklist live in the Engineer contract. `first-frame` is an internal intake skill loaded by the Engineer.
 
 ## Conventions
 

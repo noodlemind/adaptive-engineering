@@ -25,7 +25,7 @@ AE answers each one with a mechanism rather than a prompt. Host hooks deny produ
            Review      → independent assessment
 ```
 
-You ask the Engineer for an outcome. It picks one of four modes. Only Deliver can edit files, and every Deliver task runs the same loop. The `ae` harness never calls a model: it orients the task, locks the plan, gates edits, runs checks without a shell, and stores evidence and learnings outside your repository.
+You ask the Engineer for an outcome. It picks one of four modes. When uncertainty could change the outcome, scope or proof, the Engineer can clarify the request with you before starting. Only Deliver can edit files, and every Deliver task runs the same loop. The `ae` harness never calls a model: it orients the task, locks the plan, gates edits, runs checks without a shell, and stores evidence and learnings outside your repository.
 
 ```mermaid
 flowchart TD
