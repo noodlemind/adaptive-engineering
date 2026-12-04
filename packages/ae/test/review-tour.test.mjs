@@ -91,6 +91,26 @@ test('tour accepts test-only entries, code-only work refs, and a per-entry test 
   }
 });
 
+test('tour rejection names the 128 bound when a code or test list is too long', async t => {
+  const { input, args } = fixture(t);
+  const source = (file, symbol) => ({ path: file, line: 1, symbol });
+  const tooMany = Array.from({ length: 129 }, () => source('src.js', 'run'));
+  const cases = [
+    ['code', [{ step: 'Read the request.', component: 'request', code: tooMany }]],
+    ['tests', [{ step: 'Read the assertion.', component: 'test', tests: tooMany }]],
+  ];
+  for (const [field, readingOrder] of cases) {
+    const invalid = structuredClone(input);
+    invalid.readingOrder = readingOrder;
+    await assert.rejects(createReviewTour({ ...args, input: invalid }), error => {
+      assert.equal(error.code, 'E_USAGE');
+      assert.match(error.message, new RegExp(`readingOrder\\[0\\] ${field} exceeds the 128-entry bound`));
+      assert.doesNotMatch(error.message, /Allowed shapes/);
+      return true;
+    });
+  }
+});
+
 test('tour rejection names the reading-order constraint and allowed shapes', async t => {
   const { input, args } = fixture(t);
   const invalid = structuredClone(input);

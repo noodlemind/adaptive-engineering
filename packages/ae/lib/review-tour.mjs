@@ -34,20 +34,19 @@ function sourceRef(workspace, ref) {
   return { path: ref.path, line: ref.line, ...(ref.symbol === undefined ? {} : { symbol: ref.symbol }), sha256: digest(bytes) };
 }
 
-function boundedRefs(value) {
-  return Array.isArray(value) && value.length <= 128 ? value : null;
-}
-
 function readingOrderEntry(value, index, ids, capture) {
   if (!ids.has(value?.component)) throw fail('reading step must name a context component');
   const hasCode = Object.hasOwn(value, 'code');
   const hasTests = Object.hasOwn(value, 'tests');
   const hasTest = Object.hasOwn(value, 'test');
-  const code = hasCode ? boundedRefs(value.code) : [];
-  const tests = hasTests ? boundedRefs(value.tests) : [];
+  const code = !hasCode ? [] : Array.isArray(value.code) ? value.code : null;
+  const tests = !hasTests ? [] : Array.isArray(value.tests) ? value.tests : null;
+  if (code && code.length > 128) throw fail(`readingOrder[${index}] code exceeds the 128-entry bound`);
+  if (tests && tests.length > 128) throw fail(`readingOrder[${index}] tests exceeds the 128-entry bound`);
   const single = hasTest && value.test && typeof value.test === 'object' && !Array.isArray(value.test) ? value.test : null;
   const testRefs = [...(tests || []), ...(single ? [single] : [])];
-  if ((hasCode && !code) || (hasTests && !tests) || (hasTest && !single) || (!code?.length && !testRefs.length) || testRefs.length > 128) {
+  if (testRefs.length > 128) throw fail(`readingOrder[${index}] tests exceeds the 128-entry bound`);
+  if ((hasCode && !code) || (hasTests && !tests) || (hasTest && !single) || (!code?.length && !testRefs.length)) {
     throw fail(`readingOrder[${index}] violates constraint reading-order-entry. Allowed shapes: ${READING_ORDER_SHAPES}`);
   }
   return { step: text(value.step, 'reading step'), component: value.component, code: code.map(capture), tests: testRefs.map(capture) };
