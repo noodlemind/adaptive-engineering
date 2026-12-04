@@ -23,7 +23,22 @@ The legacy aliases `vscode`, `cli`, `intellij` and `claude` are still accepted f
 
 Setup records which files it owns. It merges its hook groups into your existing configuration and refuses to overwrite files it does not own or files you have changed.
 
-Then start the Engineer in that host:
+### Choose where AE saves its state
+
+```bash
+ae host setup --host claude-code --state-directory "$HOME/Engineering/AE State"
+ae install --target cli --state-directory "$HOME/Engineering/AE State"
+```
+
+Use either command for the host you are setting up. `--state-directory` saves a per-user default for future AE CLI runs and host setups. The directory must be outside the product checkout. It holds plans, learnings, private memories, project configuration, indexes and trust approvals. An explicit setup selection applies even when `AE_HOME` is set. For later commands, `AE_HOME` can override the saved default and `--ae-home` selects a root for one call. When both setup flags are present, `--state-directory` and `--ae-home` must name the same directory.
+
+Setup leaves previously saved records at their existing paths. A fresh directory starts with its own trust approvals. To carry state forward, follow [the explicit state migration](migration/ae.md#move-existing-saved-work) before selecting the destination.
+
+Installed integrations that pin a state directory keep that binding until refreshed. After changing the default, run `ae host setup --host <id>` for each additional native integration you want to use with it. For Copilot hosts, rerun setup with the new `--state-directory` so existing VS Code profile bindings are updated. For native hosts, `ae host status --host <id>` reports the configured state directory. Hosts you originally configured with explicit config or skills paths still need those paths for updates.
+
+For the terminal host, its default integration also lives under the state directory. Use `ae host setup --host terminal --state-directory <path>` when switching to a different directory.
+
+### Start the Engineer
 
 | Host | Start the Engineer |
 | --- | --- |

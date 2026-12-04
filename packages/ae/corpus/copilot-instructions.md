@@ -12,8 +12,8 @@ Skills = workflows. Agents = isolated judgment. Instructions = file-pattern rule
 
 ## Plans and knowledge
 
-- Product **`~/.ae/projects/<repo-id>/plans/`** — new per-issue context packs (`status`, `plan_lock`, `phase`, `## Memory Cards`); existing **`.harness/plans/`** and **`docs/plans/`** remain readable legacy locations. Use CLI-returned plan paths and decision files for managed updates.
-- New repo-private episodes **`~/.ae/projects/<repo-id>/docs/solutions/`**; committed `docs/solutions/` remains readable.
+- Product **`<ae-home>/projects/<repo-id>/plans/`** — new per-issue context packs (`status`, `plan_lock`, `phase`, `## Memory Cards`); existing **`.harness/plans/`** and **`docs/plans/`** remain readable legacy locations. Use CLI-returned plan paths and decision files for managed updates.
+- New repo-private episodes **`<ae-home>/projects/<repo-id>/docs/solutions/`**; committed `docs/solutions/` remains readable.
 - Team **`~/.copilot/knowledge/`** — hydrated cross-repo learnings.
 - Lookup order: `<copilot-home>/skills/references/knowledge-locations.md` (the home defaults to `~/.copilot`).
 

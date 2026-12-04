@@ -4,6 +4,7 @@ import path from 'path';
 import { readLock } from './lock.mjs';
 import { resolveContainedPath } from './sync.mjs';
 import { resolveCopilotRuntime } from './paths.mjs';
+import { STATE_DIRECTORY_FILE } from '../corpus/hooks/lib/runtime-identity.mjs';
 
 const PATH_MARKER = '# harness global bin';
 const PATH_EXPORT = 'export PATH="$HOME/.copilot/bin:$PATH"';
@@ -28,6 +29,7 @@ function harnessShimSource({ home, skillsHome }) {
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -46,7 +48,15 @@ if (!fs.existsSync(bin)) {
 const args = process.argv.slice(2);
 const env = { ...process.env, COPILOT_HOME: copilotHome };
 if (path.relative(installedHome, copilotHome) === '') {
-  if (!env.AE_HOME && !env.HARNESS_HOME) env.AE_HOME = ${JSON.stringify(home)};
+  const boundary = args.indexOf('--');
+  const setupArgs = args.slice(1, boundary === -1 ? args.length : boundary);
+  const selectsState = ['host', 'install', 'upgrade'].includes(args[0])
+    && setupArgs.some(arg => arg === '--state-directory' || arg.startsWith('--state-directory='));
+  const savedState = path.join(os.homedir(), ${JSON.stringify(STATE_DIRECTORY_FILE)});
+  // The CLI validates the selector. Avoid hiding a saved or invalid selector behind the launcher's fallback.
+  if (!env.AE_HOME && !env.HARNESS_HOME && !selectsState && !fs.lstatSync(savedState, { throwIfNoEntry: false })) {
+    env.AE_HOME = ${JSON.stringify(home)};
+  }
   if (!env.AE_SKILLS_HOME && !env.HARNESS_SKILLS_HOME) env.AE_SKILLS_HOME = ${JSON.stringify(skillsHome)};
 }
 const result = spawnSync(process.execPath, [bin, ...args], {

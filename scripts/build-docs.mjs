@@ -28,6 +28,7 @@ const pages = [
   ['docs/reference/experiments.md', 'reference/experiments.md', '/reference/experiments/', 'Bounded experiments'],
   ['docs/reference/capability-lifecycle.md', 'reference/capability-lifecycle.md', '/reference/capability-lifecycle/', 'Adaptive capability lifecycle'],
   ['docs/reference/model-preferences.md', 'reference/model-preferences.md', '/reference/model-preferences/', 'Model preferences'],
+  ['docs/reference/engineer-orchestration.md', 'reference/engineer-orchestration.md', '/reference/engineer-orchestration/', 'Engineer orchestration'],
 ];
 const permalinks = new Map(pages.map(([input, , permalink]) => [input, permalink]));
 

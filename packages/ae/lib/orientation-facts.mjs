@@ -24,6 +24,8 @@ import { detectWorkspace, emptyLayout } from './workspace-layout.mjs';
 import { withGitIdentityCache } from './git-observation-cache.mjs';
 import { capabilityContext, adaptationContext } from './adaptive-context.mjs';
 import { planWorkflow } from './plan-decisions.mjs';
+import { buildPlanView } from './plan-view.mjs';
+import { redactSecrets } from './secret-scan.mjs';
 
 function indexPlane(plane) {
   if (!plane?.indexed) return 'missing';
@@ -37,7 +39,8 @@ export function collectOrientationFacts(options = {}) {
 
 function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', files, graphPreparation } = {}) {
   const session = readSession(workspace) || {};
-  const q = query || flags.query || (flags.contextVersion === 2 ? session.lastQuery || '' : '');
+  const explicitContinuation = flags.contextVersion === 2 && Boolean(flags.plan);
+  const q = query || flags.query || (flags.contextVersion === 2 && !explicitContinuation ? session.lastQuery || '' : '');
   const sourceSnapshot = flags.contextVersion === 2 ? captureWorkingSources(workspace) : null;
   const home = flags.harnessHome || flags.home;
   const failures = [];
@@ -45,9 +48,9 @@ function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', 
     try { return read(); } catch { failures.push(name); return fallback; }
   };
   const matches = advisory('plans', [], () => findMatchingPlans(workspace, q, flags.limit || 3));
-  const active = advisory('active-plan', null, () => flags.plan ? loadPlan(workspace, flags.plan) : pickActivePlan(workspace, session, matches, listPlanRels(workspace)));
+  const active = advisory('active-plan', null, () => flags.plan ? loadPlan(workspace, flags.plan, { home }) : pickActivePlan(workspace, session, matches, listPlanRels(workspace)));
   const supplied = Array.isArray(files) ? files : flags.files;
-  const priorFiles = flags.contextVersion === 2 ? session.lastContextFiles || session.files : session.files;
+  const priorFiles = explicitContinuation ? [] : flags.contextVersion === 2 ? session.lastContextFiles || session.files : session.files;
   const namedFiles = supplied?.length ? supplied : active ? parseImpactedFiles(active) : priorFiles || [];
   const learnings = advisory('learnings', [], () => {
     const { mode } = readStoreConfig(workspace, { home });
@@ -87,10 +90,11 @@ function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', 
   const obligation = resolveObligation(workspace, active, q);
   const performance = performanceContext({ workspace, home, files: namedFiles || [] });
   const flowModel = advisory('flow-model', null, () => flowModelContext({ workspace, home, files: namedFiles || [], query: q }));
-  let trust = trustStatus({ workspace, copilotHome, home });
+  let trust = trustStatus({ workspace, copilotHome, home, readOnly: Boolean(flags.dryRun) });
   const checkReadiness = inspectCheckReadiness({ workspace, copilotHome, home });
   // Check preparation can change policy bytes, so defer the approval handoff until checks are ready.
   if (!checkReadiness.ready && trust.recovery?.afterInspection) trust = { ...trust, recovery: { ...trust.recovery, afterInspection: null } };
+  const workflow = planWorkflow(active, { workspace, evaluatedAction: 'start', missing: gate.checks?.filter(check => !check.pass).map(check => check.message) || (gate.pass ? [] : [gate.blockedReason || 'Implement gate unavailable']) });
   const slice = {
     ...(capabilities ? { capabilities, adaptation } : {}),
     ...(flowModel ? { flowModel } : {}),
@@ -109,9 +113,22 @@ function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', 
     index: { knowledge: indexPlane(status?.knowledge), structural: indexPlane(status?.structural) },
     gateStatus: gate.pass ? 'pass' : 'blocked',
     activePlan: active ? { path: active.path, status: active.status, plan_lock: active.plan_lock } : null,
-    workflow: planWorkflow(active, { workspace, evaluatedAction: 'start', missing: gate.checks?.filter(check => !check.pass).map(check => check.message) || (gate.pass ? [] : [gate.blockedReason || 'Implement gate unavailable']) }),
+    workflow,
     layout: advisory('layout', emptyLayout(), () => detectWorkspace(workspace, { home })),
   };
+  if (explicitContinuation) {
+    if (active) {
+      const activity = active.sections.activityText.split(/\r?\n/).findLast(line => /^-\s+\S/.test(line));
+      slice.continuation = {
+        state: 'selected',
+        progress: redactSecrets(buildPlanView(active).body),
+        latestActivity: activity ? redactSecrets(activity.replace(/^-\s+/, '')).slice(0, 400) : null,
+      };
+    } else {
+      slice.continuation = { state: 'plan-unavailable', reason: 'Select an existing plan from this repository and AE home.' };
+      workflow.actions = [];
+    }
+  }
   if (flags.questionKind) slice.impactContext = buildChangeImpactContext({ workspace, copilotHome, home, query: q, files: flags.files || [], questionKind: flags.questionKind, graphPreparation });
   return { slice, active, session, namedFiles, matches, gate, status, routingLines, failures, sourceSnapshot, query: q, procedure, obligation };
 }

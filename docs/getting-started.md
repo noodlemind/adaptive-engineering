@@ -30,7 +30,7 @@ ae host setup --host claude-code
 ae host status --host claude-code
 ```
 
-Replace `claude-code` with `codex`, `cursor` or `terminal`. For GitHub Copilot, see [Legacy GitHub Copilot setup](hosts.md#legacy-github-copilot-setup).
+Replace `claude-code` with `codex`, `cursor` or `terminal`. Add `--state-directory <path>` during setup to [choose where AE saves plans, learnings and memory](hosts.md#choose-where-ae-saves-its-state). For GitHub Copilot, see [Legacy GitHub Copilot setup](hosts.md#legacy-github-copilot-setup).
 
 > **The hooks apply to every repository.** Setup installs hooks in your user-level host configuration. By default they deny edits that have no accepted plan, even in repositories where you have not run `ae init-repo`. While you are trying AE, start your host with `HARNESS_ENFORCEMENT=observe` to get advice instead of denials, or run `ae host remove --host <id>` when you finish. See [Hosts](hosts.md#hooks-apply-to-every-repository).
 

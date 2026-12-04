@@ -30,7 +30,7 @@ Not on PATH? `node ~/.copilot/bin/ae …` or `ae install --configure-path`.
 
 - Use host-native creation and edit tools for product files under Default/Manual Permissions. Existing task authorization needs no extra prose approval; native host approval remains binding. For a missing tool, approval request, or worktree access issue, read `<copilot-home>/skills/references/tool-native-loop.md` with the host read tool.
 - Keep skills, agents, and instructions in the user profile. Do not copy the harness corpus into product repositories.
-- New plans and solution episodes go to `~/.ae/projects/<repo-id>/`, not the product repository; existing `docs/plans/` and `docs/solutions/` stay readable. Product repositories still receive README changes when a skill intentionally creates them.
+- Use CLI-returned paths for plans and private solution episodes under the selected AE state directory. Existing `docs/plans/` and `docs/solutions/` stay readable. Product repositories still receive README changes when a skill intentionally creates them.
 - Skills are on-demand procedures. Load one when its trigger matches the work; do not bulk-read the catalog at session start.
 - Before planning or editing a skill, agent, instruction, check, or reference, read `<copilot-home>/skills/create-primitive/SKILL.md` with the host read tool; merely naming the skill in plan metadata does not activate it. Outside the enforce hook, `ae get --reference skills/create-primitive/SKILL.md --json` prints the same file.
 - After a missing-gate denial, bootstrap the canonical plan in a standalone plan-only mutation; never batch plan creation with product paths.

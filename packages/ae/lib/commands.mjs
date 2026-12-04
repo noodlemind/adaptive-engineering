@@ -21,6 +21,7 @@ import { runInitRepo } from './init-repo.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
 import { readWorkspaceOutcome, formatWorkspaceOutcome } from './workspace-outcome.mjs';
 import { upgradeHostResultOf } from './hosts/command.mjs';
+import { withSetupStateDirectory } from './setup-state-directory.mjs';
 import { onboardingDiscovery } from './adaptive-context.mjs';
 import { reconcileApprovedDelegation } from './hosts/personal-resource.mjs';
 import { withGitIdentityCache } from './git-observation-cache.mjs';
@@ -32,6 +33,7 @@ import { prepareNextTool } from './prepare.mjs';
 import { runIndexKnowledge } from './index-knowledge.mjs';
 import { configuredVSCodeSettingsPaths, configureVSCodeSettings, preserveVSCodeHomes } from './vscode-settings.mjs';
 import { parseQueryFromArgv } from './argv.mjs';
+import { positionalsOf } from './positionals.mjs';
 import { readEvents, summarizeEvents, writeEvent } from './events.mjs';
 import { usageFields } from './token-meter.mjs';
 import { installHarnessBin } from './install-harness-bin.mjs';
@@ -78,6 +80,7 @@ import { runValidatePlan } from './validate-plan.mjs';
 import { runCompound, runEvidenceMatch, compoundStrayArgumentsError } from './compound.mjs';
 import { CONSOLIDATION_THRESHOLD, consolidateStatus } from './knowledge/consolidate.mjs';
 import { runCorrect, runRemember } from './knowledge/remember.mjs';
+import { invalidMemoryScope, MEMORY_SCOPE_ERROR, retirePersonal } from './knowledge/personal-memory.mjs';
 import { setLearningStatus } from './knowledge/lifecycle.mjs';
 import { resolveLearningsView } from './knowledge/listing.mjs';
 import { DEFAULT_NEGATIVE_QUERIES, evalKnowledge } from './knowledge/eval.mjs';
@@ -168,12 +171,18 @@ export async function cmdInstallOrUpgrade(command, argv) {
     else {
       console.log(result.reason || `upgrade ${result.integration.status}: ${result.integration.host}`);
       if (result.integration?.reason) console.log(result.integration.reason);
+      if (result.integration?.stateDirectory) console.log(`AE state directory ${result.integration.stateDirectory.status}: ${result.integration.stateDirectory.path}`);
       if (result.workspace) console.log(formatWorkspaceOutcome(result.workspace));
     }
     return result.exitCode;
   }
   if (scan.some(token => token === '--config-home' || token.startsWith('--config-home='))) throw Object.assign(new Error('--config-home requires upgrade --host'), { code: 'E_USAGE', exit: 2 });
   const flags = parseFlags(argv);
+  return withSetupStateDirectory({ ...flags, directory: flags.stateDirectory, explicitHome: flags.harnessHome }, selection =>
+    installOrUpgradeLegacy(command, selection ? { ...flags, harnessHome: selection.directory } : flags, selection));
+}
+
+function installOrUpgradeLegacy(command, flags, selection) {
   const version = readPkgVersion();
   const assets = getCorpusRoot();
   const copilotHome = resolveCopilotHome(flags.copilotHome);
@@ -307,9 +316,11 @@ export async function cmdInstallOrUpgrade(command, argv) {
   }
 
   const delegation = [...selectedHomes.values()].map(entry => ({ configHome: entry.home, ...reconcileApprovedDelegation({ configHome: entry.home, home: flags.harnessHome, host: 'copilot', dryRun: flags.dryRun }) }));
-  const workspace = readWorkspaceOutcome({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome });
-  const checkReadiness = workspace.checkReadiness || inspectCheckReadiness({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome });
+  selection?.publish();
+  const workspace = selection?.workspace === null ? null : readWorkspaceOutcome({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome });
+  const checkReadiness = workspace && (workspace.checkReadiness || inspectCheckReadiness({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome }));
   const installation = { status: flags.dryRun ? 'planned' : 'completed', runtime: path.join(copilotSelected ? path.join(copilotHome, '.ae-bin') : pkgRoot, 'bin/ae.mjs') };
+  const stateDirectory = selection && { path: selection.directory, status: selection.status };
   if (flags.json) {
     console.log(
       redactedJson(
@@ -327,6 +338,7 @@ export async function cmdInstallOrUpgrade(command, argv) {
           discovery,
           delegation,
           workspace,
+          ...(stateDirectory ? { stateDirectory } : {}),
           ...(ownershipWarnings.length ? { ownershipWarnings } : {}),
         },
         { pretty: true }
@@ -338,6 +350,7 @@ export async function cmdInstallOrUpgrade(command, argv) {
     console.log(
       ui.line({ state: 'ok', key: command, value: version, note: copilotHome, keyWidth })
     );
+    if (stateDirectory) console.log(`AE state directory ${stateDirectory.status}: ${stateDirectory.path}`);
     if (allStats.vscode) {
       console.log(
         ui.line({
@@ -384,7 +397,7 @@ export async function cmdInstallOrUpgrade(command, argv) {
         for (const question of discovery.questions) console.log(question.prompt);
         printNext('ae resources discover --json  # inspect existing resources and record discovery consent');
       }
-      console.log(formatWorkspaceOutcome(workspace));
+      if (workspace) console.log(formatWorkspaceOutcome(workspace));
       printNext('ae doctor');
       if (command === 'upgrade') {
         const workspace = path.resolve(flags.workspace);
@@ -1132,7 +1145,7 @@ export async function cmdRecall(argv) {
   const workspace = path.resolve(flags.workspace);
   const copilotHome = resolveCopilotHome(flags.copilotHome);
   const result = runRecall({ workspace, copilotHome, flags, argv });
-  writeEvent(workspace, flags, {
+  if (flags.scope !== 'personal') writeEvent(workspace, flags, {
     type: 'recall',
     command: 'recall',
     result: 'pass',
@@ -1152,7 +1165,8 @@ export async function cmdRecall(argv) {
     );
     for (const r of result.recall) {
       const label = r.kind === 'insight' ? ' [insight]' : '';
-      console.log(ui.line({ key: String(r.score), value: r.path, note: `${r.title}${label}`, keyWidth: 6 }));
+      const scoped = result.scope ? `${r.title} · ${r.summary}` : r.title;
+      console.log(ui.line({ key: String(r.score), value: result.scope ? r.docid : r.path, note: `${scoped}${label}`, keyWidth: 6 }));
     }
     for (const p of result.plans ?? []) {
       console.log(ui.line({ key: 'plan', value: p.path, note: p.status, keyWidth: 6 }));
@@ -1530,7 +1544,7 @@ async function finishTeaching(argv, command, run) {
     log: logger,
     home: flags.harnessHome || flags.home || process.env.HARNESS_HOME,
   });
-  writeEvent(workspace, flags, {
+  if (flags.scope !== 'personal') writeEvent(workspace, flags, {
     type: 'remember',
     command,
     result: result.pass ? 'pass' : 'fail',
@@ -1541,14 +1555,15 @@ async function finishTeaching(argv, command, run) {
   if (flags.json) {
     emitJson(flags, result);
   } else if (result.pass) {
+    let note = `source: human · episode ${result.episodePath}`;
+    if (result.scope === 'personal') note = result.dryRun ? 'dry-run · personal memory' : 'remembered · personal';
+    else if (result.dryRun) note = `dry-run — nothing written (would-be episode ${result.episodePath})`;
     console.log(
       ui.line({
         state: 'ok',
         key: command,
         value: result.learningId,
-        note: result.dryRun
-          ? `dry-run — nothing written (would-be episode ${result.episodePath})`
-          : `source: human · episode ${result.episodePath}`,
+        note,
       })
     );
     printNext(result.nextTools?.[0]);
@@ -1579,11 +1594,18 @@ export async function cmdCorrect(argv) {
 export async function cmdLearning(argv) {
   const flags = parseFlags(argv);
   const workspace = path.resolve(flags.workspace);
-  const action = argv[0] && !argv[0].startsWith('--') ? argv[0] : null;
-  const id = argv[1] && !argv[1].startsWith('--') ? argv[1] : null;
+  const [action = null, id = null] = flags.scope
+    ? positionalsOf(argv, { limit: 2 })
+    : argv.slice(0, 2).map(value => value && !value.startsWith('--') ? value : null);
   const logger = (m) => log(flags, m);
-  const result = setLearningStatus({ workspace, id, action, reason: flags.reason, to: flags.to, log: logger });
-  writeEvent(workspace, flags, {
+  if (invalidMemoryScope(flags.scope)) throw Object.assign(new Error(MEMORY_SCOPE_ERROR), { code: 'E_USAGE', exit: 2 });
+  const result = flags.scope === 'personal'
+    ? retirePersonal({ workspace, home: flags.harnessHome, id, action, dryRun: flags.dryRun })
+    : setLearningStatus({
+      workspace, id, action, reason: flags.reason, to: flags.to, log: logger, home: flags.harnessHome,
+      previewRetirement: flags.scope === 'workspace' && action === 'retire' && flags.dryRun,
+    });
+  if (flags.scope !== 'personal') writeEvent(workspace, flags, {
     type: 'learning',
     command: 'learning',
     decision: action,
@@ -1596,7 +1618,7 @@ export async function cmdLearning(argv) {
     emitJson(flags, result);
   } else if (result.pass) {
     const value = action === 'promote' ? `${id} → promoted (${flags.to})` : `${id} → ${result.status}`;
-    console.log(ui.line({ state: action === 'retire' ? 'warn' : 'ok', key: 'learning', value }));
+    console.log(ui.line({ state: action === 'retire' ? 'warn' : 'ok', key: 'learning', value, ...(result.dryRun ? { note: 'dry-run · would retire' } : {}) }));
   } else if (result.exitCode === EXIT.usage) {
     for (const l of ui.errorBlock({
       code: 'E_USAGE',

@@ -13,7 +13,7 @@ Implement the Engineer's bounded task with TDD and surgical changes.
 Require the task, allowed files, local patterns, test expectations, and constraints.
 Read `<copilot-home>/skills/references/delivery-principles.md` with the host read tool before the first edit. Outside the enforce hook, `ae get --reference skills/references/delivery-principles.md --json` prints the same file.
 Read every plan `intent_sources` path and each spec, ADR, or intent source named by orient.
-If intent or design is ambiguous, return `## Missing` questions or evidence of the conflict.
+If intent or design is ambiguous, an interface contradicts the accepted plan, scope needs to expand, or the same required check fails twice, stop editing and return control to the Engineer with `## Missing` evidence, changed paths, and checks.
 Match local layout, naming, and tests. Do not repeat an existing language-standard violation.
 Write a behavioral failing test, observe failure, make the minimal fix, and clean up.
 Skip a new test only for explicit exemption or configuration without logic.

@@ -11,6 +11,7 @@ import { addIsolatedWorktree } from '../lib/worktree.mjs';
 import { projectStoreDir } from '../lib/project-layout.mjs';
 import { configureCheckConfiguration } from '../lib/check-configuration.mjs';
 import { harnessGlobalHome } from '../lib/paths.mjs';
+import { snapshotRel } from '../corpus/hooks/lib/policy-snapshot.mjs';
 
 const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/ae.mjs');
 function fixture(t) {
@@ -285,6 +286,25 @@ test('read-only diagnosis reads legacy approvals without migrating the store', t
   assert.deepEqual(fs.readFileSync(legacy), before);
 });
 
+test('trust dry runs never approve, revoke, or migrate approvals', t => {
+  const { s } = linkedFixture(t);
+  const file = trustStorePath(s), legacy = path.join(s.copilotHome, 'harness', 'trust.yaml');
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.renameSync(file, legacy);
+  const before = fs.readFileSync(legacy);
+
+  for (const args of [['approve', '--linked-worktrees'], ['revoke']]) {
+    const result = run(['trust', ...args, '--dry-run', '--json'], s);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /--dry-run/);
+    assert.equal(fs.existsSync(file), false);
+  }
+  const status = run(['trust', 'status', '--dry-run', '--json'], s);
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(fs.readFileSync(legacy), before);
+});
+
 test('local worktree authority and approvals stay bound to the selected home', t => {
   const s = fixture(t);
   git(s.workspace, ['init', '-q']);
@@ -301,6 +321,126 @@ test('local worktree authority and approvals stay bound to the selected home', t
   assert.equal(result.trusted, false); assert.equal(result.cause, 'primary-not-current');
   assert.equal(result.binding.home, other); assert.equal(result.store, path.join(other, 'trust.yaml'));
   assert.equal(result.recovery.command, null);
+});
+
+test('one explicit primary approval covers existing and new Git-linked worktrees with identical policy', t => {
+  const { s } = linkedFixture(t);
+  const marker = path.join(s.root, 'linked-check-ran');
+  write(s.workspace, 'checks.yaml', YAML.stringify({ version: 1, checks: {
+    behavior: { command: [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, process.cwd())`] },
+  } }));
+  git(s.workspace, ['add', '.github/harness/checks.yaml']);
+  git(s.workspace, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'checks']);
+  approveProject(s);
+  const child = { ...s, workspace: path.join(s.root, 'editor worktree') };
+  const future = { ...s, workspace: path.join(s.root, 'future worktree') };
+  git(s.workspace, ['worktree', 'add', '--detach', child.workspace, 'HEAD']);
+  assert.equal(trustStatus(child).trusted, false, 'ordinary primary approval retains its prior scope');
+  const orient = () => {
+    const result = run(['orient', '--read', '--context-version', '2', '--dry-run', '--json'], child);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).slice.trust;
+  };
+  assert.equal(orient().trusted, false);
+
+  const rejected = run(['trust', 'approve', '--linked-worktrees', '--json'], child);
+  assert.equal(rejected.status, 2, rejected.stderr);
+  assert.match(rejected.stderr, /primary checkout/);
+  const approval = run(['trust', 'approve', '--linked-worktrees', '--json'], s);
+  assert.equal(approval.status, 0, approval.stderr);
+  assert.equal(JSON.parse(approval.stdout).linkedWorktrees, true);
+  const before = fs.readFileSync(trustStorePath(s));
+
+  git(s.workspace, ['worktree', 'add', '--detach', future.workspace, 'HEAD']);
+  const observed = run(['trust', 'status', '--json'], child);
+  assert.equal(observed.status, 0, observed.stderr);
+  const status = JSON.parse(observed.stdout);
+  assert.equal(status.inherited, true);
+  assert.equal(status.inheritedFrom, s.workspace);
+  assert.equal(status.recovery, null);
+  assert.equal(orient().inherited, true, 'orientation reads the approval granted by the person in a separate process');
+  assert.equal(trustStatus(future).inherited, true);
+  const check = run(['checks', 'run', 'behavior'], child);
+  assert.equal(check.status, 0, check.stderr);
+  assert.equal(fs.readFileSync(marker, 'utf8'), child.workspace);
+  assert.deepEqual(fs.readFileSync(trustStorePath(s)), before, 'inheriting cannot add a direct approval');
+
+  write(future.workspace, 'policy.yaml', 'enforcement: observe\n');
+  assert.equal(trustStatus(future).cause, 'policy-mismatch');
+  write(future.workspace, 'policy.yaml', 'enforcement: enforce\n');
+  assert.equal(trustStatus(future).trusted, true);
+  revokeProject(child);
+  assert.equal(trustStatus(child).cause, 'own-revoked');
+  assert.equal(trustStatus(future).trusted, true);
+  approveProject(s);
+  assert.equal(trustStatus(future).trusted, true, 'a plain policy reapproval preserves an existing explicit scope');
+  revokeProject(s);
+  assert.equal(trustStatus(future).trusted, false);
+  approveProject(s);
+  assert.equal(trustStatus(future).trusted, false, 'revocation clears the explicit scope');
+});
+
+test('worktree approval scope requires a registered Git backlink and physical repository identity', t => {
+  const { s } = linkedFixture(t);
+  const approval = run(['trust', 'approve', '--linked-worktrees', '--json'], s);
+  assert.equal(approval.status, 0, approval.stderr);
+  const child = { ...s, workspace: path.join(s.root, 'registered worktree') };
+  git(s.workspace, ['worktree', 'add', '--detach', child.workspace, 'HEAD']);
+  assert.equal(trustStatus(child).inherited, true);
+  const registry = path.join(s.workspace, '.git', 'ae-worktrees');
+  fs.unlinkSync(registry);
+  fs.mkdirSync(registry);
+  assert.equal(trustStatus(child).inherited, true, 'explicit Git worktree scope does not depend on AE bookkeeping');
+
+  const clone = { ...s, workspace: path.join(s.root, 'clone') };
+  git(s.root, ['clone', '--quiet', s.workspace, clone.workspace]);
+  assert.equal(trustStatus(clone).trusted, false);
+  const copiedPointer = { ...s, workspace: path.join(s.root, 'copied Git pointer') };
+  fs.mkdirSync(copiedPointer.workspace);
+  write(copiedPointer.workspace, 'policy.yaml', 'enforcement: enforce\n');
+  fs.copyFileSync(path.join(child.workspace, '.git'), path.join(copiedPointer.workspace, '.git'));
+  assert.equal(trustStatus(copiedPointer).trusted, false);
+
+  fs.renameSync(s.workspace, path.join(s.root, 'retired primary'));
+  fs.renameSync(clone.workspace, s.workspace);
+  const replacementChild = { ...s, workspace: path.join(s.root, 'replacement worktree') };
+  git(s.workspace, ['worktree', 'add', '--detach', replacementChild.workspace, 'HEAD']);
+  assert.equal(trustStatus(s).linkedWorktrees, false);
+  assert.equal(trustStatus(replacementChild).trusted, false, 'a replacement clone at the same primary path cannot use the original worktree grant');
+});
+
+test('a hydrated worktree hook observes primary policy changes even after caching an inherited decision', t => {
+  const { s } = linkedFixture(t);
+  const approved = 'version: 1\nenforcement: warn\n';
+  write(s.workspace, 'policy.yaml', approved);
+  fs.writeFileSync(path.join(s.workspace, 'product.mjs'), 'export default 1;\n');
+  git(s.workspace, ['add', '.github/harness/policy.yaml', 'product.mjs']);
+  git(s.workspace, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'hook policy']);
+  assert.equal(run(['trust', 'approve', '--linked-worktrees', '--json'], s).status, 0);
+  const child = { ...s, workspace: path.join(s.root, 'hook worktree') };
+  git(s.workspace, ['worktree', 'add', '--detach', child.workspace, 'HEAD']);
+  const env = { ...process.env, AE_HOME: s.home, HARNESS_HOME: s.home, COPILOT_HOME: s.copilotHome, HARNESS_BIN: bin };
+  delete env.HARNESS_ENFORCEMENT;
+  const warm = run(['status', '--effective-policy', '--json'], child, child.workspace, env);
+  assert.equal(warm.status, 0, warm.stderr);
+  assert.equal(JSON.parse(warm.stdout).policy.enforcement, 'warn');
+  const staleSnapshot = path.join(s.home, snapshotRel(child.workspace));
+  fs.mkdirSync(path.dirname(staleSnapshot), { recursive: true });
+  fs.writeFileSync(staleSnapshot, warm.stdout);
+  const installedHooks = path.join(s.copilotHome, 'hooks');
+  fs.cpSync(new URL('../corpus/hooks/', import.meta.url), installedHooks, { recursive: true });
+  const hook = () => {
+    const script = path.join(installedHooks, 'require-plan-gate.mjs');
+    const input = JSON.stringify({ workspace: child.workspace, session_id: 'trust-recovery', tool_name: 'replace_string_in_file', tool_input: { filePath: 'product.mjs' } });
+    const result = spawnSync(process.execPath, [script], { cwd: child.workspace, env, input, encoding: 'utf8' });
+    return JSON.parse(result.stdout);
+  };
+  assert.equal(hook().continue, true);
+  write(s.workspace, 'policy.yaml', `${approved}# awaiting approval\n`);
+  assert.equal(trustStatus(child).trusted, false);
+  assert.equal(hook().hookSpecificOutput?.permissionDecision, 'deny');
+  write(s.workspace, 'policy.yaml', approved);
+  assert.equal(hook().continue, true);
 });
 
 test('named checks with competing authority return engineer inspection before loading commands', t => {

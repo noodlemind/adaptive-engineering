@@ -15,6 +15,10 @@ Describe what you want, not the steps. The Engineer picks the mode and says whic
 
 Answer and Investigate never edit files. If an investigation finds something worth fixing, the Engineer offers to plan the fix, capture it for later, or leave it in the chat.
 
+### Investigate across repositories
+
+Ask the Engineer, “Compare retry behavior in the checkout service and `org/payment-client` at its latest release. Cite the call sites and list anything you couldn't verify.” Name the repositories and any required branches, commits or releases. The Engineer reads scoped local checkouts and uses available read-only connectors for named hosted sources. In the report, it identifies each source repository and version and flags inaccessible evidence. For local uncommitted code, it identifies the checkout and line range.
+
 ## What a Deliver task gives you
 
 At the end of a Deliver task the Engineer reports:
@@ -30,8 +34,8 @@ If verification fails, the task is not done. The Engineer goes back to work or t
 
 - **Write down intent.** Specs in `docs/specs/` and decisions in `docs/adr/` become the intent a plan must honor. A locked spec that changes invalidates the gate until someone accepts the new text.
 - **Keep checks meaningful.** Trust is only as good as the commands you approve. Prefer the test command your CI runs.
-- **Let the plan be the memory.** Plans live in `~/.ae/projects/<repo-id>/plans/` and carry context, research notes and progress between sessions. Ask the Engineer to resume a plan by name.
-- **Teach it directly.** `ae remember "<claim>" --trigger "<when it applies>"` records something you know, such as "integration tests need the local queue running". It surfaces in later tasks.
+- **Resume the plan.** In a fresh session, ask the Engineer to resume the existing plan and select the intended checkout. The plan carries accepted intent and recorded progress across linked worktrees and hosts using the same AE home. [Session recovery](reference/context.md#resume-a-task-in-a-new-session)
+- **Teach it directly.** Ask the Engineer to remember a workspace fact across linked worktrees or a personal preference across repositories. Use `ae remember` and `ae recall` with [a memory scope](adaptive-engineering.md#personal-and-workspace-memory).
 - **Correct it.** `ae learnings` lists what AE has learned for this repository. `ae learning` lets you confirm, dispute, retire or promote an entry.
 
 ## Commands you will use

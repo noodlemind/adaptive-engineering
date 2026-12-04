@@ -91,7 +91,7 @@ export function collectEpisodes({ workspace, copilotHome, home }) {
   roots.push(...solutionsScanRoots(workspace, { home }));
 
   const episodes = [];
-  for (const { dir, base } of roots) {
+  for (const { dir, base, kind: rootKind } of roots) {
     const dirRel = path.relative(base, dir);
     if (!assertNoSymlinkAncestors(base, dirRel)) continue;
     for (const cat of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -120,6 +120,8 @@ export function collectEpisodes({ workspace, copilotHome, home }) {
           ...(evidence ? { evidence } : {}),
           date: fm.date || null,
                     branch: fm.branch || null,
+          ...(rootKind === 'user' && fm.kind === 'human-teaching' && fm.memory_scope === 'workspace'
+            ? { workspaceTeaching: true } : {}),
         });
       }
     }
@@ -241,7 +243,7 @@ function statusWithRecheck({ workspace, copilotHome, home, writeLayer = false, l
     layerQuarantined = bucketSplit.quarantined;
   }
   const unconsolidated = episodes
-    .filter((e) => episodeEligibleForLayer(e.branch, view.eligibility))
+    .filter((e) => episodeEligibleForLayer(e.branch, view.eligibility, e.workspaceTeaching))
     .filter((e) => !consumed.has(`${e.path}@${e.sha256}`))
     .map(({ path: p, sha256, kind, title }) => ({ path: p, sha256, kind, title }));
     const learnings = listLearnings(view.layerRoot);

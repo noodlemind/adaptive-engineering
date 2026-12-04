@@ -47,6 +47,15 @@ export function snapshotRel(workspace) {
   return `policies/${id}.json`;
 }
 
+/** A linked checkout's effective policy can change when its primary's authority changes. */
+export function canCachePolicySnapshot(workspace) {
+  for (let directory = fs.realpathSync(workspace); ; directory = path.dirname(directory)) {
+    const dotGit = fs.lstatSync(path.join(directory, '.git'), { throwIfNoEntry: false });
+    if (dotGit) return dotGit.isDirectory();
+    if (directory === path.dirname(directory)) return true;
+  }
+}
+
 export function validPolicySnapshot(snapshot, binding) {
   return snapshot?.version === 1 && snapshot?.binding?.resolverVersion === POLICY_RESOLVER_VERSION
     && JSON.stringify(snapshot.binding) === JSON.stringify(binding)

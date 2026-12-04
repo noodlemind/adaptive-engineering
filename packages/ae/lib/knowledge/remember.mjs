@@ -11,6 +11,7 @@ import { bucketDirFor } from './overlay.mjs';
 import { episodeAbsPath } from '../project-layout.mjs';
 import { positionalsOf } from '../positionals.mjs';
 import { checkServeSentence } from '../sentence.mjs';
+import { invalidMemoryScope, MEMORY_SCOPE_ERROR, rememberPersonal } from './personal-memory.mjs';
 
 function oneLine(value) {
   if (typeof value !== 'string') return null;
@@ -64,6 +65,11 @@ export function runCorrect(args) {
 }
 
 export function runRemember({ workspace, copilotHome, flags, argv, log = () => {}, home, correction = null }) {
+  if (invalidMemoryScope(flags.scope)) {
+    return { pass: false, exitCode: 2, episodePath: null, learningId: null, blockedReason: MEMORY_SCOPE_ERROR };
+  }
+  const claim = positionalsOf(argv, { limit: 1 })[0] || null;
+  if (flags.scope === 'personal') return rememberPersonal({ workspace, home, claim, flags });
     const { mode } = readStoreConfig(workspace, { home });
   if (!['on', 'suggest'].includes(mode)) {
     return {
@@ -75,7 +81,6 @@ export function runRemember({ workspace, copilotHome, flags, argv, log = () => {
       nextTools: ['ae knowledge on'],
     };
   }
-    const claim = positionalsOf(argv, { limit: 1 })[0] || null;
   if (!claim || !flags.trigger) {
     return {
       pass: false,
@@ -91,11 +96,12 @@ export function runRemember({ workspace, copilotHome, flags, argv, log = () => {
   const slug = normalizeSlug(flags.trigger);
   const learningId = `${domain}/${slug}`;
 
-    const dir = storeDir(workspace, { home });
+  const layer = flags.scope === 'workspace' ? 'golden' : null;
+  const dir = storeDir(workspace, { home });
   const goldenLearning = fs.existsSync(dir) ? listLearnings(dir).find((l) => l.id === learningId) : null;
     let layerRoot = dir;
   try {
-    const routing = resolveWriteLayer({ workspace, home });
+    const routing = resolveWriteLayer({ workspace, home, layerOverride: layer });
     if (routing.layer === 'branch' && routing.bucketKey) layerRoot = bucketDirFor(dir, routing.bucketKey);
   } catch {
     layerRoot = dir;
@@ -141,6 +147,7 @@ export function runRemember({ workspace, copilotHome, flags, argv, log = () => {
       learningId,
       blockedReason: null,
       dryRun: true,
+      ...(flags.scope ? { scope: flags.scope } : {}),
       nextTools: ['re-run without --dry-run to write the episode and learning'],
     };
   }
@@ -159,17 +166,8 @@ export function runRemember({ workspace, copilotHome, flags, argv, log = () => {
   const op = existingLearning
     ? { op: 'SUPERSEDE', target: learningId, domain, slug, trigger: flags.trigger, body: claim, episodes: [newEpisode], ...scope }
     : { op: 'ADD', domain, slug, trigger: flags.trigger, body: claim, episodes: [newEpisode], ...scope };
-  const ops = { schema: 1, ops: [op] };
-  const opsDir = path.join(workspace, '.harness');
-  fs.mkdirSync(opsDir, { recursive: true });
-    const opsPath = path.join(opsDir, `remember-ops-${process.pid}-${crypto.randomUUID()}.json`);
-  fs.writeFileSync(opsPath, JSON.stringify(ops), 'utf8');
-  let applied;
-  try {
-    applied = applyOps({ workspace, opsPath, dryRun: flags.dryRun, home, approve: true, log, copilotHome, humanPresent: true });
-  } finally {
-    fs.rmSync(opsPath, { force: true });
-  }
+  const operations = { schema: 1, ops: [op] };
+  const applied = applyOps({ workspace, operations, layer, home, approve: true, log, copilotHome, humanPresent: true });
   if (applied.exitCode !== 0) {
     fs.rmSync(episodeFull, { force: true });
     try {
@@ -221,6 +219,7 @@ export function runRemember({ workspace, copilotHome, flags, argv, log = () => {
     episodePath: episode.path,
     learningId,
     blockedReason: null,
+    ...(flags.scope ? { scope: flags.scope } : {}),
     nextTools: ['ae learnings ' + domain],
     ...(applied.staleLockRemoved ? { staleLockRemoved: applied.staleLockRemoved } : {}),
   };

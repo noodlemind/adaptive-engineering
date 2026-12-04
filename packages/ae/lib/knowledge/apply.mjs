@@ -964,7 +964,7 @@ export function applyOps({
         storeHasBuckets: storeHasBuckets(dir),
       };
       for (const e of onDisk) {
-        if (!episodeEligibleForLayer(e.branch, eligibility)) continue;
+        if (!episodeEligibleForLayer(e.branch, eligibility, e.workspaceTeaching)) continue;
         const key = `${e.path}@${e.sha256}`;
         if (!consumed.has(key)) candidateKeys.add(key);
       }

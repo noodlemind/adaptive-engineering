@@ -81,7 +81,8 @@ Learnings live in a local, never-pushed store at `~/.ae/knowledge/<repo-id>/`. `
 | --- | --- |
 | `knowledge` | Mode `on` / `suggest` / `off`, purge, `migrate-store`, optional `commit repo` mirror |
 | `consolidate` | `--status` · `--candidates` · `--apply --ops` · `--rebuild` |
-| `remember` / `learning` / `learnings` | Teach · retire, dispute, confirm or promote · list |
+| `remember` / `recall` | Write or retrieve personal or workspace memory with `--scope` |
+| `learning` / `learnings` | Retire, dispute, confirm or promote · list |
 | `eval-knowledge` | Deterministic retrieval proxy, not a model-graded benefit |
 
 Trust gradient: episodes stay private, learnings stay local, and shared behavior changes only through a reviewed pull request, unless a team opts in with `knowledge commit repo`.

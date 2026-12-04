@@ -6,11 +6,19 @@ How orientation builds bounded context, and who owns recovery after an interrupt
 
 Structural indexes bind working source bytes, tracked paths, resolver configuration, and extractor revisions. A dirty edit invalidates current reads. Orientation uses current lexical facts when the index is stale. Explicit new files contribute facts without indexing unrelated untracked files.
 
-Orientation shares one fact collector across the pack and read response. Existing clients retain the current legacy read fields, including graph, intent discovery, verification and optional performance context. `ae orient --read --context-version 2` adds source identities, coverage limits, omissions, and accounting. Responses above 32 KiB return a read barrier with source pointers. A returned source reference refuses changed bytes. These records do not prove semantic completeness.
+Orientation shares one fact collector across the pack and read response. Existing clients retain the current legacy read fields, including graph, intent discovery, verification and optional performance context. `ae orient --read --context-version 2` adds source identities, coverage limits, omissions, and accounting. `gitHead` records the observed baseline commit, or `null` when unavailable. File references describe the bytes observed in the worktree, which may differ from that commit. Responses above 32 KiB return a read barrier with source pointers. A returned source reference refuses changed bytes. These records do not prove semantic completeness.
+
+For read-only terminal research, pass `--dry-run` to `orient --read` and `get` to leave session state and event logs untouched. Supply each repository as its own `--workspace`. In editor sessions, use the host's read tools when terminal commands are unavailable.
 
 The optional headless runtime exposes experimental `legacy`, `selective`, and `subsystem` context policies. Selective evidence follows task seeds and import neighbors. Subsystem evidence adds files under seed directories. Each policy reports clipping and omissions. Structured retention reloads the existing plan and evidence after context changes. Both defaults remain legacy until task evaluation supports a change.
 
 Reports separate produced-artifact estimates, runtime requests, and observed host usage. Missing host visibility remains unavailable. Model-task quality and installed-editor behavior require their own evidence.
+
+## Resume a task in a new session
+
+Ask the Engineer to resume the existing plan, or pass its exact path to `ae orient --read --context-version 2 --dry-run --plan <path> --json` from the intended checkout. The workspace-bound `ae_orient` MCP tool also accepts the `plan` path. Use the same AE home to find externally managed plans after switching hosts or entering a linked worktree. The result shows recorded progress, the latest plan activity, and the current workflow. Its source references describe the selected checkout. When the plan is unavailable, the workflow offers no plan actions. If several plans match your request, select one before continuing.
+
+Before editing, the Engineer reconciles any new intent, inspects unrecorded changes in the current checkout, and establishes a current implement gate. Review and named checks must match the final source. Keep plan progress and decisions current during work. For conversation history, use the original host's session resume feature. [VS Code sessions](https://code.visualstudio.com/docs/agents/run/sessions/manage-sessions) · [Claude Code sessions](https://code.claude.com/docs/en/how-claude-code-works) · [Grok Build sessions](https://docs.grok.com/build/features/sessions)
 
 ## Recovery ownership
 

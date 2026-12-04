@@ -118,7 +118,7 @@ function atomicWrite(full, value) {
   finally { fs.rmSync(temporary, { force: true }); }
 }
 
-function applyChanges(roots, changes, snapshots, validatePublication) {
+function applyChanges(roots, changes, snapshots, validatePublication, publishStateDirectory) {
   const locks = [path.join(roots.configHome, '.ae-host.lock'), path.join(roots.skillsHome, '.ae-host-skills.lock')].sort();
   const acquired = [];
   const completed = [];
@@ -154,6 +154,7 @@ function applyChanges(roots, changes, snapshots, validatePublication) {
     }
     for (const dependency of ownership.values()) checkSnapshot(dependency);
     validatePublication?.();
+    publishStateDirectory?.();
   } catch (error) {
     const failures = [];
     for (const item of completed.reverse()) {
@@ -208,7 +209,7 @@ export function runHostSetup(options = {}) {
       result.conflicts.push(filename(roots, 'skills', SKILLS_OWNER));
       return { ...result, status: 'conflict', exitCode: 1, reason: 'The skills home belongs to another AE integration' };
     }
-    if (result.verb === 'status') return { ...result, ...statusOf(roots, manifest, packageVersion), capabilities: manifest?.capabilities || {}, limitations: manifest?.limitations || [] };
+    if (result.verb === 'status') return { ...result, ...statusOf(roots, manifest, packageVersion), configuredStateHome: manifest?.home || null, capabilities: manifest?.capabilities || {}, limitations: manifest?.limitations || [] };
     if (result.verb === 'remove' && !manifest) return { ...result, assetState: 'absent' };
     const changes = [];
     if (result.verb === 'setup') {
@@ -282,7 +283,7 @@ export function runHostSetup(options = {}) {
     }
     result.actions = changes.map(change => ({ kind: change.next === null ? 'remove' : change.previous === null ? 'create' : 'update', path: change.full }));
     result.dryRun = Boolean(options.dryRun);
-    if (!options.dryRun) applyChanges(roots, changes, snapshots, options.validatePublication);
+    if (!options.dryRun) applyChanges(roots, changes, snapshots, options.validatePublication, options.publishStateDirectory);
     return result;
   } catch (error) {
     return { ...result, status: 'failed', exitCode: 2, configured: false, reason: error.message, actions: [] };

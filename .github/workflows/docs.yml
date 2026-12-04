@@ -21,6 +21,7 @@ on:
       - 'docs/reference/experiments.md'
       - 'docs/reference/capability-lifecycle.md'
       - 'docs/reference/model-preferences.md'
+      - 'docs/reference/engineer-orchestration.md'
       - 'docs/site/**'
       - 'docs/diagrams/animated/**'
       - 'scripts/build-docs.mjs'

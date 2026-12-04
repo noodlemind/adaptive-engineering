@@ -150,7 +150,17 @@ function publishRuntime(home, stage) {
 }
 
 function resolveDependencyRoot(name) {
-  let current = path.dirname(require.resolve(name));
+  let entry;
+  if (name === '@d2lang/d2') {
+    // A copied runtime retains D2's ESM build only.
+    const searchPaths = require.resolve.paths(name) || [];
+    entry = searchPaths.map(root => path.join(root, name, 'dist', 'node-esm', 'index.js'))
+      .find(file => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+    if (!entry) throw new Error(`Unable to locate runtime dependency: ${name}`);
+  } else {
+    entry = require.resolve(name);
+  }
+  let current = path.dirname(entry);
   while (true) {
     const manifest = path.join(current, 'package.json');
     if (fs.existsSync(manifest)) {

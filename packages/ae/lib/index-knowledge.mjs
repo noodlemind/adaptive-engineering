@@ -78,6 +78,9 @@ function collectSolutions(dir, scope, base) {
       const text = readFileNoFollow(full, { root: base });
       if (text === null) continue;
       const fm = parseFrontmatter(text);
+      // Scoped workspace memory is read through governed learnings. Its source
+      // episode remains available for provenance and consolidation.
+      if (scope === 'product-user' && fm.kind === 'human-teaching' && fm.memory_scope === 'workspace') continue;
       const rel = fileRel.split(path.sep).join('/');
       const slug = f.replace(/\.md$/, '');
       const entryId = `${scope}-${cat.name}-${slug}`;

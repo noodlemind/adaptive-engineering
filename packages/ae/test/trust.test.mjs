@@ -432,11 +432,13 @@ test('rewriting checks.yaml after approval invalidates trust', () => {
 
 test('config set --scope project reports the trust its own write just invalidated', () => {
   const s = scopes();
+  s.home = s.copilotHome;
   approveProject(s);
   const res = spawnSync(process.execPath, [
     binPath, 'config', 'set', 'exec.timeout_seconds', '5', '--scope', 'project', '--json', '--no-events',
-    '--workspace', s.workspace, '--copilot-home', s.copilotHome,
+    '--workspace', s.workspace, '--copilot-home', s.copilotHome, '--ae-home', s.home,
   ], { cwd: packageRoot, encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
   const result = JSON.parse(res.stdout);
   assert.equal(result.trustNowStale, true, 'the write made the project stale and the answer must say so');
   assert.equal(result.value, 600, 'a stale project contributes nothing, so the effective value is the default');

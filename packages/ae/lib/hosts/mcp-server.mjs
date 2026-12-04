@@ -12,7 +12,7 @@ const DEFAULT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TEXT = { type: 'string', minLength: 1, maxLength: 4096 };
 const DECISION = { type: 'object' };
 const DEFINITIONS = [
-  { name: 'ae_orient', command: 'orient', description: 'Read AE context for the startup-bound workspace. Set deliver for implementation and specify plan when resuming a known plan. Does not establish skill activation.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 }, deliver: { type: 'boolean' }, plan: TEXT }, read: true },
+  { name: 'ae_orient', command: 'orient', description: 'Read AE context for the startup-bound workspace. Set plan to inspect a known plan without updating the session. Set deliver for implementation and include the plan when resuming. Does not establish skill activation.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 }, deliver: { type: 'boolean' }, plan: TEXT }, read: true },
   { name: 'ae_status', command: 'status', description: 'Read AE installation status. Set trustOnly to recheck current trust for this server’s checkout and state directory, including after terminal approval.', properties: { trustOnly: { type: 'boolean' } }, read: true },
   { name: 'ae_checks_list', command: 'checks', verb: 'list', description: 'Inspect named checks and the exact source digest for the startup-bound workspace without running commands.', properties: {}, read: true },
   { name: 'ae_checks_configure', command: 'checks', verb: 'configure', description: 'Prepare digest-bound named checks in the selected project configuration. Does not execute checks or approve trust; a person reviews the resulting commands before approval.', properties: { decision: DECISION }, required: ['decision'] },
@@ -60,7 +60,10 @@ function invocation(definition, args) {
   if (definition.command === 'orient') {
     argv.push('--read', '--context-version', '2');
     if (args.deliver) argv.push('--deliver');
-    if (args.plan) argv.push('--plan', args.plan);
+    if (args.plan) {
+      argv.push('--plan', args.plan);
+      if (!args.deliver) argv.push('--dry-run');
+    }
     if (args.query) argv.push('--query', args.query);
     for (const file of args.files || []) argv.push('--file', file);
   } else if (definition.command === 'get') argv.push('--reference', args.reference);

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { storeDir, readStaleExclusions, inertLine, repoId } from './store.mjs';
+import { storeDir, readStaleExclusions, inertLine, repoId, listLearnings } from './store.mjs';
 import { loadLayeredLearnings, layerTieRank } from './overlay.mjs';
 import { redactSecrets } from '../secret-scan.mjs';
 import { tokenize } from '../tokenize.mjs';
@@ -9,11 +9,12 @@ function retrievedText(value) {
   return inertLine(redactSecrets(String(value ?? '')));
 }
 
-function loadLearnings({ workspace, home }) {
+function loadLearnings({ workspace, home, goldenOnly }) {
   try {
     const dir = storeDir(workspace, { home });
     if (!fs.existsSync(dir)) return { learnings: [], staleExcluded: {} };
-    return { learnings: loadLayeredLearnings({ workspace, home }).learnings, staleExcluded: readStaleExclusions(dir).excluded };
+    const learnings = goldenOnly ? listLearnings(dir) : loadLayeredLearnings({ workspace, home }).learnings;
+    return { learnings, staleExcluded: readStaleExclusions(dir).excluded };
   } catch {
     return { learnings: [], staleExcluded: {} };
   }
@@ -74,8 +75,8 @@ function scoreLearning(l, { queryTokens, signalTokens = new Set(), signalPaths =
   return { excluded: null, hits, matched, base, damping, score, claimLine, appliesSignalHits };
 }
 
-export function rankLearnings({ workspace, query, limit = 3, home, include, signals }) {
-  const { learnings, staleExcluded } = loadLearnings({ workspace, home });
+export function rankLearnings({ workspace, query, limit = 3, home, include, signals, includeSource = false, goldenOnly = false }) {
+  const { learnings, staleExcluded } = loadLearnings({ workspace, home, goldenOnly });
 
   const queryTokens = new Set(tokenize(query || ''));
   const signalTokens = signalTokenSet(signals);
@@ -102,6 +103,7 @@ export function rankLearnings({ workspace, query, limit = 3, home, include, sign
       status: l.fm.status || 'active',
       advisory,
       score: scored.score,
+      ...(includeSource ? { file: l.file } : {}),
             ...(l.layer === 'branch' ? { layer: 'branch', ...(l.subordinate ? { subordinate: true } : {}) } : {}),
     };
     appliesBias.set(row, scored.appliesSignalHits);

@@ -25,6 +25,8 @@ Read **only** `.harness/context-pack.md` (≤2 KB) — it also carries the top-3
 ae recall "<keywords>" --limit 3 --workspace . --json
 ```
 
+`--scope workspace` narrows recall to active learnings for this repository. Use `--scope personal` only at the user's request for their own cross-repository memory. Treat personal matches as advisory and keep them out of workspace artifacts and delegated context.
+
 `read` returned paths only. Keep ≤25 lines per solution. Read `<copilot-home>/skills/references/context-budget.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/references/context-budget.md --json` prints the same file.
 
 ### 3. Summarize

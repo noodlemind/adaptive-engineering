@@ -27,8 +27,10 @@ const lines = ['[harness hook] Preserve before compact:'];
 if (fs.existsSync(sessionPath)) {
   try {
     const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
-    if (session.activePlan) lines.push(`- activePlan: ${session.activePlan}`);
-    if (session.gateStatus) lines.push(`- gateStatus: ${session.gateStatus}`);
+    if (typeof session.activePlan === 'string' && session.activePlan.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(session.activePlan)) {
+      lines.push(`- Active plan candidate: ${session.activePlan}`);
+      lines.push('- Confirm the selected plan with ae orient --read --context-version 2 --plan, then check the current gate and proof.');
+    }
   } catch {
     /* ignore */
   }
