@@ -13,7 +13,7 @@ ae flows status --json
 ae flows show --json
 ```
 
-The optional scope file contains `watchPaths`, for example `{"watchPaths":["src/orders"]}`. Preparation returns the locally observed default ref, commit, exact regular source paths, modes, hashes, and digest. A candidate preserves that preparation verbatim and adds a version 1 `statechart` model. Publish rechecks the observed tip and bindings; identical retries replay, while conflicting bytes at an existing generation fail. The [flow-model reference](../../packages/ae/corpus/skills/codebase-context/references/flow-models.md) defines the authoring and maintenance procedure.
+The optional scope file contains `watchPaths`, for example `{"watchPaths":["src/orders"]}`. Preparation returns the locally observed default ref, commit, exact regular source paths, modes, hashes, and digest. A candidate preserves that preparation verbatim and adds a version 1 `statechart` model. Publish rechecks the observed tip and bindings; identical retries replay, while conflicting bytes at an existing generation fail. (Legacy `ae flows` and standalone `flow-models.md` guidance were retired in AE v1.0.0.)
 
 The baseline is the locally available default ref resolved from configuration or `origin/HEAD`, not feature HEAD, dirty worktree bytes, or an unseen remote tip. Status distinguishes absent, current, stale, and unknown. Watched changes on a later observed default tip make the map stale; an unrelated linear advance may preserve currentness for that scope. New committed files beneath watched directories participate. Unresolved or divergent metadata remains unknown. Linked worktrees share the project's local model store in the selected Harness home; no distributed synchronization is implied.
 
@@ -23,7 +23,7 @@ A successful compound may return an advisory `flowMaintenance` pointer when an e
 
 ## Local diagram rendering
 
-The existing Codebase Context skill owns diagram interpretation through its on-demand [diagram reference](../../packages/ae/corpus/skills/codebase-context/references/diagrams.md). The host Engineer authors source-backed explanations and labels inferred or proposed relationships; Harness renders bounded local inputs, captures provenance, and reports freshness. This adds no agent, MCP server, model call, network request, or runtime installer. Bundled Pele and D2 dependencies load on demand in workers and produce SVG plus self-contained HTML. Optional `--png` adds a PNG beside the SVG through bundled resvg WebAssembly.
+The existing Codebase Context skill owns Mermaid codebase diagrams; legacy standalone `diagrams.md` and D2/Pele diagram rendering were retired in AE v1.0.0 in favor of `ae graph` and Mermaid snapshots.
 
 ```bash
 ae diagrams render --file docs/diagrams/ae-rendering.d2 --sources src/orders,config/orders.json --renderer d2 --layout tala --json

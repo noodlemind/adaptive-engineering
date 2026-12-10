@@ -72,8 +72,8 @@ export function assertNoSymlinkAncestors(root, rel) {
   if (relative !== '' && (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))) return null;
   let cur = rootFull;
   const parts = relative === '' ? [] : relative.split(path.sep);
-  for (const part of parts) {
-    cur = path.join(cur, part);
+  for (let i = 0; i < parts.length; i++) {
+    cur = path.join(cur, parts[i]);
     let stat;
     try {
       stat = fs.lstatSync(cur);
@@ -82,6 +82,7 @@ export function assertNoSymlinkAncestors(root, rel) {
       return null;
     }
     if (stat.isSymbolicLink()) return null;
+    if (i < parts.length - 1 && !stat.isDirectory()) return null;
   }
   return full;
 }
