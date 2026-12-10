@@ -8,6 +8,9 @@ import {
   assertNoSymlinkAncestors,
   assertRealpathContained,
 } from '../fs-safe.mjs';
+import { createBlinkClient } from '../blink-client.mjs';
+import { blinkNotebookForStore, configuredBlinkHome, knowledgeStoreMode } from './blink-store.mjs';
+import { scanSecrets } from '../secret-scan.mjs';
 
 /** Quarantine bucket for planted symlinks. Gitignored by the store `.gitignore`
  * (S2), so a quarantined link is never staged into store history nor swept by
@@ -237,9 +240,26 @@ export function readLearningFile(file) {
   return learningPathParts(file) ? readStoreFile(file) : null;
 }
 
+function mirrorLearningWriteIfEnabled(storeRoot, rel, content) {
+  const mode = knowledgeStoreMode();
+  if (mode !== 'dual' && mode !== 'blink') return;
+  const blinkHome = configuredBlinkHome();
+  if (!blinkHome) return;
+  if (scanSecrets(String(content ?? '')).length > 0) return;
+
+  const notebook = blinkNotebookForStore(storeRoot);
+  const posixRel = String(rel).split(path.sep).join('/');
+  const client = createBlinkClient({ blinkHome, notebook });
+  client.putPage({ path: posixRel, content });
+}
+
 /** Contained, atomic learning write. False on any refusal. */
 export function writeLearningFile(file, content) {
-  return learningPathParts(file) ? writeStoreFile(file, content) : false;
+  const p = learningPathParts(file);
+  if (!p) return false;
+  if (!writeStoreFile(file, content)) return false;
+  mirrorLearningWriteIfEnabled(p.storeRoot, p.rel, content);
+  return true;
 }
 
 /** Remove a learning file; refuses a symlink or an escaping path. */

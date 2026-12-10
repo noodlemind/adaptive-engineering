@@ -176,3 +176,26 @@ test('a tracked file removed before its scan turn refuses publication', async (t
   assert.equal(result.sourceChanged, true);
   assert.equal(readStructuralIndex(f.workspace, f).generation, before);
 });
+
+test('live worktree graph query falls back cleanly on corrupt cached graph tables while historical generation throws', async (t) => {
+  const f = fixture(t, {
+    'a.mjs': "import { b } from './b.mjs';\nexport const a = b;\n",
+    'b.mjs': 'export const b = 1;\n',
+  });
+  await buildStructuralIndex(f);
+  const prior = readStructuralIndex(f.workspace, f);
+  prior.graph.modules = [{ from: 'a.mjs', to: 'missing-node.mjs', via: './b.mjs', resolution: 'relative' }];
+  assert.equal(publishSnapshot(structuralCacheDir(f.workspace, f), [
+    ['meta.json', prior.meta], ['files.json', prior.files], ['symbols.json', prior.symbols], ['graph.json', prior.graph],
+  ]).ok, true);
+  const corrupted = readStructuralIndex(f.workspace, f);
+
+  const live = queryGraph({ workspace: f.workspace, home: f.home, operation: 'path', files: ['a.mjs', 'b.mjs'] });
+  assert.equal(live.outcome, 'found');
+  assert.deepEqual(live.path, ['a.mjs', 'b.mjs']);
+
+  assert.throws(
+    () => queryGraph({ workspace: f.workspace, home: f.home, operation: 'path', files: ['a.mjs', 'b.mjs'], generation: corrupted.generation }),
+    (err) => err.code === 'E_GRAPH_SNAPSHOT',
+  );
+});

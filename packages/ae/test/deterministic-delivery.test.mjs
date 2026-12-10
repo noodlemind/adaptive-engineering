@@ -11,6 +11,7 @@ import { loadPlan } from '../lib/plan-parse.mjs';
 import { validatePlanSchema } from '../lib/plan-schema.mjs';
 import { planDigest, readEvidence } from '../lib/evidence.mjs';
 import { applyPlanUpdate } from '../lib/plan-update.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { redactedJson } from '../lib/redact.mjs';
 import { writeChecks, writeVersionedPlan, initGit, scriptedFlowLedger } from './helpers/cli-fixtures.mjs';
 
@@ -81,7 +82,7 @@ test('installed product proof entry rejects placeholders and proves broken/fixed
   assert.equal(result.liveHost, 'unverified');
   const relative = proof('fixed', path.dirname(f.home), path.basename(f.home));
   assert.equal(relative.status, 0, relative.stderr + relative.stdout);
-  const sessionPath = path.join(f.ws, '.harness/session.json'), session = JSON.parse(fs.readFileSync(sessionPath));
+  const sp = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'session.json'), session = JSON.parse(fs.readFileSync(sp));
   const invalidSessions = [
     { ...session, activePlan: 'docs/plans/another-plan.md', lastEditAt: null },
     { ...session, lastEditAt: null },
@@ -89,10 +90,10 @@ test('installed product proof entry rejects placeholders and proves broken/fixed
     { ...session, lastEvidencePath: '.harness/evidence/another-proof.json', lastEditAt: null },
   ];
   const invalidResults = invalidSessions.map(invalid => {
-    fs.writeFileSync(sessionPath, JSON.stringify(invalid));
+    fs.writeFileSync(sp, JSON.stringify(invalid));
     return proof('fixed').status;
   });
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
   assert.ok(invalidResults.every(status => status !== 0), `another plan, absent mutation, mismatched edit or proof must fail: ${invalidResults}`);
   fs.writeFileSync(path.join(f.ws, 'src/example.js'), 'export const value = 3;\n');
   const stale = proof('fixed');
@@ -134,10 +135,10 @@ test('installed package proves behavior, hook layout, stale replay and completio
   const readSkill = filePath => installedHook('record-successful-edit.mjs', { hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { filePath },
     tool_result: { result_type: 'success', text_result_for_llm: skillText } });
   assert.equal(readSkill(decoy).status, 0);
-  const sessionPath = path.join(f.ws, '.harness/session.json');
-  assert.equal(JSON.parse(fs.readFileSync(sessionPath)).activatedSkills?.['create-primitive'], undefined, 'same-suffix decoy is not the installed skill');
+  const sp = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'session.json');
+  assert.equal(JSON.parse(fs.readFileSync(sp)).activatedSkills?.['create-primitive'], undefined, 'same-suffix decoy is not the installed skill');
   assert.equal(readSkill(skillPath).status, 0);
-  const activation = JSON.parse(fs.readFileSync(sessionPath)).activatedSkills['create-primitive'];
+  const activation = JSON.parse(fs.readFileSync(sp)).activatedSkills['create-primitive'];
   assert.equal(activation.complete, true, 'whole returned CLI source establishes mechanical complete-read evidence');
   assert.equal(activation.source.path, fs.realpathSync.native(skillPath));
   assert.equal(activation.source.sha256, createHash('sha256').update(skillText).digest('hex'));
@@ -160,7 +161,7 @@ test('installed package proves behavior, hook layout, stale replay and completio
   assert.equal(JSON.parse(installedHook('require-verification.mjs').stdout).hookSpecificOutput.decision, 'block', 'interrupted plan commit must remain pending');
   assert.equal(f.cli('plan-update', '--plan', plan, '--status', 'done', '--json').status, 0);
   assert.equal(JSON.parse(installedHook('require-verification.mjs').stdout).continue, true);
-  fs.appendFileSync(path.join(f.ws, '.github/harness/policy.yaml'), '# policy changed\n');
+  fs.appendFileSync(path.join(f.ws, '.ae-project/policy.yaml'), '# policy changed\n');
   assert.equal(JSON.parse(installedHook('require-verification.mjs').stdout).hookSpecificOutput.decision, 'block');
 });
 
@@ -176,14 +177,15 @@ test('completion requires a current finished learning decision and binds it into
   fs.writeFileSync(file, JSON.stringify({ operation: 'finish-learning', decision: 'no-learning', rationale: 'No reusable lesson from this fixture.' }));
   const compounded = f.cli('compound', '--plan', plan, '--learning-decision', file, '--json');
   assert.equal(compounded.status, 0, compounded.stderr);
-  const recordPath = path.join(f.ws, JSON.parse(compounded.stdout).learningRecord);
+  const rt = checkoutRuntimeDir(f.ws, { home: f.home });
+  const recordPath = path.join(rt, JSON.parse(compounded.stdout).learningRecord);
   const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
   fs.writeFileSync(recordPath, JSON.stringify({ ...record, state: 'pending' }));
   assert.notEqual(f.cli('plan-update', '--plan', plan, '--status', 'done', '--json').status, 0);
   fs.writeFileSync(recordPath, JSON.stringify(record));
   assert.equal(f.cli('plan-update', '--plan', plan, '--status', 'done', '--json').status, 0);
-  const completionFiles = fs.readdirSync(path.join(f.ws, '.harness/completions'));
-  const completion = JSON.parse(fs.readFileSync(path.join(f.ws, '.harness/completions', completionFiles[0]), 'utf8'));
+  const completionFiles = fs.readdirSync(path.join(rt, 'completions'));
+  const completion = JSON.parse(fs.readFileSync(path.join(rt, 'completions', completionFiles[0]), 'utf8'));
   assert.equal(completion.value.learning.operation, record.operation);
   fs.writeFileSync(recordPath, JSON.stringify({ ...record, state: 'blocked' }));
   assert.equal(JSON.parse(f.cli('status', '--validate-completion', '--plan', plan, '--json').stdout).pass, false);
@@ -197,7 +199,7 @@ test('oversized serialized review records reject without changing current covera
   const input = path.join(f.ws, '.harness/results.json');
   fs.writeFileSync(input, JSON.stringify({ packet: packet.id, results }));
   assert.equal(f.cli('review', 'assemble', '--plan', plan, '--packet', packet.id, '--file', input, '--json').status, 0);
-  const latestDir = path.join(f.ws, '.harness/reviews/latest');
+  const latestDir = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'reviews/latest');
   const pointer = path.join(latestDir, fs.readdirSync(latestDir)[0]);
   const before = fs.readFileSync(pointer, 'utf8');
   results[0].findings = [{ file: 'src/example.js', line: 1, severity: 'P2', confidence: 0.8, title: 'Large finding', description: 'x'.repeat(600 * 1024), suggested_fix: 'Inspect behavior.', autofix_class: 'manual', evidence: ['src/example.js:1'] }];
@@ -224,12 +226,13 @@ for (const scope of ['private', 'global', 'ship-set-proposal']) test(`verified p
   assert.match(bytes, /proof_identity: [a-f0-9]{64}/);
   assert.match(bytes, /work_contract: [a-f0-9]{64}/);
   if (scope === 'global') assert.ok(value.publishedPath.startsWith(path.join(f.copilot, 'knowledge')));
+  const rt = checkoutRuntimeDir(f.ws, { home: f.home });
   if (scope === 'ship-set-proposal') {
-    assert.ok(value.publishedPath.startsWith(path.join(f.ws, '.harness/proposals')));
+    assert.ok(value.publishedPath.startsWith(path.join(rt, 'proposals')));
     assert.equal(value.activated, false);
     assert.equal(value.indexed, null);
   }
-  const receiptFile = path.join(f.ws, value.learningRecord), receipt = JSON.parse(fs.readFileSync(receiptFile));
+  const receiptFile = path.join(rt, value.learningRecord), receipt = JSON.parse(fs.readFileSync(receiptFile));
   fs.writeFileSync(receiptFile, JSON.stringify({ ...receipt, state: 'pending' }));
   const recovered = f.cli('compound', '--plan', plan, '--learning-decision', file, '--json');
   assert.equal(recovered.status, 0, recovered.stdout + recovered.stderr);
@@ -264,7 +267,7 @@ test('publication can recover after previously reported partial index recovery i
   const file = path.join(f.ws, '.harness/learning-reconcile.json');
   fs.writeFileSync(file, JSON.stringify({ operation: 'reconciled-episode', decision: 'publish', scope: 'private', rationale: 'Durable boundary.', title: 'Recovery', body: 'Recovery must validate current retrieval state.' }));
   const value = JSON.parse(f.cli('compound', '--plan', plan, '--learning-decision', file, '--json').stdout);
-  const receiptFile = path.join(f.ws, value.learningRecord), receipt = JSON.parse(fs.readFileSync(receiptFile));
+  const receiptFile = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), value.learningRecord), receipt = JSON.parse(fs.readFileSync(receiptFile));
   fs.writeFileSync(receiptFile, JSON.stringify({ ...receipt, state: 'blocked', result: { ...receipt.result, pass: false, blockedReason: 'Earlier partial rollback.', partialRecovery: { episodeRemains: true, unrestored: ['manifest.yaml'] } } }));
   assert.equal(f.cli('index', '--json').status, 0);
   const retry = f.cli('compound', '--plan', plan, '--learning-decision', file, '--json');
@@ -277,12 +280,12 @@ export function deliveryFixture(t, runtimeRoot = root) {
   const ws = path.join(dir, 'product');
   const home = path.join(dir, 'home');
   const copilot = path.join(dir, 'copilot');
-  fs.mkdirSync(ws);
-  fs.mkdirSync(copilot);
+  fs.mkdirSync(path.join(ws, '.harness'), { recursive: true });
+  fs.mkdirSync(copilot, { recursive: true });
   fs.writeFileSync(path.join(ws, '.gitignore'), '.harness/\n');
   fs.writeFileSync(path.join(ws, 'package.json'), '{"type":"module"}\n');
   writeChecks(ws, { behavior: { command: [process.execPath, '-e', "import('./src/example.js').then(m => { if (m.value !== 2) process.exit(1); })"] } });
-  fs.writeFileSync(path.join(ws, '.github/harness/policy.yaml'), 'version: 1\nenforcement: enforce\n');
+  fs.writeFileSync(path.join(ws, '.ae-project/policy.yaml'), 'version: 1\nenforcement: enforce\n');
   initGit(ws);
   approveProject({ workspace: ws, copilotHome: copilot, home });
   const env = { ...process.env, HARNESS_HOME: home, COPILOT_HOME: copilot, HARNESS_NO_EVENTS: '1', HARNESS_BIN: path.join(runtimeRoot, 'bin/ae.mjs') };
@@ -309,7 +312,7 @@ test('short plans without proof are unlocked drafts and cannot verify', (t) => {
 
 test('CLI and every hook use trusted quoted YAML and refresh stale trust', (t) => {
   const f = deliveryFixture(t);
-  fs.writeFileSync(path.join(f.ws, '.github/harness/policy.yaml'), 'version: 1\nenforcement: "warn"\ngate_ttl_minutes: 12\nevidence_ttl_hours: 3\n');
+  fs.writeFileSync(path.join(f.ws, '.ae-project/policy.yaml'), 'version: 1\nenforcement: "warn"\ngate_ttl_minutes: 12\nevidence_ttl_hours: 3\n');
   approveProject({ workspace: f.ws, copilotHome: f.copilot, home: f.home });
   const resolved = f.cli('status', '--effective-policy', '--json');
   assert.equal(resolved.status, 0, resolved.stderr);
@@ -320,7 +323,7 @@ test('CLI and every hook use trusted quoted YAML and refresh stale trust', (t) =
   assert.equal(warned.continue, true, JSON.stringify(warned));
   const protectedPath = JSON.parse(f.hook('guard-critical-files.mjs', { tool_name: 'replace_string_in_file', tool_input: { filePath: '.env' } }).stdout);
   assert.equal(protectedPath.hookSpecificOutput?.permissionDecision, 'deny');
-  fs.appendFileSync(path.join(f.ws, '.github/harness/policy.yaml'), '\n# changed policy\n');
+  fs.appendFileSync(path.join(f.ws, '.ae-project/policy.yaml'), '\n# changed policy\n');
   const blocked = JSON.parse(f.hook('require-plan-gate.mjs', { tool_name: 'replace_string_in_file', tool_input: { filePath: 'src/example.js' } }).stdout);
   assert.equal(blocked.hookSpecificOutput?.permissionDecision, 'deny', JSON.stringify(blocked));
 });
@@ -339,7 +342,7 @@ test('valid environment policy overrides all rules; unavailable refresh fails cl
 
 test('nonregular pinned policy sources cannot hang the CLI authority', { skip: process.platform === 'win32' }, (t) => {
   const f = deliveryFixture(t);
-  const policy = path.join(f.ws, '.github/harness/policy.yaml');
+  const policy = path.join(f.ws, '.ae-project/policy.yaml');
   fs.unlinkSync(policy);
   assert.equal(spawnSync('mkfifo', [policy]).status, 0);
   const resolved = spawnSync(process.execPath, [path.join(root, 'bin/ae.mjs'), 'status', '--effective-policy', '--workspace', f.ws, '--json'], { env: f.env, encoding: 'utf8', timeout: 1500 });
@@ -389,9 +392,9 @@ test('passed labels cannot substitute for recorded named proof', (t) => {
   const rel = writeVersionedPlan(f.ws, { required: ['behavior'], criteria: { AC1: ['behavior'] } });
   fs.writeFileSync(path.join(f.ws, 'src/example.js'), 'export const value = 2;\n');
   assert.equal(f.cli('verify', '--plan', rel, '--base', 'HEAD', '--json').status, 0);
-  const evidence = readEvidence(f.ws, rel);
+  const evidence = readEvidence(f.ws, rel, { home: f.home });
   assert.equal(JSON.parse(f.cli('status', '--validate-evidence', '--plan', rel, '--json').stdout).pass, true);
-  fs.writeFileSync(path.join(f.ws, evidence.evidencePath), JSON.stringify({ ...evidence, checks: [] }));
+  fs.writeFileSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), evidence.evidencePath), JSON.stringify({ ...evidence, checks: [] }));
   assert.equal(JSON.parse(f.cli('status', '--validate-evidence', '--plan', rel, '--json').stdout).pass, false);
 });
 
@@ -462,7 +465,7 @@ for (const format of ['short', 'full']) for (const learning of ['no-learning', '
     assert.equal(compounded.status, 0, compounded.stdout + compounded.stderr);
     const replayed = f.cli('compound', '--plan', plan, '--learning-decision', decisionFile, '--json');
     assert.equal(JSON.parse(replayed.stdout).replayed, true, replayed.stdout + replayed.stderr);
-    const operationPath = path.join(f.ws, JSON.parse(compounded.stdout).learningRecord);
+    const operationPath = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), JSON.parse(compounded.stdout).learningRecord);
     const operation = JSON.parse(fs.readFileSync(operationPath, 'utf8'));
     fs.writeFileSync(operationPath, JSON.stringify({ ...operation, state: 'pending' }));
     const recoveredLearning = f.cli('compound', '--plan', plan, '--learning-decision', decisionFile, '--json');
@@ -492,7 +495,7 @@ test('learning replay rejects a changed resolved home rather than republishing',
   fs.writeFileSync(file, JSON.stringify({ operation: 'home-conflict', decision: 'publish', scope: 'global', rationale: 'Durable boundary.', title: 'Boundary', body: 'Accepted publication remains at one resolved destination.' }));
   const first = f.cli('compound', '--plan', plan, '--learning-decision', file, '--json');
   assert.equal(first.status, 0, first.stderr + first.stdout);
-  const value = JSON.parse(first.stdout), receiptPath = path.join(f.ws, value.learningRecord), before = fs.readFileSync(receiptPath);
+  const value = JSON.parse(first.stdout), receiptPath = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), value.learningRecord), before = fs.readFileSync(receiptPath);
   const secondHome = path.join(f.ws, '.harness/second-copilot');
   fs.cpSync(f.copilot, secondHome, { recursive: true });
   fs.rmSync(path.join(secondHome, 'knowledge/solutions'), { recursive: true, force: true });

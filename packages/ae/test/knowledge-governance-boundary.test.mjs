@@ -24,6 +24,7 @@ import { feedbackPruningCheck } from '../lib/doctor.mjs';
 import { bucketDirFor, readBucketMeta, isSafeBucketKey } from '../lib/knowledge/overlay.mjs';
 import { retrievalExclusion } from '../lib/knowledge/retrieve.mjs';
 import { branchKeyFor } from '../lib/git-context.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { runOrient } from '../lib/orient.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -287,7 +288,7 @@ test('C: a promoted bucket entry stays tombstoned — the bucket INDEX drops it,
 
   const emitted = buildPromotionOps({ workspace: ws, home, all: true });
   assert.equal(emitted.pass, true, emitted.blockedReason);
-  assert.equal(applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home }).exitCode, 0);
+  assert.equal(applyOps({ workspace: ws, opsPath: path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL), home }).exitCode, 0);
 
   const tombstone = listLearnings(bucketDir).find((l) => l.id === 'sql/tombstoned');
   assert.equal(tombstone.fm.promoted_to_golden, 'sql/tombstoned');
@@ -367,7 +368,7 @@ test('hand-deleting a PROMOTED golden claim still records a retire — an inacti
   const key = branchKeyFor('feature/promo-delete');
 
   assert.equal(buildPromotionOps({ workspace: ws, home, all: true }).pass, true);
-  assert.equal(applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home }).exitCode, 0);
+  assert.equal(applyOps({ workspace: ws, opsPath: path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL), home }).exitCode, 0);
 
   const tombstone = listLearnings(bucketDirFor(dir, key)).find((l) => l.id === 'sql/promoted-then-deleted');
   assert.equal(tombstone.fm.promoted_to_golden, 'sql/promoted-then-deleted');
@@ -487,7 +488,7 @@ test('I: a bucket status calls prunable (nothing active) still prunes unattended
   seedBucketLearning(ws, home, 'landed');
   const key = branchKeyFor('feature/emptyprune');
   assert.equal(buildPromotionOps({ workspace: ws, home, all: true }).pass, true);
-  assert.equal(applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home }).exitCode, 0);
+  assert.equal(applyOps({ workspace: ws, opsPath: path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL), home }).exitCode, 0);
 
   const status = knowledgeStatus({ workspace: ws, home });
   assert.equal(status.buckets.find((b) => b.key === key).prunable, true);
@@ -496,19 +497,19 @@ test('I: a bucket status calls prunable (nothing active) still prunes unattended
   assert.deepEqual(pruned.removed, [key]);
 });
 
-test('J: the promote op-set refuses to write through a symlinked .harness directory', () => {
+test('J: the promote op-set refuses to write through a symlinked checkouts directory', () => {
   const ws = featureWorkspace('feature/opswrite');
   const home = tempDir('bh-home-j-');
   seedBucketLearning(ws, home, 'contained');
 
   const outside = tempDir('bh-outside-');
-  fs.rmSync(path.join(ws, '.harness'), { recursive: true, force: true });
-  fs.symlinkSync(outside, path.join(ws, '.harness'), 'dir');
+  fs.mkdirSync(home, { recursive: true });
+  fs.symlinkSync(outside, path.join(home, 'checkouts'), process.platform === 'win32' ? 'junction' : 'dir');
 
   const emitted = buildPromotionOps({ workspace: ws, home, all: true });
-  assert.equal(emitted.pass, false, 'a symlinked .harness must refuse the write, not follow it');
-  assert.match(emitted.blockedReason, /symlink/i);
-  assert.ok(!fs.existsSync(path.join(outside, 'promote-ops.json')), 'nothing landed outside the workspace');
+  assert.equal(emitted.pass, false, 'a symlinked checkouts directory must refuse the write, not follow it');
+  assert.match(emitted.blockedReason, /symlink|unsafe|unavailable/i);
+  assert.ok(!fs.existsSync(path.join(outside, 'promote-ops.json')), 'nothing landed outside the state home');
 });
 
 test('K: every destructive knowledge path routes through an fs-safe realpath guard', () => {

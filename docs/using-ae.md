@@ -55,7 +55,7 @@ Most commands accept `--json` for scripts and `--dry-run` to show what it would 
 
 By default each person's AE configuration is private. To share it:
 
-1. One person runs `ae init-repo --shared`. That writes `.github/harness/` with the policy, checks and routing for review and commit.
+1. One person runs `ae init-repo --shared`. That writes `.ae-project/` with the policy, checks and routing for review and commit.
 2. Each teammate installs `ae`, sets up their own host, and runs `ae trust approve` after reviewing the committed checks. Approval never travels with the repository.
 3. Teams can add review criteria for their product in `.github/checks/*.md`; the code-review skill applies them alongside its bundled checks.
 

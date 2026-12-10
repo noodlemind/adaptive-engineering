@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { getCorpusRoot } from '../lib/assets.mjs';
 import { resolveInstalledReference } from '../lib/corpus-reference.mjs';
+import { runGet } from '../lib/get-cmd.mjs';
 import { syncAssetsToTarget } from '../lib/sync.mjs';
 import { tempDir } from './helpers/temp.mjs';
 
@@ -120,4 +121,23 @@ test('corpus instructions name ae get instead of a workspace search', () => {
   assert.match(review, /ae get --reference skills\/code-review\/references\/findings-schema\.md --json/);
   assert.match(review, /ae get --reference skills\/code-review\/references\/review-personas\.md --json/);
   assert.match(review, /Do not search the product workspace/);
+});
+
+test('runGet rejects --reference combined with --docid or --path and honors flags.harnessHome for docids', () => {
+  const root = tempDir('ae-get-conflict-');
+  const workspace = path.join(root, 'ws');
+  const copilotHome = path.join(root, 'copilot');
+  const aeHome = path.join(root, 'ae');
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.mkdirSync(copilotHome, { recursive: true });
+  fs.mkdirSync(aeHome, { recursive: true });
+
+  assert.throws(
+    () => runGet({ workspace, copilotHome, flags: { reference: 'skills/engineer/SKILL.md', path: 'README.md' } }),
+    (err) => err.code === 'E_USAGE',
+  );
+  assert.throws(
+    () => runGet({ workspace, copilotHome, flags: { reference: 'skills/engineer/SKILL.md', docid: 'x' } }),
+    (err) => err.code === 'E_USAGE',
+  );
 });

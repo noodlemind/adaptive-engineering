@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { binPath, runHarness } from './helpers/cli.mjs';
+import { binPath, runHarness, cliHarnessHome } from './helpers/cli.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const SLICE_KEYS = ['activePlan', 'checkReadiness', 'contacts', 'contextEvidence', 'gateStatus', 'graph', 'index', 'instructions', 'intentDetail', 'intentDiscovery', 'intentSources', 'layout', 'learnings', 'neighborhood', 'planGoal', 'procedure', 'reviewCoverage', 'skills', 'trust', 'verification', 'workflow'];
 
@@ -115,7 +117,10 @@ test('doctor --adapter checks the installed file and grok-build start preserves 
   assert.equal(slice.layout.domainSuggestion, null);
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'repo-map.md')), false);
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'context-pack.md')), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(ws, { home: cliHarnessHome() }), 'repo-map.md')), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(ws, { home: cliHarnessHome() }), 'context-pack.md')), false);
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'session.json')), false);
+  assert.equal(fs.existsSync(sessionPath(ws, { home: cliHarnessHome() })), false);
 });
 
 test('edit passes --query and --file through orient and stores the task', () => {
@@ -148,9 +153,11 @@ test('edit passes --query and --file through orient and stores the task', () => 
   const body = JSON.parse(edited.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1));
   assert.equal(body.continue, true);
   assert.equal(body.neighborhood.files.some((file) => file.rel === 'README.md'), true);
-  const session = JSON.parse(fs.readFileSync(path.join(ws, '.harness', 'session.json'), 'utf8'));
+  const session = JSON.parse(fs.readFileSync(sessionPath(ws, { home: harnessHome }), 'utf8'));
   assert.equal(session.lastQuery, 'readme cold start');
   assert.deepEqual(session.files, ['README.md']);
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'repo-map.md')), false);
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'context-pack.md')), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(ws, { home: harnessHome }), 'repo-map.md')), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(ws, { home: harnessHome }), 'context-pack.md')), false);
 });

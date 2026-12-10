@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { byteCompare } from './tui/ranking.mjs';
+
+function byteCompare(a, b) {
+  const x = String(a);
+  const y = String(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
 
 export const MANIFEST_FILE = 'harness-resource.yaml';
 export const RESOURCES_DIRNAME = 'resources';

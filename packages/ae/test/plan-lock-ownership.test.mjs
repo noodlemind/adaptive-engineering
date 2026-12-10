@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { tempDir } from './helpers/temp.mjs';
 import { planUpdateLockDir, withPlanUpdateLock } from '../lib/plan-update.mjs';
+import { acquireFileLock, releaseFileLock } from '../lib/file-lock.mjs';
 
 const moduleUrl = new URL('../lib/plan-update.mjs', import.meta.url).href;
 function fixture(t) {
@@ -262,4 +263,46 @@ test('retirement of a hashed learning resource stays within the simulated Window
   assert.ok(path.basename(calls[0]).length < 20, 'the temporary stem must not duplicate the hashed resource basename');
   assert.equal(fs.existsSync(lock), false);
   assert.equal(fs.existsSync(`${lock}.recovery`), false);
+});
+
+test('releaseFileLock retries through transient recovery directory contention and cleans up without leaking the lock', t => {
+  const { full, lock } = fixture(t);
+  const acquired = acquireFileLock(lock);
+  const recovery = `${lock}.recovery`;
+  fs.mkdirSync(recovery);
+
+  const mkdir = fs.mkdirSync;
+  let attempts = 0;
+  fs.mkdirSync = (dir, ...args) => {
+    if (dir === recovery && attempts < 2) {
+      attempts += 1;
+      if (attempts === 2) {
+        fs.rmdirSync(recovery);
+      }
+    }
+    return mkdir.call(fs, dir, ...args);
+  };
+
+  try {
+    releaseFileLock(acquired, { waitMs: 500 });
+  } finally {
+    fs.mkdirSync = mkdir;
+  }
+  assert.equal(attempts, 2);
+  assert.equal(fs.existsSync(lock), false);
+  assert.equal(fs.existsSync(recovery), false);
+  assert.ok(fs.existsSync(full));
+});
+
+test('releaseFileLock throws after bounded wait when recovery directory remains held', t => {
+  const { lock } = fixture(t);
+  const acquired = acquireFileLock(lock);
+  const recovery = `${lock}.recovery`;
+  fs.mkdirSync(recovery);
+  t.after(() => fs.rmSync(recovery, { recursive: true, force: true }));
+
+  assert.throws(
+    () => releaseFileLock(acquired, { waitMs: 60 }),
+    /lock recovery is busy/,
+  );
 });

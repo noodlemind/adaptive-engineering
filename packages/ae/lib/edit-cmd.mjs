@@ -8,8 +8,8 @@ import { inertLine } from './knowledge/store.mjs';
 import { parseFlags, hasFlag } from './flags.mjs';
 import { positionalsOf } from './positionals.mjs';
 import { safeResolveUnderRoot } from './path-safe.mjs';
-import { readFileNoFollow, writeFileContained, appendFileContained } from './fs-safe.mjs';
-import { ensureHarnessDir } from './session.mjs';
+import { DEFAULT_MAX_BYTES, assertNoSymlinkAncestors, readFileNoFollow, realpathParentContained, writeFileContained, appendFileContained } from './fs-safe.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir } from './project-layout.mjs';
 
 const ui = createStyle({ argv: process.argv.slice(2) });
 
@@ -55,11 +55,13 @@ const LOCK_STALE_MS = 30_000;
 /** The minimum `--expect` prefix. Eight hex characters is 32 bits — enough that
  * a caller cannot pass a plausible-looking stub by accident, short enough to
  * type from a `get` result. */
-const MIN_EXPECT_CHARS = 8;
+export const MIN_EXPECT_CHARS = 8;
 
-const UNDO_LOG = '.harness/undo.jsonl';
-const UNDO_DIR = '.harness/undo';
-const LOCK_DIR = '.harness/locks';
+const O_NOFOLLOW = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+
+const UNDO_LOG = 'undo.jsonl';
+const UNDO_DIR = 'undo';
+const LOCK_DIR = 'locks';
 
 function usageError(message, hint) {
   return Object.assign(new Error(message), { code: 'E_USAGE', exit: EXIT.usage, hint });
@@ -131,26 +133,49 @@ function failed(mode, relPath, reason, message, hint) {
   };
 }
 
-function acquireLock(workspace, relPath) {
-  const dir = path.join(workspace, LOCK_DIR);
-    const key = path.resolve(workspace, relPath);
-  const file = path.join(dir, `${crypto.createHash('sha1').update(key).digest('hex').slice(0, 32)}.lock`);
+function acquireLock(workspace, relPath, { home } = {}) {
+  const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun: false });
+  if (!runtimeDir) {
+    return { held: false, degraded: 'no lock directory', release: () => {} };
+  }
+  const key = path.resolve(workspace, relPath);
+  const lockRel = path.join(LOCK_DIR, `${crypto.createHash('sha1').update(key).digest('hex').slice(0, 32)}.lock`);
+  const file = assertNoSymlinkAncestors(runtimeDir, lockRel);
+  if (!file) {
+    return { held: false, degraded: 'unsafe lock directory', busy: true, release: () => {} };
+  }
+  const dir = path.dirname(file);
   try {
     fs.mkdirSync(dir, { recursive: true });
   } catch {
     return { held: false, degraded: 'no lock directory', release: () => {} };
   }
+  if (!realpathParentContained(runtimeDir, file)) {
+    return { held: false, degraded: 'unsafe lock directory', busy: true, release: () => {} };
+  }
+  const createFlags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    let fd = null;
     try {
-      fs.writeFileSync(file, `${process.pid}\n`, { flag: 'wx' });
+      fd = fs.openSync(file, createFlags, 0o600);
+      fs.writeSync(fd, `${process.pid}\n`);
+      fs.closeSync(fd);
+      fd = null;
       return { held: true, degraded: null, release: () => { try { fs.unlinkSync(file); } catch { /* already released */ } } };
     } catch {
-      let age = 0;
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch { /* already closed */ }
+      }
+      let st;
       try {
-        age = Date.now() - fs.statSync(file).mtimeMs;
+        st = fs.lstatSync(file);
       } catch {
         continue;
       }
+      if (st.isSymbolicLink() || !st.isFile()) {
+        return { held: false, degraded: 'unsafe lock file', busy: true, release: () => {} };
+      }
+      const age = Date.now() - st.mtimeMs;
       if (age < LOCK_STALE_MS) {
         return { held: false, degraded: null, busy: true, release: () => {} };
       }
@@ -161,7 +186,7 @@ function acquireLock(workspace, relPath) {
       }
     }
   }
-    return { held: false, degraded: 'could not take the lock', busy: true, release: () => {} };
+  return { held: false, degraded: 'could not take the lock', busy: true, release: () => {} };
 }
 
 /** Resolve a workspace-relative path, or null when it escapes. Kept as one
@@ -173,28 +198,47 @@ function resolveTarget(workspace, relPath) {
 }
 
 function readTarget(fullPath, workspaceResolved) {
-  if (!fs.existsSync(fullPath)) return { exists: false, content: null, binary: false };
+  let lstat;
+  try {
+    lstat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+  } catch {
+    return { exists: true, unreadable: true, reason: 'unreadable', content: null, binary: false };
+  }
+  if (!lstat) return { exists: false, unreadable: false, reason: null, content: null, binary: false };
+  if (lstat.isSymbolicLink()) return { exists: true, unreadable: true, reason: 'symlink', content: null, binary: false };
+  if (!lstat.isFile()) return { exists: true, unreadable: true, reason: 'not-a-file', content: null, binary: false };
   const raw = readFileNoFollow(fullPath, { root: workspaceResolved });
-  if (raw === null) return { exists: false, content: null, binary: false };
-  if (raw.includes('\u0000')) return { exists: true, content: null, binary: true };
-  return { exists: true, content: raw, binary: false };
+  if (raw === null) {
+    return {
+      exists: true,
+      unreadable: true,
+      reason: lstat.size > DEFAULT_MAX_BYTES ? 'too-large' : 'unreadable',
+      content: null,
+      binary: false,
+    };
+  }
+  if (raw.includes('\u0000')) return { exists: true, unreadable: false, reason: null, content: null, binary: true };
+  return { exists: true, unreadable: false, reason: null, content: raw, binary: false };
 }
 
-function snapshot(workspace, relPath, previous) {
-  if (ensureHarnessDir(workspace, false) === null) {
-    return { id: null, reason: '.harness is not a real directory — this change was not made undoable' };
+function snapshot(workspace, relPath, previous, { home } = {}) {
+  const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun: false });
+  if (runtimeDir === null) {
+    return { id: null, reason: 'runtime directory is unsafe — this change was not made undoable' };
   }
   const id = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
   if (previous.exists) {
-    if (writeFileContained(workspace, `${UNDO_DIR}/${id}.bak`, previous.content) === null) {
+    if (writeFileContained(runtimeDir, `${UNDO_DIR}/${id}.bak`, previous.content) === null) {
       return { id: null, reason: 'the undo snapshot could not be written — this change was not made undoable' };
     }
   }
   return { id, reason: null, existedBefore: previous.exists };
 }
 
-function commitUndo(workspace, mode, relPath, snap, sha256After) {
+function commitUndo(workspace, mode, relPath, snap, sha256After, { home } = {}) {
   if (!snap.id) return null;
+  const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun: false });
+  if (runtimeDir === null) return null;
   const line = `${JSON.stringify({
     id: snap.id,
     type: 'mutation',
@@ -204,17 +248,18 @@ function commitUndo(workspace, mode, relPath, snap, sha256After) {
     sha256After,
     at: new Date().toISOString(),
   })}\n`;
-  if (appendFileContained(workspace, UNDO_LOG, line, { newlineGuard: true }) === null) return null;
+  if (appendFileContained(runtimeDir, UNDO_LOG, line, { newlineGuard: true }) === null) return null;
   return { id: snap.id };
 }
 
 /** The undo stack, newest first, with everything already undone removed. The
  * log is append-only — an undo appends a marker rather than rewriting history —
  * so "what would undo do next" is a fold over it and never a file rewrite. */
-export function readUndoStack(workspace) {
-  const full = resolveTarget(workspace, UNDO_LOG);
+export function readUndoStack(workspace, { home } = {}) {
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
+  const full = resolveTarget(runtimeDir, UNDO_LOG);
   if (!full || !fs.existsSync(full)) return [];
-  const raw = readFileNoFollow(full, { root: path.resolve(workspace) });
+  const raw = readFileNoFollow(full, { root: runtimeDir });
   if (raw === null) return [];
   const entries = [];
   const undone = new Set();
@@ -234,7 +279,7 @@ export function readUndoStack(workspace) {
 
 // --- edit -----------------------------------------------------------------
 
-export function runEdit({ workspace, path: relPath, old, next, dryRun = false }) {
+export function runEdit({ workspace, path: relPath, old, next, dryRun = false, home }) {
   const workspaceResolved = path.resolve(workspace);
   const full = resolveTarget(workspaceResolved, relPath);
   if (!full) {
@@ -244,7 +289,7 @@ export function runEdit({ workspace, path: relPath, old, next, dryRun = false })
     return failed('edit', relPath, 'no-change', '--old and --new are identical, so this edit would change nothing', 'pass the replacement text in --new');
   }
 
-  const lock = acquireLock(workspaceResolved, relPath);
+  const lock = acquireLock(workspaceResolved, relPath, { home });
   if (lock.busy) {
     return failed('edit', relPath, 'locked', `another mutation is in progress on ${relPath}`, 'retry once it completes');
   }
@@ -252,6 +297,9 @@ export function runEdit({ workspace, path: relPath, old, next, dryRun = false })
     const target = readTarget(full, workspaceResolved);
     if (!target.exists) {
       return failed('edit', relPath, 'not-found', `no such file: ${relPath}`, 'use `ae write` to create it');
+    }
+    if (target.unreadable) {
+      return failed('edit', relPath, target.reason || 'unreadable', `${relPath} is not readable as an editable text file (${target.reason})`, null);
     }
     if (target.binary) {
       return failed('edit', relPath, 'binary', `${relPath} contains NUL bytes, so it is not editable as text`, null);
@@ -287,12 +335,12 @@ export function runEdit({ workspace, path: relPath, old, next, dryRun = false })
         output: [{ line: `would edit ${relPath} on line ${lineNumber}` }, { line: `1 replacement · ${Buffer.byteLength(before, 'utf8')} → ${Buffer.byteLength(after, 'utf8')} bytes` }],
       };
     }
-    const snap = snapshot(workspaceResolved, relPath, target);
+    const snap = snapshot(workspaceResolved, relPath, target, { home });
     if (writeFileContained(workspaceResolved, relPath, after) === null) {
       return failed('edit', relPath, 'write-refused', `the write to ${relPath} was refused`, 'the path resolved outside the workspace at write time, or the file is not writable');
     }
     const sha256After = sha256(after);
-    const undo = commitUndo(workspaceResolved, 'edit', relPath, snap, sha256After);
+    const undo = commitUndo(workspaceResolved, 'edit', relPath, snap, sha256After, { home });
     return {
       schema: EDIT_SCHEMA,
       mode: 'edit',
@@ -322,11 +370,11 @@ export function runEdit({ workspace, path: relPath, old, next, dryRun = false })
 
 // --- write ----------------------------------------------------------------
 
-function isSuspiciousShrink(beforeBytes, afterBytes) {
+export function isSuspiciousShrink(beforeBytes, afterBytes) {
   return afterBytes < beforeBytes / 2 && beforeBytes - afterBytes > 2048;
 }
 
-export function runWrite({ workspace, path: relPath, content, expect = null, allowShrink = false, dryRun = false }) {
+export function runWrite({ workspace, path: relPath, content, expect = null, allowShrink = false, dryRun = false, home }) {
   const workspaceResolved = path.resolve(workspace);
   const full = resolveTarget(workspaceResolved, relPath);
   if (!full) {
@@ -337,12 +385,15 @@ export function runWrite({ workspace, path: relPath, content, expect = null, all
     return failed('write', relPath, 'expect-too-short', `--expect needs at least ${MIN_EXPECT_CHARS} characters of the sha256`, 'ae get --path <file> --json reports the full digest');
   }
 
-  const lock = acquireLock(workspaceResolved, relPath);
+  const lock = acquireLock(workspaceResolved, relPath, { home });
   if (lock.busy) {
     return failed('write', relPath, 'locked', `another mutation is in progress on ${relPath}`, 'retry once it completes');
   }
   try {
     const target = readTarget(full, workspaceResolved);
+    if (target.unreadable) {
+      return failed('write', relPath, target.reason || 'unreadable', `${relPath} exists or is obstructed (${target.reason}) and cannot be safely replaced`, null);
+    }
     if (target.exists && target.binary) {
       return failed('write', relPath, 'binary', `${relPath} contains NUL bytes; refusing to replace it through a text API`, null);
     }
@@ -401,12 +452,12 @@ export function runWrite({ workspace, path: relPath, content, expect = null, all
         output: [{ line: `would ${target.exists ? 'replace' : 'create'} ${relPath}` }, { line: `${Buffer.byteLength(content, 'utf8')} bytes` }],
       };
     }
-    const snap = snapshot(workspaceResolved, relPath, target);
+    const snap = snapshot(workspaceResolved, relPath, target, { home });
     if (writeFileContained(workspaceResolved, relPath, content) === null) {
       return failed('write', relPath, 'write-refused', `the write to ${relPath} was refused`, 'the path resolved outside the workspace at write time, or the file is not writable');
     }
     const sha256After = sha256(content);
-    const undo = commitUndo(workspaceResolved, 'write', relPath, snap, sha256After);
+    const undo = commitUndo(workspaceResolved, 'write', relPath, snap, sha256After, { home });
     return {
       schema: EDIT_SCHEMA,
       mode: 'write',
@@ -436,8 +487,8 @@ export function runWrite({ workspace, path: relPath, content, expect = null, all
 // --- undo -----------------------------------------------------------------
 
 /** Outstanding mutations, newest first — read-only; does not consume the stack. */
-export function runUndoList({ workspace }) {
-  const stack = readUndoStack(path.resolve(workspace));
+export function runUndoList({ workspace, home }) {
+  const stack = readUndoStack(path.resolve(workspace), { home });
   const entries = stack.map((e) => ({ id: e.id, mode: e.mode, path: e.path }));
   return {
     schema: EDIT_SCHEMA,
@@ -455,9 +506,9 @@ export function runUndoList({ workspace }) {
   };
 }
 
-export function runUndo({ workspace, dryRun = false }) {
+export function runUndo({ workspace, dryRun = false, home }) {
   const workspaceResolved = path.resolve(workspace);
-  const stack = readUndoStack(workspaceResolved);
+  const stack = readUndoStack(workspaceResolved, { home });
   if (!stack.length) {
     return failed('undo', null, 'nothing-to-undo', 'nothing to undo — no recorded edit or write is outstanding', null);
   }
@@ -467,7 +518,7 @@ export function runUndo({ workspace, dryRun = false }) {
     return failed('undo', entry.path, 'escapes-workspace', `the recorded path no longer resolves inside the workspace: ${entry.path}`, null);
   }
 
-  const lock = acquireLock(workspaceResolved, entry.path);
+  const lock = acquireLock(workspaceResolved, entry.path, { home });
   if (lock.busy) {
     return failed('undo', entry.path, 'locked', `another mutation is in progress on ${entry.path}`, 'retry once it completes');
   }
@@ -475,6 +526,9 @@ export function runUndo({ workspace, dryRun = false }) {
     const target = readTarget(full, workspaceResolved);
     if (!target.exists) {
       return failed('undo', entry.path, 'not-found', `${entry.path} no longer exists, so there is nothing to put back`, null);
+    }
+    if (target.unreadable) {
+      return failed('undo', entry.path, target.reason || 'unreadable', `${entry.path} is not safely readable (${target.reason})`, null);
     }
     if (target.binary || sha256(target.content) !== entry.sha256After) {
       return failed(
@@ -494,9 +548,10 @@ export function runUndo({ workspace, dryRun = false }) {
     }
 
     let restored;
+    const runtimeDir = ensureCheckoutRuntimeDir(workspaceResolved, { home, dryRun: false });
     if (entry.existedBefore) {
-      const backup = resolveTarget(workspaceResolved, `${UNDO_DIR}/${entry.id}.bak`);
-      const previous = backup ? readFileNoFollow(backup, { root: workspaceResolved }) : null;
+      const backup = runtimeDir ? resolveTarget(runtimeDir, `${UNDO_DIR}/${entry.id}.bak`) : null;
+      const previous = backup ? readFileNoFollow(backup, { root: runtimeDir }) : null;
       if (previous === null) {
         return failed('undo', entry.path, 'snapshot-missing', `the snapshot for ${entry.path} is gone`, null);
       }
@@ -513,7 +568,9 @@ export function runUndo({ workspace, dryRun = false }) {
       restored = { bytes: 0, removed: true, sha256: null };
     }
 
-    appendFileContained(workspaceResolved, UNDO_LOG, `${JSON.stringify({ type: 'undone', ref: entry.id, at: new Date().toISOString() })}\n`, { newlineGuard: true });
+    if (runtimeDir) {
+      appendFileContained(runtimeDir, UNDO_LOG, `${JSON.stringify({ type: 'undone', ref: entry.id, at: new Date().toISOString() })}\n`, { newlineGuard: true });
+    }
     return {
       schema: EDIT_SCHEMA,
       mode: 'undo',
@@ -616,29 +673,30 @@ function planWrite(argv) {
 
 export async function editResultOf(argv, ctx = {}) {
   const p = planEdit(argv);
-  const result = runEdit({ workspace: p.workspace, path: p.relPath, old: p.old, next: p.next, dryRun: p.flags.dryRun });
+  const result = runEdit({ workspace: p.workspace, path: p.relPath, old: p.old, next: p.next, dryRun: p.flags.dryRun, home: p.flags.harnessHome || p.flags.home });
   emitAudit(ctx, result);
   return result;
 }
 
 export async function writeResultOf(argv, ctx = {}) {
   const p = planWrite(argv);
-  const result = runWrite({ workspace: p.workspace, path: p.relPath, content: p.content, expect: p.expect, allowShrink: p.allowShrink, dryRun: p.flags.dryRun });
+  const result = runWrite({ workspace: p.workspace, path: p.relPath, content: p.content, expect: p.expect, allowShrink: p.allowShrink, dryRun: p.flags.dryRun, home: p.flags.harnessHome || p.flags.home });
   emitAudit(ctx, result);
   return result;
 }
 
 export async function undoResultOf(argv, ctx = {}) {
   const flags = parseFlags(argv);
+  const home = flags.harnessHome || flags.home;
   const verb = positionalsOf(argv)[0] ?? null;
   if (verb === 'list') {
     // Read-only listing — no audit mutation event.
-    return runUndoList({ workspace: path.resolve(flags.workspace) });
+    return runUndoList({ workspace: path.resolve(flags.workspace), home });
   }
   if (verb && verb !== 'list') {
     throw usageError(`unknown undo verb: ${verb}`, 'ae undo [list]');
   }
-  const result = runUndo({ workspace: path.resolve(flags.workspace), dryRun: flags.dryRun });
+  const result = runUndo({ workspace: path.resolve(flags.workspace), dryRun: flags.dryRun, home });
   emitAudit(ctx, result);
   return result;
 }

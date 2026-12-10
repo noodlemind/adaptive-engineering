@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { sessionStatePath } from './session-state.mjs';
 
 function addFileInput(payload, normalized) {
   const names = [payload.tool_name, payload.toolName, payload.ae_native_tool_name].filter(value => value !== undefined);
@@ -32,7 +33,16 @@ export function decisionInputTarget(payload, normalized) {
   if (patch?.target.replaceAll('\\', '/').split('/').includes('..') || normalized.targets.some(target => String(target).replaceAll('\\', '/').split('/').includes('..')) || ['file_path', 'filePath', 'path', 'target_file'].some(key => typeof input[key] === 'string' && input[key].replaceAll('\\', '/').split('/').includes('..'))) return false;
   const workspace = path.resolve(normalized.workspace), full = path.resolve(workspace, normalized.targets[0]);
   const relative = path.relative(workspace, full).replaceAll('\\', '/');
-  if (!/^\.harness\/decisions\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}\.json$/.test(relative)) return false;
+  let runtimeRelative = '';
+  try {
+    const runtimeDir = path.dirname(sessionStatePath(workspace));
+    runtimeRelative = path.relative(runtimeDir, full).replaceAll('\\', '/');
+  } catch {
+    runtimeRelative = '';
+  }
+  const legacyTarget = /^\.harness\/decisions\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}\.json$/.test(relative);
+  const runtimeTarget = Boolean(runtimeRelative) && /^decisions\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}\.json$/.test(runtimeRelative);
+  if (!legacyTarget && !runtimeTarget) return false;
   if (patch) {
     try { if (fs.lstatSync(full, { throwIfNoEntry: false })) return false; }
     catch { return false; }

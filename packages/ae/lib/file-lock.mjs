@@ -57,7 +57,7 @@ function retireFileLock(dir, token, parent = path.dirname(dir)) {
   }
 }
 
-export function acquireFileLock(lockDir) {
+export function acquireFileLock(lockDir, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
   const recovery = `${lockDir}.recovery`;
   const owner = { version: 1, token: randomUUID(), pid: process.pid };
   const start = Date.now();
@@ -65,7 +65,7 @@ export function acquireFileLock(lockDir) {
     const recovering = fs.lstatSync(recovery, { throwIfNoEntry: false });
     if (recovering) {
       if (!recovering.isDirectory() || recovering.isSymbolicLink()) throw usage('plan-update: unsafe lock recovery path; inspect before retrying');
-      if (Date.now() - start > LOCK_WAIT_MS) throw usage('plan-update: lock recovery is busy; inspect the retained recovery directory before retrying');
+      if (Date.now() - start > waitMs) throw usage('plan-update: lock recovery is busy; inspect the retained recovery directory before retrying');
       sleepMs(25);
       continue;
     }
@@ -84,7 +84,7 @@ export function acquireFileLock(lockDir) {
       return { dir: lockDir, token: owner.token };
     } catch (error) {
       if (!['EEXIST', 'EPERM', 'EACCES'].includes(error.code)) throw error;
-      if (Date.now() - start > LOCK_WAIT_MS) {
+      if (Date.now() - start > waitMs) {
         if (error.code !== 'EEXIST') throw error;
         throw usage('plan-update: plan is locked by another update');
       }
@@ -92,7 +92,7 @@ export function acquireFileLock(lockDir) {
         const stat = fs.lstatSync(lockDir, { throwIfNoEntry: false });
         if (!stat) continue;
         if (!stat.isDirectory() || stat.isSymbolicLink()) throw usage('plan-update: unsafe lock path; inspect before removing it');
-        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+        if (Date.now() - stat.mtimeMs > staleMs) {
           const previous = fileLockOwner(lockDir);
           if (!previous) throw usage('plan-update: lock owner is unreadable; inspect before removing it');
           let absent = false;
@@ -121,10 +121,25 @@ export function acquireFileLock(lockDir) {
   }
 }
 
-export function releaseFileLock(lock) {
+export function releaseFileLock(lock, { waitMs = LOCK_WAIT_MS } = {}) {
   const recovery = `${lock.dir}.recovery`;
-  try { fs.mkdirSync(recovery, { mode: 0o700 }); }
-  catch { throw usage('plan-update: lock recovery is busy; inspect before releasing the retained lock'); }
+  const start = Date.now();
+  while (true) {
+    try {
+      fs.mkdirSync(recovery, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      const recovering = fs.lstatSync(recovery, { throwIfNoEntry: false });
+      if (recovering && (!recovering.isDirectory() || recovering.isSymbolicLink())) {
+        throw usage('plan-update: unsafe lock recovery path; inspect before releasing the retained lock');
+      }
+      if (Date.now() - start > waitMs) {
+        throw usage('plan-update: lock recovery is busy; inspect before releasing the retained lock');
+      }
+      sleepMs(25);
+    }
+  }
   try {
     retireFileLock(lock.dir, lock.token, recovery);
   } finally {

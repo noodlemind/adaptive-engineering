@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { queryGraph } from './graph.mjs';
-import { flowModelContext } from './flow-model.mjs';
 import { SOURCE_EXTENSIONS } from './repo-map/lexical-extractor.mjs';
 import { readFeedbackConfig } from './knowledge/store.mjs';
 import { reviewRules, rulesForFiles } from './feedback-records.mjs';
@@ -76,15 +75,14 @@ function matchedRules(workspace, home, files) {
   }
 }
 
-/** Bounded impact context for a code review packet: reverse dependents, matched flow models and learned rules. */
+/** Bounded impact context for a code review packet: reverse dependents and learned rules. */
 export function reviewImpact({ workspace, home, files = [] }) {
   const candidates = [...new Set(files)].filter(isSource).sort(compare);
   const seeds = candidates.slice(0, MAX_IMPACT_SEEDS).map(file => seedImpact(workspace, home, file));
-  const flows = flowModelContext({ workspace, home, files: [...new Set(files)].slice(0, 128) });
   const rules = matchedRules(workspace, home, files);
   return {
     schema: IMPACT_SCHEMA, authority: 'descriptive-context', depth: IMPACT_DEPTH, limit: IMPACT_LIMIT,
-    seeds, omittedSeeds: candidates.length - seeds.length, flows: flows || null, ...(rules ? { rules } : {}), limitations: [...LIMITATIONS],
+    seeds, omittedSeeds: candidates.length - seeds.length, ...(rules ? { rules } : {}), limitations: [...LIMITATIONS],
   };
 }
 
@@ -92,7 +90,10 @@ export function reviewImpact({ workspace, home, files = [] }) {
 export function impactDependents(impact) {
   const rows = new Map();
   for (const seed of Array.isArray(impact?.seeds) ? impact.seeds : []) {
-    for (const dependent of Array.isArray(seed?.dependents) ? seed.dependents : []) rows.set(dependent.file, dependent.sha256);
+    for (const dependent of Array.isArray(seed?.dependents) ? seed.dependents : []) {
+      const key = `${dependent.file}\0${dependent.sha256}`;
+      if (!rows.has(key)) rows.set(key, { file: dependent.file, sha256: dependent.sha256 });
+    }
   }
-  return [...rows].map(([file, sha256]) => ({ file, sha256 }));
+  return [...rows.values()];
 }

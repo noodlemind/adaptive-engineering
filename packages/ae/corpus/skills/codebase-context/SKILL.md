@@ -1,6 +1,6 @@
 ---
 name: codebase-context
-description: Explain unfamiliar codebases and maintain shared descriptive flow maps from source. Use for onboarding, context refresh, or explicit flow regeneration. Review code with /code-review.
+description: Explain unfamiliar codebases from source-bound Harness facts and targeted code inspection. Use for onboarding or context refresh. Review code with /code-review.
 user-invocable: false
 ---
 
@@ -15,8 +15,7 @@ Explain the product from source-bound Harness facts and targeted code inspection
 **Should trigger:**
 - "Map out the codebase structure"
 - "Generate a codebase snapshot"
-- "Create architecture diagrams"
-- "Regenerate the shared application flow model"
+- "Explain how this repository is organized"
 
 **Should not trigger:**
 - "Review this code" → use /code-review
@@ -32,15 +31,9 @@ Explain the product from source-bound Harness facts and targeted code inspection
 
 For dependency, change-impact or prior-lesson questions, read `<copilot-home>/skills/codebase-context/references/structural-evidence.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/codebase-context/references/structural-evidence.md --json` prints the same file. Select explicit question kind and bounded seeds, then inspect the cited original sources. Keep simple literal lookups direct.
 
-## Shared application flows
-
-Read `<copilot-home>/skills/codebase-context/references/flow-models.md` with the host read tool when explicitly generating a shared model, or when a relevant orientation or compound pointer calls for inspection. Outside the enforce hook, `ae get --reference skills/codebase-context/references/flow-models.md --json` prints the same file. Harness prepares committed default-branch source bindings and publishes an agent-authored structured statechart. Inspect those exact sources before authoring; no command invokes an LLM or fetches a remote. The model is optional descriptive context, not accepted intent or verification proof. Do not generate a model during ordinary onboarding unless requested.
-
-Read `<copilot-home>/skills/codebase-context/references/diagrams.md` with the host read tool when a requested explanation benefits from a rendered architecture, dependency, or flow view. Outside the enforce hook, `ae get --reference skills/codebase-context/references/diagrams.md --json` prints the same file. The Engineer authors and interprets the view; Harness renders bounded local inputs and records their provenance. Rendering does not establish architecture correctness.
-
 ## Guardrails
 
 - Facts are source-bound observations; stale indexes and omitted rows stay visible.
 - A declaration is not evidence that a host executed it.
 - Architecture explanation and relevance are agent judgments.
-- Write only the requested snapshot or explicitly scoped flow candidate. Preserve useful snapshot content and keep the narrative under 300 lines.
+- Write only the requested snapshot. Preserve useful snapshot content and keep the narrative under 300 lines.

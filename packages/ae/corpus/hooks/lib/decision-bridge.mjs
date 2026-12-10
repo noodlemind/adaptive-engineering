@@ -5,6 +5,32 @@ import { authorityBin } from './authority-bin.mjs';
 import { runtimeHome, runtimeCopilotHome } from './runtime-identity.mjs';
 import { normalizeToolPayload } from './tool-payload.mjs';
 
+const STDIN_WAIT = new Int32Array(new SharedArrayBuffer(4));
+
+/** Read UTF-8 from a descriptor without buffering unbounded bytes before failing. */
+export function readBoundedStdin(maxBytes, limitMessage = 'Hook payload exceeds its bound', fd = 0) {
+  const chunk = Buffer.allocUnsafe(Math.min(65536, Math.max(1024, maxBytes + 1)));
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    let read = 0;
+    try {
+      read = fs.readSync(fd, chunk, 0, chunk.length, null);
+    } catch (error) {
+      if (error?.code === 'EAGAIN' || error?.code === 'EINTR') {
+        Atomics.wait(STDIN_WAIT, 0, 0, 1);
+        continue;
+      }
+      throw error;
+    }
+    if (read === 0) break;
+    total += read;
+    if (total > maxBytes) throw new Error(limitMessage);
+    chunks.push(Buffer.from(chunk.subarray(0, read)));
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
 
 /** Hydrated hooks resolve the installed package rather than importing a checkout. */
 async function authority(payload) {
@@ -26,18 +52,20 @@ async function authority(payload) {
   if (snapshot.configured) {
     const ids = [payload.session_id, payload.sessionId].filter(value => value !== undefined && value !== null), actual = ids[0];
     if (ids.some(value => value !== actual) || typeof actual !== 'string' || !actual.trim() || actual.length > 200 || /[\u0000-\u001f\u007f]/.test(actual)) throw new Error('Observed native session identity is missing, conflicting or invalid');
-    const relative = '.harness/session.json', full = path.join(options.workspace, relative);
-    if (!safe.assertNoSymlinkAncestors(options.workspace, relative)) throw new Error('Native session state is unsafe or redirected');
-    const bytes = safe.readFileNoFollow(full, { root: options.workspace, maxBytes: 1024 * 1024 });
+    const stateHome = path.resolve(options.home || runtimeHome());
+    const full = session.sessionPath(options.workspace, { home: stateHome });
+    const relative = path.relative(stateHome, full);
+    if (!safe.assertNoSymlinkAncestors(stateHome, relative)) throw new Error('Native session state is unsafe or redirected');
+    const bytes = safe.readFileNoFollow(full, { root: stateHome, maxBytes: 1024 * 1024 });
     if (bytes === null && fs.lstatSync(full, { throwIfNoEntry: false })) throw new Error('Native session state is unreadable');
     let previous = null;
     if (bytes !== null) {
       const parsed = JSON.parse(bytes);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Native session state is malformed');
-      previous = session.readSession(options.workspace);
+      previous = session.readSession(options.workspace, { home: stateHome });
       if (JSON.stringify(previous) !== JSON.stringify(parsed)) throw new Error('Native session state changed while reading');
     }
-    if (previous?.sessionId !== actual && !session.writeSession(options.workspace, { ...(previous || {}), sessionId: actual })) throw new Error('Observed native session could not be retained');
+    if (previous?.sessionId !== actual && !session.writeSession(options.workspace, { ...(previous || {}), sessionId: actual }, false, { home: stateHome })) throw new Error('Observed native session could not be retained');
   }
   return { decision, root, options: { ...options, policy, configured: snapshot.configured, resolveAgent: id => catalog.resolveCapability({ ...options, kind: 'agent', id, taskId: payload.session_id || payload.sessionId || 'native-delegation' }) } };
 }

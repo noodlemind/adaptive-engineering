@@ -25,7 +25,7 @@ export function writePlan(workspace, {
 } = {}) {
   const plansDir = path.join(workspace, 'docs', 'plans');
   fs.mkdirSync(plansDir, { recursive: true });
-  const checksPath = path.join(workspace, '.github/harness/checks.yaml');
+  const checksPath = path.join(workspace, '.ae-project/checks.yaml');
   if (!fs.existsSync(checksPath)) {
     fs.mkdirSync(path.dirname(checksPath), { recursive: true });
     fs.writeFileSync(checksPath, `version: 1\nchecks:\n  fixture:\n    command: ${JSON.stringify([process.execPath, '-e', 'process.exit(0)'])}\n`);

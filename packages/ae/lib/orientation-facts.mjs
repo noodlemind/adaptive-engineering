@@ -17,9 +17,7 @@ import { caffeinatedPointer } from './playbook-binding.mjs';
 import { PLAYBOOKS } from './routing-policy.mjs';
 import { locateVerification } from './verification-location.mjs';
 import { resolveObligation, intentPage } from './intent-sources.mjs';
-import { performanceContext } from './performance.mjs';
 import { buildChangeImpactContext } from './change-impact.mjs';
-import { flowModelContext } from './flow-model.mjs';
 import { detectWorkspace, emptyLayout } from './workspace-layout.mjs';
 import { withGitIdentityCache } from './git-observation-cache.mjs';
 import { capabilityContext, adaptationContext } from './adaptive-context.mjs';
@@ -36,10 +34,10 @@ export function collectOrientationFacts(options = {}) {
 }
 
 function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', files, graphPreparation } = {}) {
-  const session = readSession(workspace) || {};
+  const home = flags.harnessHome || flags.home;
+  const session = readSession(workspace, { home }) || {};
   const q = query || flags.query || (flags.contextVersion === 2 ? session.lastQuery || '' : '');
   const sourceSnapshot = flags.contextVersion === 2 ? captureWorkingSources(workspace) : null;
-  const home = flags.harnessHome || flags.home;
   const failures = [];
   const advisory = (name, fallback, read) => {
     try { return read(); } catch { failures.push(name); return fallback; }
@@ -85,16 +83,12 @@ function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', 
             : `No playbook is bound. caffeinated activates when the plan playbook is ${activating.join(', ')}. investigation does not. The CLI does not choose a playbook.`,
       };
   const obligation = resolveObligation(workspace, active, q);
-  const performance = performanceContext({ workspace, home, files: namedFiles || [] });
-  const flowModel = advisory('flow-model', null, () => flowModelContext({ workspace, home, files: namedFiles || [], query: q }));
   let trust = trustStatus({ workspace, copilotHome, home });
   const checkReadiness = inspectCheckReadiness({ workspace, copilotHome, home });
   // Check preparation can change policy bytes, so defer the approval handoff until checks are ready.
   if (!checkReadiness.ready && trust.recovery?.afterInspection) trust = { ...trust, recovery: { ...trust.recovery, afterInspection: null } };
   const slice = {
     ...(capabilities ? { capabilities, adaptation } : {}),
-    ...(flowModel ? { flowModel } : {}),
-    ...(performance ? { performance } : {}),
     neighborhood,
     graph: { commands: ['ae graph deps', 'ae graph dependents', 'ae graph path', 'ae graph explain', 'ae graph impact'], source: 'current-worktree', scope: 'git-tracked-source', semanticCompleteness: 'unverified', bounded: true, calls: 'approximate references only' },
     intentSources: obligation.paths,

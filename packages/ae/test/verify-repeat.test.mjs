@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { listLearnings, storeDir } from '../lib/knowledge/store.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { binPath, runHarness } from './helpers/cli.mjs';
 import { initGit, recordSuccessfulEdit, writeChecks, writeVersionedPlan, writeNoLearningDecision } from './helpers/cli-fixtures.mjs';
 import { trackWorkspaceSolutions } from './helpers/workspace.mjs';
@@ -153,7 +154,7 @@ test('stop blocks repeated-mistake under enforce and names ae correct', () => {
   fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), BAD);
   const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
   assert.equal(gate.status, 0, gate.stderr + gate.stdout);
-  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' });
+  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' }, { env: { HARNESS_HOME: c.harnessHome, AE_HOME: c.harnessHome, COPILOT_HOME: c.home } });
   orient(c);
   const blocked = stopJson(stop(c, 'enforce'));
   assert.equal(blocked.hookSpecificOutput.decision, 'block');
@@ -167,7 +168,7 @@ test('stop warns and continues when repeated-mistake meets warn enforcement', ()
   fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), BAD);
   const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
   assert.equal(gate.status, 0, gate.stderr + gate.stdout);
-  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' });
+  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' }, { env: { HARNESS_HOME: c.harnessHome, AE_HOME: c.harnessHome, COPILOT_HOME: c.home } });
   orient(c);
   const warned = stopJson(stop(c, 'warn'));
   assert.equal(warned.continue, true);
@@ -180,7 +181,7 @@ test('a served lesson the diff did not use still stops cleanly', () => {
   fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), CLEAR);
   const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
   assert.equal(gate.status, 0, gate.stderr + gate.stdout);
-  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' });
+  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' }, { env: { HARNESS_HOME: c.harnessHome, AE_HOME: c.harnessHome, COPILOT_HOME: c.home } });
   orient(c);
   assert.equal(verify(c).status, 0);
   assert.equal(harness(c, ['compound', '--plan', c.plan, '--learning-decision', writeNoLearningDecision(c.ws)]).status, 0);
@@ -376,6 +377,8 @@ test('orient --read arms verify with the stored file list when the query misses'
   assert.equal(ranked.status, 0, ranked.stderr + ranked.stdout);
   assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'repo-map.md')), false);
   assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'context-pack.md')), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'repo-map.md')), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md')), false);
   const repeated = verify(c);
   assert.equal(repeated.status, 2, repeated.stderr + repeated.stdout);
   assert.equal(JSON.parse(repeated.stdout).outcome, 'repeated-mistake');
@@ -383,13 +386,13 @@ test('orient --read arms verify with the stored file list when the query misses'
 
 test('a stop with no fresh passing evidence does not complete', () => {
   const c = ctx();
-  fs.rmSync(path.join(c.ws, '.github', 'harness', 'checks.yaml'));
+  fs.rmSync(path.join(c.ws, '.ae-project', 'checks.yaml'));
   fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), CLEAR);
   const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
   assert.notEqual(gate.status, 0, 'missing named checks must block the gate');
-  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' });
+  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' }, { env: { HARNESS_HOME: c.harnessHome, AE_HOME: c.harnessHome, COPILOT_HOME: c.home } });
   const blocked = stopJson(stop(c, 'enforce'));
   assert.equal(blocked.hookSpecificOutput.decision, 'block');
-  const evidenceDir = path.join(c.ws, '.harness', 'evidence');
+  const evidenceDir = path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'evidence');
   assert.equal(fs.existsSync(evidenceDir), true);
 });

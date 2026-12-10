@@ -1,4 +1,5 @@
 import { spawnGitSync } from '../../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -24,6 +25,7 @@ export function listRepoFiles(workspace, { prefix = '' } = {}) {
     encoding: 'utf8',
     timeout: 15_000,
     maxBuffer: 64 * 1024 * 1024,
+    env: gitMetadataEnvironment(),
   });
   if (res.error?.code === 'ENOENT') {
     return { files: [], total: 0, truncated: false, unavailable: true, fallback: 'git is not installed or not on PATH. Use the host search/codebase tool' };
@@ -43,7 +45,7 @@ export function listRepoFiles(workspace, { prefix = '' } = {}) {
 }
 
 export function trackedSourceFiles(workspace) {
-  const res = spawnGitSync(['-C', workspace, 'ls-files', '-z'], { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 * 1024 });
+  const res = spawnGitSync(['-C', workspace, 'ls-files', '-z'], { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 * 1024, env: gitMetadataEnvironment() });
   if (res.error || res.status !== 0) return { files: [], total: 0, inventoryHash: null, unavailable: true };
   const all = [...new Set(res.stdout
     .split('\0')

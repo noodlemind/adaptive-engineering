@@ -80,8 +80,8 @@ test('the independently bound plan is excluded and evidence retains the serializ
 
 test('content extraction remains after evidence policy observations', t => {
   const workspace = fixture(t);
-  fs.mkdirSync(path.join(workspace, '.github/harness'), { recursive: true });
-  const policy = path.join(workspace, '.github/harness/checks.yaml');
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+  const policy = path.join(workspace, '.ae-project/checks.yaml');
   const product = path.join(workspace, 'product.txt');
   fs.writeFileSync(policy, 'version: 1\nchecks: {}\n');
   fs.writeFileSync(product, 'first');

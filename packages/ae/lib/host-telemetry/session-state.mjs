@@ -114,7 +114,9 @@ function parseJsonl(file) {
 }
 
 function ratio(part, whole) {
-  return whole > 0 ? Number((part / whole).toFixed(3)) : null;
+  if (part === null || part === undefined || whole === null || whole === undefined) return null;
+  if (!Number.isFinite(part) || !Number.isFinite(whole) || whole <= 0) return null;
+  return Number((part / whole).toFixed(3));
 }
 
 function aiCreditsFromNano(value) {
@@ -181,8 +183,9 @@ function compactionUsage(value) {
 }
 
 function wallMs(shutdown, startEpochMs) {
+  if (typeof startEpochMs !== 'number' || !Number.isFinite(startEpochMs) || startEpochMs <= 0) return null;
   const end = shutdown?.timestamp ? Date.parse(shutdown.timestamp) : NaN;
-  if (!Number.isFinite(end) || !Number.isFinite(startEpochMs)) return null;
+  if (!Number.isFinite(end)) return null;
   const span = end - startEpochMs;
   return span >= 0 ? span : null;
 }
@@ -270,8 +273,10 @@ function eventFromSession(file, sessionId, workspace) {
         toolCalls += 1;
         const text = JSON.stringify(record.data?.arguments ?? '');
         for (const match of text.matchAll(/\b(?:ae|harness)(?:\.(?:mjs|cmd|exe))?\s+([a-z][a-z0-9-]{1,32})\b/g)) {
+          const cmd = match[1];
+          if (cmd === '__proto__' || cmd === 'constructor' || cmd === 'prototype') continue;
           harnessCliCalls += 1;
-          harnessCliCommands[match[1]] = (harnessCliCommands[match[1]] ?? 0) + 1;
+          harnessCliCommands[cmd] = (Object.hasOwn(harnessCliCommands, cmd) ? harnessCliCommands[cmd] : 0) + 1;
         }
         break;
       }
@@ -376,7 +381,7 @@ function eventFromSession(file, sessionId, workspace) {
     premiumRequests: Number(sd.totalPremiumRequests) || 0,
     apiRequests: totals.apiRequests,
     apiDurationMs: Number(sd.totalApiDurationMs) || 0,
-    wallMs: wallMs(shutdown, Number(sd.sessionStartTime)),
+    wallMs: wallMs(shutdown, optionalCount(sd.sessionStartTime)),
     turns,
     toolCalls,
     harnessCliCalls,

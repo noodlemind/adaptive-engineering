@@ -7,6 +7,7 @@ import { buildPlanSkeleton } from '../lib/plan-new.mjs';
 import { normalizeToolPayload } from '../corpus/hooks/lib/tool-payload.mjs';
 import { packageRoot, binPath as bin, runHarness } from './helpers/cli.mjs';
 import { tempDir } from './helpers/temp.mjs';
+import { sessionPath as aeSessionPath } from '../lib/session.mjs';
 import { git } from './helpers/store.mjs';
 
 const hooks = path.join(packageRoot, 'corpus/hooks');
@@ -32,18 +33,18 @@ function fixture(t) {
     return JSON.parse(result.stdout.trim().split('\n').at(-1));
   };
   assert.equal(git(workspace, ['init', '-b', 'feature/fixture']).status, 0);
-  fs.mkdirSync(path.join(workspace, '.github/harness'), { recursive: true });
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
   fs.mkdirSync(path.join(workspace, 'src'));
   fs.writeFileSync(path.join(workspace, 'src/generated.txt'), 'before\n');
   fs.writeFileSync(path.join(workspace, 'generator.mjs'), "import fs from 'node:fs'; fs.writeFileSync('src/generated.txt', 'after\\n'); if (process.argv.includes('--fail')) process.exit(1);\n");
   assert.equal(git(workspace, ['add', 'src/generated.txt', 'generator.mjs']).status, 0);
   assert.equal(git(workspace, ['commit', '-qm', 'fixture baseline']).status, 0);
-  fs.writeFileSync(path.join(workspace, '.github/harness/checks.yaml'), 'version: 1\nchecks:\n  generate:\n    command: [node, generator.mjs]\n  unrelated:\n    command: [node, unrelated.mjs]\n');
+  fs.writeFileSync(path.join(workspace, '.ae-project/checks.yaml'), 'version: 1\nchecks:\n  generate:\n    command: [node, generator.mjs]\n  unrelated:\n    command: [node, unrelated.mjs]\n');
   const skeleton = buildPlanSkeleton({ type: 'fix', slug: 'terminal-fixture', date: '2026-10-11', intent: 'Track generated product edits', impacted: ['src/generated.txt'], check: 'generate', criteria: ['Generated edits require fresh verification'], status: 'in-progress' });
   const plan = skeleton.path;
   fs.mkdirSync(path.dirname(path.join(workspace, plan)), { recursive: true });
   fs.writeFileSync(path.join(workspace, plan), skeleton.content);
-  const sessionPath = path.join(workspace, '.harness/session.json');
+  const sessionPath = aeSessionPath(workspace, { home });
   const session = () => JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
   const changeSession = (changes) => fs.writeFileSync(sessionPath, JSON.stringify({ ...session(), ...changes }));
   const gate = () => {
@@ -156,7 +157,7 @@ test('ordinary Git grep queries remain read-only', (t) => {
     assert.equal(f.hook('require-plan-gate.mjs', command).continue, true);
     assert.equal(f.run('git', query).status, 0);
     f.hook('record-successful-edit.mjs', command, { hook_event_name: 'PostToolUse' });
-    assert.equal(fs.existsSync(path.join(f.workspace, '.harness/session.json')), false);
+    assert.equal(fs.existsSync(aeSessionPath(f.workspace, { home: f.home })), false);
   }
 });
 
@@ -226,7 +227,8 @@ test('opaque terminal trust recovery sends an unreadable store to Engineer inspe
   const f = fixture(t);
   f.approve();
   f.gate();
-  fs.writeFileSync(path.join(f.home, 'trust.yaml'), '{unreadable');
+  const [trustFile] = fs.readdirSync(path.join(f.home, 'trust-index'));
+  fs.writeFileSync(path.join(f.home, 'trust-index', trustFile), '{unreadable');
   const result = f.hook('require-plan-gate.mjs', 'node generator.mjs');
   assert.equal(result.permissionDecision, 'deny');
   assert.match(result.permissionDecisionReason, /untrusted-terminal-command.*Inspect the trust store/);
@@ -273,7 +275,7 @@ test('changed check configuration remains the first diagnostic and cannot be ren
   const f = fixture(t);
   f.approve();
   f.gate();
-  fs.appendFileSync(path.join(f.workspace, '.github/harness/checks.yaml'), '\n# changed\n');
+  fs.appendFileSync(path.join(f.workspace, '.ae-project/checks.yaml'), '\n# changed\n');
   for (const command of ['node generator.mjs', 'ae gate --json; node generator.mjs']) {
     assert.match(f.hook('require-plan-gate.mjs', command).permissionDecisionReason, /changed-check-config/);
   }
@@ -287,7 +289,7 @@ test('ordinary queries and canonical lifecycle commands remain usable before a g
     if (!command.startsWith('git ')) assert.equal(normalizeToolPayload({ workspace: f.workspace, tool_name: 'run_in_terminal', tool_input: { command } }).mutation, false, command);
     else {
       f.hook('record-successful-edit.mjs', command, { hook_event_name: 'PostToolUse' });
-      assert.equal(fs.existsSync(path.join(f.workspace, '.harness/session.json')), false, 'ordinary Git queries must not create pending verification');
+      assert.equal(fs.existsSync(aeSessionPath(f.workspace, { home: f.home })), false, 'ordinary Git queries must not create pending verification');
     }
   }
   for (const command of ['node fake/ae.mjs plan-new --file input.json', './ae status', 'npm run build', 'python generator.py', './custom-build']) {
@@ -343,7 +345,7 @@ test('in-place interpreter programs remain opaque despite their inferred output 
 
 test('shell expansion cannot change the argv admitted for a frozen opaque check', (t) => {
   const f = fixture(t);
-  fs.writeFileSync(path.join(f.workspace, '.github/harness/checks.yaml'), 'version: 1\nchecks:\n  generate:\n    command: [node, generator.mjs, "src/*.txt"]\n');
+  fs.writeFileSync(path.join(f.workspace, '.ae-project/checks.yaml'), 'version: 1\nchecks:\n  generate:\n    command: [node, generator.mjs, "src/*.txt"]\n');
   f.approve();
   f.gate();
   for (const command of ['node generator.mjs src/*.txt', 'node generator.mjs src/?.txt', 'node generator.mjs src/[ab].txt', 'node generator.mjs ~/fixture']) {
@@ -355,7 +357,7 @@ test('shell expansion cannot change the argv admitted for a frozen opaque check'
 
 test('opaque shell redirection cannot add input or reinterpret frozen literal arguments', (t) => {
   const f = fixture(t);
-  fs.writeFileSync(path.join(f.workspace, '.github/harness/checks.yaml'), 'version: 1\nchecks:\n  generate:\n    command: [node]\n');
+  fs.writeFileSync(path.join(f.workspace, '.ae-project/checks.yaml'), 'version: 1\nchecks:\n  generate:\n    command: [node]\n');
   f.approve();
   f.gate();
   const source = 'require("node:fs").writeFileSync("src/hidden.txt", "stdin changed bytes")';
@@ -366,7 +368,7 @@ test('opaque shell redirection cannot add input or reinterpret frozen literal ar
   f.hook('record-successful-edit.mjs', heredoc, { hook_event_name: 'PostToolUse' });
   assert.equal(f.session().lastEditEffect, 'unknown');
   for (const argument of ['<generator.mjs', '>src/generated.txt']) {
-    fs.writeFileSync(path.join(f.workspace, '.github/harness/checks.yaml'), `version: 1\nchecks:\n  generate:\n    command: [node, ${JSON.stringify(argument)}]\n`);
+    fs.writeFileSync(path.join(f.workspace, '.ae-project/checks.yaml'), `version: 1\nchecks:\n  generate:\n    command: [node, ${JSON.stringify(argument)}]\n`);
     f.approve();
     f.gate();
     assert.equal(f.hook('require-plan-gate.mjs', `node ${argument}`).permissionDecision, 'deny', argument);
@@ -456,7 +458,7 @@ for (const success of [true, false]) {
     const f = fixture(t);
     const configured = ripgrepConfig(f);
     f.hook('record-successful-edit.mjs', 'rg before src/generated.txt', { hook_event_name: success ? 'PostToolUse' : 'PostToolUseFailure', success }, configured.environment);
-    assert.equal(fs.existsSync(path.join(f.workspace, '.harness/session.json')), true, 'configured helpers require pending verification even when query execution fails');
+    assert.equal(fs.existsSync(aeSessionPath(f.workspace, { home: f.home })), true, 'configured helpers require pending verification even when query execution fails');
     assert.equal(f.session().lastEditEffect, 'unknown');
     assert.deepEqual(f.session().lastEditTargets, []);
     assert.equal(f.hook('require-verification.mjs', '', { hook_event_name: 'Stop', stop_hook_active: false }).decision, 'block');
@@ -475,7 +477,7 @@ test('explicit ripgrep --no-config remains a query with a configured preprocesso
     assert.equal(fs.existsSync(configured.marker), false, '--no-config must disable the actual configured helper');
   } else t.diagnostic('Actual --no-config execution needs ripgrep and POSIX executable scripts; hook policy assertions still execute.');
   f.hook('record-successful-edit.mjs', command, { hook_event_name: 'PostToolUse' }, configured.environment);
-  assert.equal(fs.existsSync(path.join(f.workspace, '.harness/session.json')), false, 'a configuration-disabled query must not create pending verification');
+  assert.equal(fs.existsSync(aeSessionPath(f.workspace, { home: f.home })), false, 'a configuration-disabled query must not create pending verification');
 });
 
 test('explicit ripgrep helper flags remain opaque with --no-config', (t) => {
@@ -529,7 +531,7 @@ test('decision authoring admits only direct contained JSON inputs', (t) => {
   fs.mkdirSync(path.join(f.workspace, '.harness/decisions'), { recursive: true });
   fs.mkdirSync(path.join(f.workspace, '.harness/decisions/directory.json'));
   assert.equal(edit('.harness/decisions/directory.json').permissionDecision, 'deny');
-  try { fs.symlinkSync(path.join(f.home, 'trust.yaml'), path.join(f.workspace, '.harness/decisions/link.json'), 'file'); }
+  try { fs.symlinkSync(path.join(f.home, 'trust-index', 'target.yaml'), path.join(f.workspace, '.harness/decisions/link.json'), 'file'); }
   catch (error) {
     if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
     t.diagnostic('Symlink containment probes need OS symlink permission; direct-path assertions still execute.');
@@ -568,8 +570,8 @@ test('opaque terminal admission binds personal checks and refuses changed local 
   const local = path.join(projectStoreDir(f.workspace, { home: f.home }), 'authority');
   fs.mkdirSync(local, { recursive: true });
   const checks = path.join(local, 'checks.yaml');
-  fs.copyFileSync(path.join(f.workspace, '.github/harness/checks.yaml'), checks);
-  fs.rmSync(path.join(f.workspace, '.github/harness'), { recursive: true });
+  fs.copyFileSync(path.join(f.workspace, '.ae-project/checks.yaml'), checks);
+  fs.rmSync(path.join(f.workspace, '.ae-project'), { recursive: true });
   f.gate(); f.approve();
   assert.equal(f.hook('require-plan-gate.mjs', 'node generator.mjs').continue, true);
   assert.match(f.hook('require-plan-gate.mjs', 'node unrelated.mjs').permissionDecisionReason, /out-of-plan-verification/);

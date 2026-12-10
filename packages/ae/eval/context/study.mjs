@@ -4,7 +4,6 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import { buildTaskContext } from '../../lib/context-policy.mjs';
 import { buildStructuralIndex } from '../../lib/repo-map/structural-index.mjs';
 import { lexicalV2 } from '../../lib/repo-map/treesitter-extractor.mjs';
 import { ensureHarnessDir, writeSession } from '../../lib/session.mjs';
@@ -363,7 +362,7 @@ export async function runStudy({ root, cases, repeats = PROTOCOL.repeats, polici
     retentionPolicy, maxTurns: PROTOCOL.maxTurns, maxSeconds: PROTOCOL.maxSeconds, repeats, policies,
   };
   provenance.configHash = hash(JSON.stringify(provenance));
-  provenance.sourceHash = hash(execFileSync('git', ['ls-files', '-z', 'packages/ae/lib', 'packages/ae/bin', 'packages/ae/corpus', 'packages/ae/eval/context'], { cwd: path.resolve(here, '../../../..') }).toString().split('\0').filter(Boolean).map(file => `${file}:${hash(fs.readFileSync(path.resolve(here, '../../../..', file)))}`).join('\n'));
+  provenance.sourceHash = hash(execFileSync('git', ['ls-files', '-z', 'packages/ae/lib', 'packages/ae/bin', 'packages/ae/corpus', 'packages/ae/eval/context'], { cwd: path.resolve(here, '../../../..') }).toString().split('\0').filter(file => file && fs.existsSync(path.resolve(here, '../../../..', file))).map(file => `${file}:${hash(fs.readFileSync(path.resolve(here, '../../../..', file)))}`).join('\n'));
   fs.writeFileSync(path.join(root, 'provenance.json'), JSON.stringify(provenance, null, 2), { flag: 'wx' });
   const attempts = [];
   // Checker groups run detached, so a signal to the runner does not reach them; this study's handler kills its own first.
@@ -387,7 +386,7 @@ export async function runStudy({ root, cases, repeats = PROTOCOL.repeats, polici
         const startedAt = Date.now();
         let result = {}, error = null;
         try {
-          result = dryRun ? { dryRun: true, context: buildTaskContext({ workspace: fixture.workspace, copilotHome: fixture.copilotHome, home: fixture.harnessHome, task: task.prompt, files: task.seeds, policy }) } : await execute({ ...fixture, policy, model, protocol: { ...PROTOCOL, retentionPolicy } });
+          result = dryRun ? { dryRun: true, context: { files: task.seeds, coverage: null } } : await execute({ ...fixture, policy, model, protocol: { ...PROTOCOL, retentionPolicy } });
         } catch (caught) { error = String(caught.message).slice(0, 2000); }
         const checks = await runChecks(fixture);
         const scope = scopeResult(fixture);

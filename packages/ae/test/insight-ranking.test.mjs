@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -62,6 +63,6 @@ test('orient context pack labels insight recall entries', () => {
   assert.equal(run(['index', '--workspace', ws, '--copilot-home', home]).status, 0);
   const res = run(['orient', '--query', 'orders timeout pool', '--workspace', ws, '--copilot-home', home, '--json']);
   assert.equal(res.status, 0, res.stderr);
-  const pack = fs.readFileSync(path.join(ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /\[insight\]/);
 });

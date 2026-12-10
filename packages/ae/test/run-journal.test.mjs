@@ -17,7 +17,9 @@ import {
   sortRuns,
   startRun,
 } from '../lib/run-journal.mjs';
-import { resumePlanFor } from '../lib/run-cmd.mjs';
+import { resumePlanFor, runResultOf } from '../lib/run-cmd.mjs';
+import { eventPath } from '../lib/events.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { appendGuarded, pruneJournalFile, resetRetentionState } from '../lib/retention.mjs';
 import { approveProject } from '../lib/trust.mjs';
 
@@ -124,7 +126,7 @@ test('P4aAC4: a live run is refused with different guidance from a dead one', ()
 test('P4aAC6: legacy writeEvent call sites carry run and actor too', () => {
   const s = scopes();
   run(['orient', '--query', 'anything'], s);
-  const events = fs.readFileSync(path.join(s.workspace, '.harness', 'events.jsonl'), 'utf8')
+  const events = fs.readFileSync(eventPath(s.workspace), 'utf8')
     .split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
   assert.ok(events.length >= 3, 'the lifecycle pair plus the domain event');
@@ -138,8 +140,8 @@ test('P4aAC6: legacy writeEvent call sites carry run and actor too', () => {
 
 test('P4aAC2/P4aAC5: run show joins a command to the work it caused', () => {
   const s = scopes();
-  fs.mkdirSync(path.join(s.workspace, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(s.workspace, '.github', 'harness', 'checks.yaml'),
+  fs.mkdirSync(path.join(s.workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(s.workspace, '.ae-project', 'checks.yaml'),
     `version: 1\nchecks:\n  probe:\n    command: ${JSON.stringify([process.execPath, '-e', '0'])}\n`);
   approveProject(s);
   run(['checks', 'run', 'probe'], s);
@@ -155,8 +157,8 @@ test('P4aAC2/P4aAC5: run show joins a command to the work it caused', () => {
 
 test('P4aAC7: --failures surfaces cancelled and timed-out, not just failed', () => {
   const s = scopes();
-  fs.mkdirSync(path.join(s.workspace, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(s.workspace, '.github', 'harness', 'checks.yaml'),
+  fs.mkdirSync(path.join(s.workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(s.workspace, '.ae-project', 'checks.yaml'),
     `version: 1\nchecks:\n  slow:\n    command: ${JSON.stringify([process.execPath, '-e', 'setTimeout(() => {}, 60000)'])}\n    timeout_seconds: 1\n`);
   approveProject(s);
   run(['checks', 'run', 'slow'], s);
@@ -170,8 +172,8 @@ test('P4aAC7: --failures surfaces cancelled and timed-out, not just failed', () 
 test('P4aAC7: pruning removes aged entries and records that it did', () => {
   resetRetentionState();
   const { workspace } = scopes();
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
   const file = runsPath(workspace);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   const old = { schema: 1, type: 'run.start', run: 'old', ts: '2020-01-01T00:00:00.000Z', pad: 'x'.repeat(200) };
   const fresh = { schema: 1, type: 'run.start', run: 'fresh', ts: new Date().toISOString(), pad: 'x'.repeat(200) };
   const lines = [...Array.from({ length: 6000 }, () => JSON.stringify(old)), JSON.stringify(fresh)];
@@ -193,8 +195,8 @@ test('P4aAC7: pruning removes aged entries and records that it did', () => {
 test('P4aAC7: a small journal is never rewritten, and an undatable entry is kept', () => {
   resetRetentionState();
   const { workspace } = scopes();
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
   const file = runsPath(workspace);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify({ schema: 1, type: 'run.start', run: 'a', ts: '2020-01-01T00:00:00.000Z' })}\n`);
   const before = fs.readFileSync(file, 'utf8');
   assert.equal(pruneJournalFile(file, { retentionDays: 1 }).skipped, true,
@@ -202,7 +204,7 @@ test('P4aAC7: a small journal is never rewritten, and an undatable entry is kept
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 
   resetRetentionState();
-  const big = path.join(workspace, '.harness', 'big.jsonl');
+  const big = path.join(path.dirname(file), 'big.jsonl');
   fs.writeFileSync(big, `${'{"not":"json"'}\n${Array.from({ length: 6000 }, () => JSON.stringify({ ts: '2020-01-01T00:00:00.000Z', pad: 'x'.repeat(200) })).join('\n')}\n`);
   pruneJournalFile(big, { retentionDays: 30 });
   assert.match(fs.readFileSync(big, 'utf8'), /not":"json/,
@@ -235,8 +237,8 @@ for (const lane of [null, 'json-envelope']) {
 test('P1-3: pruning never splits a run group, so an outcome cannot be revised', () => {
   resetRetentionState();
   const { workspace } = scopes();
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
   const file = runsPath(workspace);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   const old = '2020-01-01T00:00:00.000Z';
   const lines = [
     JSON.stringify({ schema: 1, type: 'run.start', run: 'r1', ts: old, command: 'status' }),
@@ -257,8 +259,8 @@ test('P1-3: pruning never splits a run group, so an outcome cannot be revised', 
 test('P1-4: an unparseable timestamp is kept, not deleted by a string comparison', () => {
   resetRetentionState();
   const { workspace } = scopes();
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
   const file = runsPath(workspace);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   const lines = [
         JSON.stringify({ schema: 1, type: 'run.start', run: 'weird', ts: 'not-a-date' }),
     ...Array.from({ length: 6000 }, () => JSON.stringify({ schema: 1, type: 'run.start', run: 'old', ts: '2020-01-01T00:00:00.000Z', pad: 'x'.repeat(200) })),
@@ -270,10 +272,12 @@ test('P1-4: an unparseable timestamp is kept, not deleted by a string comparison
 });
 
 // P1-5. Even a read-class command must not be steered into writing elsewhere.
-test('P1-5: a symlinked .harness does not redirect journal writes out of the workspace', () => {
+test('P1-5: a symlinked checkout runtime dir does not redirect journal writes out of the workspace', () => {
   const { workspace } = scopes();
   const elsewhere = tempDir('rj-escape-');
-  fs.symlinkSync(elsewhere, path.join(workspace, '.harness'), 'dir');
+  const rt = checkoutRuntimeDir(workspace);
+  fs.mkdirSync(path.dirname(rt), { recursive: true });
+  fs.symlinkSync(elsewhere, rt, 'dir');
   startRun(workspace, { run: newRunId(), command: 'status' });
   assert.equal(fs.existsSync(path.join(elsewhere, 'runs.jsonl')), false,
     'a read-class command could otherwise append attacker-chosen bytes to an attacker-chosen path');
@@ -282,8 +286,9 @@ test('P1-5: a symlinked .harness does not redirect journal writes out of the wor
 // P2-6. A crash mid-append must cost one record, not two.
 test('P2-6: a torn tail does not swallow the next valid append', () => {
   const { workspace } = scopes();
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  fs.writeFileSync(runsPath(workspace), '{"schema":1,"type":"run.start"');
+  const file = runsPath(workspace);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{"schema":1,"type":"run.start"');
   startRun(workspace, { run: 'after-crash', command: 'status' });
   assert.ok(readJournal(workspace).some((r) => r.run === 'after-crash'),
     'recovery from a crash must not lose the following invocation too');
@@ -333,7 +338,7 @@ test('P2-7: a run’s events are not hidden by the display cap', () => {
   const listed = JSON.parse(run(['run', 'list', '--command', 'orient', '--json'], s).stdout);
   const target = listed.runs[0].run;
   // Bury it under more events than the legacy read cap allows.
-  const file = path.join(s.workspace, '.harness', 'events.jsonl');
+  const file = eventPath(s.workspace);
   const filler = Array.from({ length: 250 }, (_, i) => JSON.stringify({ version: 2, id: `f${i}`, ts: new Date().toISOString(), type: 'orient', command: 'orient', result: 'pass', checks: [], run: 'unrelated' }));
   fs.appendFileSync(file, `${filler.join('\n')}\n`);
 
@@ -345,7 +350,7 @@ test('P2-7: a run’s events are not hidden by the display cap', () => {
 test('P2-20: journal text is inerted before it reaches a terminal', () => {
   const s = scopes();
   const osc = `${String.fromCharCode(27)}]0;pwned${String.fromCharCode(7)}`;
-  fs.mkdirSync(path.join(s.workspace, '.harness'), { recursive: true });
+  fs.mkdirSync(path.dirname(runsPath(s.workspace)), { recursive: true });
   fs.writeFileSync(runsPath(s.workspace), `${JSON.stringify({ schema: 1, type: 'run.start', run: 'osc-run', ts: new Date().toISOString(), command: 'status', argv: [osc] })}\n`);
   const res = run(['run', 'show', 'osc-run', '--no-color'], s);
   assert.equal(res.stdout.includes(String.fromCharCode(27)), false,
@@ -362,10 +367,12 @@ test('P2-11: a filter value never becomes the querying run’s own identity', ()
 
 // --- phase-4b/5 review: the live criticals -------------------------------
 
-test('no writer under .harness escapes through a symlinked directory', () => {
+test('no writer under checkout runtime escapes through a symlinked directory', () => {
   const s = scopes();
   const outside = tempDir('rj-escape2-');
-  fs.symlinkSync(outside, path.join(s.workspace, '.harness'), 'dir');
+  const rt = checkoutRuntimeDir(s.workspace);
+  fs.mkdirSync(path.dirname(rt), { recursive: true });
+  fs.symlinkSync(outside, rt, 'dir');
   for (const argv of [['status'], ['orient', '--query', 'x'], ['gate']]) run(argv, s);
   assert.deepEqual(fs.readdirSync(outside), [],
     'even a read-class command could otherwise be steered into writing outside the workspace');
@@ -374,8 +381,8 @@ test('no writer under .harness escapes through a symlinked directory', () => {
 test('a concurrent append is never discarded by a prune', () => {
   resetRetentionState();
   const { workspace } = scopes();
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
   const file = runsPath(workspace);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   const old = '2020-01-01T00:00:00.000Z';
   fs.writeFileSync(file, `${Array.from({ length: 6000 }, (_, i) => JSON.stringify({ run: `old${i}`, ts: old, pad: 'x'.repeat(200) })).join('\n')}\n`);
 
@@ -409,4 +416,42 @@ test('run ordering compares instants, not timestamp spellings', () => {
   ]).map((r) => r.run);
   assert.deepEqual(ordered, ['offset', 'utc'],
     'filtering was already instant-based; display ordering disagreeing with it is worse than either rule alone');
+});
+
+test('ae run resume refuses mutating flag commands while allowing read-only flag variants', async () => {
+  const { workspace } = scopes();
+  const home = tempDir('rj-resume-home-');
+  const flags = { home };
+  const s1 = startRun(workspace, { run: 'run-consolidate-apply', command: 'consolidate', argv: ['--apply', '--ops', 'ops.json'], flags });
+  finishRun(workspace, { run: s1.run, status: 'failed', flags });
+  const s2 = startRun(workspace, { run: 'run-report-sync', command: 'report', argv: ['--sync'], flags });
+  finishRun(workspace, { run: s2.run, status: 'failed', flags });
+  const s3 = startRun(workspace, { run: 'run-report-growth', command: 'report', argv: ['--growth'], flags });
+  finishRun(workspace, { run: s3.run, status: 'failed', flags });
+  const s4 = startRun(workspace, { run: 'run-consolidate-status', command: 'consolidate', argv: ['--status'], flags });
+  finishRun(workspace, { run: s4.run, status: 'failed', flags });
+
+  const applyResume = await runResultOf(['resume', 'run-consolidate-apply', '--workspace', workspace, '--harness-home', home], {});
+  assert.equal(applyResume.resume.resumable, false);
+
+  const syncResume = await runResultOf(['resume', 'run-report-sync', '--workspace', workspace, '--harness-home', home], {});
+  assert.equal(syncResume.resume.resumable, false);
+
+  const growthResume = await runResultOf(['resume', 'run-report-growth', '--workspace', workspace, '--harness-home', home], {});
+  assert.equal(growthResume.resume.resumable, true);
+
+  const statusResume = await runResultOf(['resume', 'run-consolidate-status', '--workspace', workspace, '--harness-home', home], {});
+  assert.equal(statusResume.resume.resumable, true);
+});
+
+test('readJournal refuses a symlinked runs.jsonl pointing outside runtime dir', () => {
+  const { workspace } = scopes();
+  const home = tempDir('rj-symhome-');
+  const outside = tempDir('rj-symout-');
+  const secret = path.join(outside, 'secret.jsonl');
+  fs.writeFileSync(secret, `${JSON.stringify({ run: 'leaked', type: 'run.start', ts: '2026-01-01T00:00:00Z' })}\n`);
+  const file = runsPath(workspace, { home });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.symlinkSync(secret, file);
+  assert.deepEqual(readJournal(workspace, { home }), []);
 });

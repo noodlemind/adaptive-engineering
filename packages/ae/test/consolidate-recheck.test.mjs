@@ -17,7 +17,7 @@ import { runNamedCheck } from '../lib/checks.mjs';
 import { deriveGitContext } from '../lib/git-context.mjs';
 import { ensureBucket } from '../lib/knowledge/layer.mjs';
 import { runInsightCompound } from '../lib/compound.mjs';
-import { externalPlansDir, normalizePlanRel } from '../lib/project-layout.mjs';
+import { externalPlansDir, normalizePlanRel, checkoutRuntimeDir } from '../lib/project-layout.mjs';
 // The CLI loads the command registry before any command runs; journal commands are shown only when it names them.
 import '../lib/registry.mjs';
 
@@ -30,18 +30,20 @@ const DIGEST_CHECK = /^\[check:[a-f0-9]{12}\]$/, DIGEST_REVIEWER = /^\[reviewer:
 function fixture(t) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-recheck-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const ws = path.join(root, 'ws'), home = path.join(root, 'home');
+  const ws = path.join(root, 'ws'), home = path.join(root, 'home'), rt = checkoutRuntimeDir(ws, { home });
   fs.mkdirSync(path.join(ws, 'src'), { recursive: true });
   const put = (rel, text) => {
-    const target = path.join(ws, rel);
+    const clean = rel.replace(/^\.harness\//, '');
+    const inRuntime = ['evidence/', 'reviews/', 'learning/'].some(prefix => clean.startsWith(prefix)) || clean === 'runs.jsonl';
+    const target = inRuntime ? path.join(rt, clean) : path.join(ws, rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, typeof text === 'string' ? text : `${JSON.stringify(text, null, 2)}\n`);
-    return { path: rel, sha256: sha(typeof text === 'string' ? text : '') };
+    return { path: inRuntime ? clean : rel, sha256: sha(typeof text === 'string' ? text : '') };
   };
   const { dir } = ensureStore(ws, { home });
   assert.equal(writeStoreConfig(ws, { home, mode: 'on' }).pass, true);
   // Check names are shown only when the checks configuration declares them, and plans only when the file exists.
-  put('.github/harness/checks.yaml', `version: 1\nchecks:\n${DECLARED_CHECKS.map(id => `  ${JSON.stringify(id)}:\n    argv: [node, --version]\n`).join('')}`);
+  put('.ae-project/checks.yaml', `version: 1\nchecks:\n${DECLARED_CHECKS.map(id => `  ${JSON.stringify(id)}:\n    argv: [node, --version]\n`).join('')}`);
   for (const plan of [PLAN_A, PLAN_B, PLAN_C]) put(plan, `# ${plan}\n`);
   const learn = (domain, slug, fm = {}, body = 'Retry the delivery once before failing.') => {
     const file = path.join(dir, 'learnings', domain, `${slug}.md`);
@@ -63,7 +65,7 @@ function fixture(t) {
     // A named check that ran and failed exits nonzero; rows without process output model Harness's gate rows.
     const named = check => check.status === 'failed' && (check.stdout !== undefined || check.stderr !== undefined) && check.exitCode === undefined ? { ...check, exitCode: 1 } : check;
     const record = { plan, outcome: 'failed', verifiedAt, checks: checks.map(named) };
-    const rel = `.harness/evidence/history/${sha(JSON.stringify(record))}.json`;
+    const rel = `evidence/history/${sha(JSON.stringify(record))}.json`;
     put(rel, record);
     return rel;
   };
@@ -76,7 +78,7 @@ function fixture(t) {
   };
   const packet = (extra = {}) => consolidateCandidates({ workspace: ws, home, ...extra });
   const status = () => consolidateStatus({ workspace: ws, home });
-  return { root, ws, home, dir, put, learn, bound, evidence, journal, observation, packet, status };
+  return { root, ws, rt, home, dir, put, learn, bound, evidence, journal, observation, packet, status };
 }
 
 /** One instance of every re-check signal, with each recurring signal spanning exactly two plans. */
@@ -269,7 +271,7 @@ test('R2: a long evidence history keeps its newest records by their own timestam
   for (let i = 0; i < 600; i++) rels.push(f.evidence(`docs/plans/p${i}.md`, [{ id: 'lint', status: 'passed' }], `2026-10-01T00:00:00.${String(i).padStart(3, '0')}Z`));
   for (const [n, plan] of [PLAN_A, PLAN_B, PLAN_C].entries()) rels.push(f.evidence(plan, [{ id: 'unit', status: 'failed', stderr: 'boom' }], `2026-11-0${n + 1}T00:00:00.000Z`));
   const restored = new Date('2026-01-01T00:00:00Z');
-  for (const rel of rels) fs.utimesSync(path.join(f.ws, rel), restored, restored);
+  for (const rel of rels) fs.utimesSync(path.join(f.rt, rel), restored, restored);
   // The packet path preselects 1,024 names by mtime; with every mtime reset, all 603 are read and ranked by verifiedAt.
   const { recheck } = f.packet({ recheck: true });
   assert.equal(recheck.counts.failure_clusters, 1, 'the newest records by verifiedAt are read');
@@ -333,8 +335,8 @@ test('R6: a symlinked run journal is not followed', t => {
     lines.push({ type: 'run.result', run: `x${i}`, status: 'failed', ts: '2026-11-01T00:00:01Z' });
   }
   fs.writeFileSync(outside, `${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
-  fs.mkdirSync(path.join(f.ws, '.harness'), { recursive: true });
-  fs.symlinkSync(outside, path.join(f.ws, '.harness/runs.jsonl'));
+  fs.mkdirSync(f.rt, { recursive: true });
+  fs.symlinkSync(outside, path.join(f.rt, 'runs.jsonl'));
   assert.deepEqual(f.packet({ recheck: true }).recheck.failure_clusters, []);
 });
 
@@ -415,8 +417,8 @@ test('an oversized run journal contributes its newest records and says it was tr
     { schema: 1, type: 'run.start', run: `t${i}`, ts: '2026-11-01T00:00:00.000Z', command: 'verify', plan },
     { schema: 1, type: 'run.result', run: `t${i}`, ts: '2026-11-01T00:01:00.000Z', status: 'failed', exitCode: 1, plan },
   ]).map(line => JSON.stringify(line)).join('\n');
-  fs.mkdirSync(path.join(f.ws, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(f.ws, '.harness/runs.jsonl'), `${filler.repeat(Math.ceil((9 * 1024 * 1024) / filler.length))}${tail}\n`);
+  fs.mkdirSync(f.rt, { recursive: true });
+  fs.writeFileSync(path.join(f.rt, 'runs.jsonl'), `${filler.repeat(Math.ceil((9 * 1024 * 1024) / filler.length))}${tail}\n`);
   const { recheck } = f.packet({ recheck: true });
   assert.deepEqual(recheck.failure_clusters.map(c => c.command), ['verify']);
   assert.match(recheck.omitted.journal, /newest 8 MiB/);
@@ -431,7 +433,7 @@ test('the history preselect reads the newest 1,024 names by mtime and counts the
   const fillers = [];
   for (let i = 0; i < 1100; i++) fillers.push(f.evidence(`docs/plans/p${i}.md`, [{ id: 'lint', status: 'passed' }], `2026-10-01T00:00:${String(Math.floor(i / 1000)).padStart(2, '0')}.${String(i % 1000).padStart(3, '0')}Z`));
   const total = failing.length + fillers.length;
-  const stamp = (rels, at) => { for (const rel of rels) fs.utimesSync(path.join(f.ws, rel), at, at); };
+  const stamp = (rels, at) => { for (const rel of rels) fs.utimesSync(path.join(f.rt, rel), at, at); };
 
   stamp(fillers, old);
   stamp(failing, recent);
@@ -470,7 +472,7 @@ test('evidence written by a real named check and writeEvidence clusters across p
     const check = await runNamedCheck(f.ws, 'unit', { command: [process.execPath, '-e', 'console.error("retry count wrong"); process.exit(3)'] }, { home: f.home });
     assert.equal(check.status, 'failed', JSON.stringify(check));
     assert.equal(check.exitCode, 3);
-    assert.ok(writeEvidence(f.ws, { plan, outcome: 'failed', checks: [check] }));
+    assert.ok(writeEvidence(f.ws, { plan, outcome: 'failed', checks: [check] }, false, { home: f.home }));
   }
   const [cluster, ...rest] = f.packet({ recheck: true }).recheck.failure_clusters;
   assert.deepEqual(rest, []);
@@ -761,7 +763,7 @@ test('a record directory is read only up to its entry cap, and the omission is r
   const f = fixture(t);
   f.learn('runtime', 'baseline');
   writeRecheckConfig(f.ws, { home: f.home, recheck: 'suggest' });
-  const dir = path.join(f.ws, '.harness/reviews/observations');
+  const dir = path.join(f.rt, 'reviews/observations');
   fs.mkdirSync(dir, { recursive: true });
   for (let i = 0; i <= RECHECK_DIR_ENTRY_CAP; i++) fs.writeFileSync(path.join(dir, `junk-${i}`), '');
   assert.match(f.packet({ recheck: true }).recheck.omitted.directories, new RegExp(`first ${RECHECK_DIR_ENTRY_CAP} entries`));
@@ -776,14 +778,14 @@ test('status opens only the newest 128 evidence records by mtime; the packet sti
   const old = new Date('2026-01-01T00:00:00Z'), recent = new Date('2026-06-01T00:00:00Z');
   // Three failures across three plans (enough for due), all with an mtime older than every filler.
   const failing = [PLAN_A, PLAN_B, PLAN_C].map((plan, n) => f.evidence(plan, [{ id: 'unit', status: 'failed', stderr: 'boom' }], `2026-11-0${n + 1}T00:00:00.000Z`));
-  for (const rel of failing) fs.utimesSync(path.join(f.ws, rel), old, old);
+  for (const rel of failing) fs.utimesSync(path.join(f.rt, rel), old, old);
   for (let i = 0; i < RECHECK_STATUS_PRESELECT + 2; i++) {
     const rel = f.evidence(`docs/plans/filler-${i}.md`, [{ id: 'lint', status: 'passed' }], `2026-10-01T00:00:00.${String(i).padStart(3, '0')}Z`);
-    fs.utimesSync(path.join(f.ws, rel), recent, recent);
+    fs.utimesSync(path.join(f.rt, rel), recent, recent);
   }
   const opens = t.mock.method(fs, 'openSync');
   const status = f.status();
-  const historyOpens = opens.mock.calls.filter(call => String(call.arguments[0]).replace(/\\/g, '/').includes('.harness/evidence/history/')).length;
+  const historyOpens = opens.mock.calls.filter(call => String(call.arguments[0]).replace(/\\/g, '/').includes('/evidence/history/')).length;
   opens.mock.restore();
   assert.equal(status.recheck.counts.failure_clusters, 0, 'the old-mtime failures are outside the newest 128 and are not counted');
   assert.equal(status.due, false);
@@ -799,7 +801,7 @@ test('status opens only the newest 128 evidence records by mtime; the packet sti
 
   // Once the failures are inside the window, status and the packet both call it due and name the same cluster.
   const now = new Date('2026-12-01T00:00:00Z');
-  for (const rel of failing) fs.utimesSync(path.join(f.ws, rel), now, now);
+  for (const rel of failing) fs.utimesSync(path.join(f.rt, rel), now, now);
   assert.equal(f.status().due, true);
   const after = f.packet({ recheck: true }).recheck;
   assert.equal(after.max_cluster_plans, 3);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const SHARED_AUTHORITY_REL = '.ae-project';
 export const PROJECT_AUTHORITY_FILES = Object.freeze(['config.yaml', 'policy.yaml', 'checks.yaml', 'routing.yaml']);
 
 function failure(message) {
@@ -59,7 +60,7 @@ function enclosingSharedProject(workspace) {
     if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false })) {
       // A directory or worktree .git file marks this repository's boundary.
       // No Git command or parent policy is executed or selected by this probe.
-      return parents.find(parent => present(parent, path.join(parent, '.github', 'harness'))) || null;
+      return parents.find(parent => present(parent, path.join(parent, SHARED_AUTHORITY_REL))) || null;
     }
     const parent = path.dirname(current);
     if (parent === current) return null;
@@ -71,14 +72,14 @@ function enclosingSharedProject(workspace) {
 export function selectProjectAuthority(workspace, projectStore, { home, mode } = {}) {
   assertExternalStateHome(workspace, home, projectStore);
   if (mode !== undefined && !['local', 'shared'].includes(mode)) throw failure('Project authority mode must be local or shared');
-  const shared = path.join(workspace, '.github', 'harness');
+  const shared = path.join(workspace, SHARED_AUTHORITY_REL);
   const local = path.join(projectStore, 'authority');
   const sharedPresent = present(workspace, shared);
   const localPresent = present(home, local);
   if (!mode && !sharedPresent && !localPresent) {
     const enclosing = enclosingSharedProject(workspace);
     if (enclosing) {
-      throw Object.assign(new Error(`Selected workspace ${workspace} is inside a project with shared configuration at ${path.join(enclosing, '.github', 'harness')}; retry with --workspace ${JSON.stringify(enclosing)}.`), {
+      throw Object.assign(new Error(`Selected workspace ${workspace} is inside a project with shared configuration at ${path.join(enclosing, SHARED_AUTHORITY_REL)}; retry with --workspace ${JSON.stringify(enclosing)}.`), {
         code: 'E_PROJECT_WORKSPACE', exit: 1,
         hint: `Use --workspace ${JSON.stringify(enclosing)} to select that project explicitly, or initialize separate shared configuration for this nested project.`,
       });

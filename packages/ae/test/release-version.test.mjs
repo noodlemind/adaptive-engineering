@@ -27,12 +27,6 @@ test('release manifests, lockfile and CLI report the same package version', () =
   }
 });
 
-test('the independently versioned bridge declares a valid release', () => {
-  const bridge = readJson('vscode-extension/package.json');
-  assert.match(bridge.version, semver);
-  assert.equal(bridge.name, 'ae-copilot-bridge');
-});
-
 test('the downstream diagnostic workflow requires a pinned archive and never grants delivery authority', () => {
   const template = YAML.parse(fs.readFileSync(path.join(packageRoot, '../../.github/workflow-templates/harness-plan-verification.yml'), 'utf8'));
   assert.deepEqual(Object.keys(template.on), ['workflow_dispatch']);
@@ -78,6 +72,9 @@ test('archive hash refusal happens before offline installation and PATH publicat
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\nprintf qualified-archive > "$RUNNER_TEMP/ae-diagnostic-candidate.tgz"\n', { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/npm-argv"\n', { mode: 0o755 });
+  if (!fs.existsSync('/usr/bin/sha256sum')) {
+    fs.writeFileSync(path.join(bin, 'sha256sum'), '#!/bin/sh\nexec /usr/bin/shasum -a 256 -c -s\n', { mode: 0o755 });
+  }
   const env = { ...process.env, PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin`, RUNNER_TEMP: root, GITHUB_PATH: path.join(root, 'github-path'), ARCHIVE_URL: 'https://example.invalid/qualified.tgz', ARCHIVE_SHA256: 'a'.repeat(64) };
   const rejected = spawnSync('/bin/bash', ['-c', script], { env, encoding: 'utf8' });
   assert.notEqual(rejected.status, 0);

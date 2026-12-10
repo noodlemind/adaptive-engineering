@@ -1,14 +1,8 @@
 import YAML from 'yaml';
+import { RUNTIME_HOSTS, compileNativeAgent, compileNativeInstruction } from './host-profiles.mjs';
 
-const HOSTS = new Set(['claude-code', 'codex', 'cursor', 'terminal']);
-const TOOL_MAP = {
-  read: ['Read'], search: ['Glob', 'Grep'], 'search/codebase': ['Glob', 'Grep'],
-  'search/usages': ['Grep'], 'search/changes': ['Read'], 'read/problems': ['Read'],
-  'read/terminalLastCommand': [], 'execute/getTerminalOutput': [],
-  edit: ['Edit', 'Write'], 'edit/editFiles': ['Edit', 'Write'], execute: ['Bash'], 'web/fetch': ['WebFetch'], githubRepo: [],
-};
+const HOSTS = new Set(RUNTIME_HOSTS);
 const canonicalName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const markdown = (metadata, body) => `---\n${YAML.stringify(metadata, { lineWidth: 0 })}---\n\n${body.trimEnd()}\n`;
 
 export function splitNativeSource(text) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text || '');
@@ -18,26 +12,13 @@ export function splitNativeSource(text) {
 /** The common native representation for shipped and acquired agent roles. */
 export function nativeAgentAsset({ host, name, metadata, body, extraDelegates = [] }) {
   if (!HOSTS.has(host) || !canonicalName.test(name || '')) throw new Error('Unsupported host or noncanonical native agent');
-  const declared = Array.isArray(metadata.tools) ? metadata.tools : [];
-  const actor = declared.includes('edit') || declared.includes('edit/editFiles');
-  const agents = [...new Set([...(Array.isArray(metadata.agents) ? metadata.agents : []), ...extraDelegates])];
-  if (agents.some(id => !canonicalName.test(id))) throw new Error('Invalid native delegation target');
-  if (host === 'claude-code') {
-    const tools = [...new Set(declared.flatMap(tool => TOOL_MAP[tool] || []))];
-    if (declared.includes('agent') && agents.length) tools.unshift(`Agent(${agents.join(', ')})`);
-    return { root: 'config', path: `agents/${name}.md`, content: markdown({ name, description: metadata.description, tools }, body), mode: 'native' };
-  }
-  if (host === 'codex') return { root: 'config', path: `agents/${name}.toml`, content: `name = ${JSON.stringify(name)}\ndescription = ${JSON.stringify(metadata.description)}\ndeveloper_instructions = ${JSON.stringify(body)}\n`, mode: 'native' };
-  return { root: 'config', path: `agents/${name}.md`, content: markdown({ name, description: metadata.description, ...(host === 'cursor' ? { readonly: !actor } : {}) }, body), mode: host === 'terminal' ? 'manual' : 'native' };
+  return compileNativeAgent({ host, name, metadata, body, extraDelegates });
 }
 
 /** Codex/terminal instructions are context-routed; no nonexistent rule loader is claimed. */
 export function nativeInstructionAsset({ host, name, metadata, body }) {
   if (!HOSTS.has(host) || !canonicalName.test(name || '')) throw new Error('Unsupported host or noncanonical native instruction');
-  const pattern = metadata.applyTo || '**';
-  if (host === 'claude-code') return { root: 'config', path: `rules/${name}.md`, content: markdown(pattern === '**' ? {} : { paths: [pattern] }, body), mode: 'native' };
-  if (host === 'cursor') return { root: 'config', path: `rules/${name}.mdc`, content: markdown({ description: metadata.description || name, globs: pattern, alwaysApply: pattern === '**' }, body), mode: 'native' };
-  return { root: 'config', path: `instructions/${name}.md`, content: markdown({ description: metadata.description || name, appliesTo: pattern }, body), mode: 'context-routed' };
+  return compileNativeInstruction({ host, name, metadata, body });
 }
 
 function tomlString(text, key) {

@@ -178,17 +178,17 @@ export function buildContextPack({
   }
 
   const displayedIntent = intentSources?.map((item) => ({ path: inertLine(item.path), kind: item.kind }));
-  let pinnedIntent = displayedIntent?.length ? `## Intent sources\n${obligationLine(displayedIntent)}` : Array.isArray(intentSources) ? intentDiscovery?.candidateCount ? '## Intent sources\n- Intent exists but is omitted from this bounded pack. Read `ae orient --read --intent-page 1 --json` before locking.' : '## Intent sources\n- None yet. Use ae prepare before locking intent.' : '';
+  let pinnedIntent = displayedIntent?.length ? `## Intent sources\n${obligationLine(displayedIntent)}` : Array.isArray(intentSources) ? intentDiscovery?.candidateCount ? '## Intent sources\n- Intent exists but is omitted from this bounded pack. Read `ae orient --read --intent-page 1 --json` before locking.' : '## Intent sources\n- No repo spec/ADR files found (optional: run ae prepare to scaffold starters, or lock intent directly from the request).' : '';
   if (pinnedIntent && intentDiscovery?.omittedCount) pinnedIntent += `\n- ${intentDiscovery.omittedCount} candidate(s) omitted; retrieve a bounded intent page for review.`;
   if (!pinnedIntent && Array.isArray(intentSources)) {
-    lines.push('', '## Intent sources', '- None yet. Run `ae prepare`, then edit the starter spec and ADR.');
+    lines.push('', '## Intent sources', '- No repo spec/ADR files found (optional: run ae prepare to scaffold starters, or lock intent directly from the request).');
   }
 
   if (worktree?.blocked) {
     lines.push('', '## Worktree', '- Isolate with `ae worktree --slug <slug>` before editing. Do not edit this branch in place.');
   }
 
-  if (trust) lines.push('', '## Trust', `- ${trust.state}: ${inertLine(trust.reason)}`, ...(trust.trusted ? [] : ['- A person must review and approve policy; the agent cannot approve it.']));
+  if (trust) lines.push('', '## Trust', `- ${trust.state}: ${inertLine(trust.reason)}`, ...(trust.trusted ? [] : ['- Run `ae trust approve` after reviewing the pinned policy files; the agent cannot approve trust.']));
   if (checkReadiness && !checkReadiness.ready) lines.push('', '## Check readiness', `- ${checkReadiness.status}; Engineer prepares commands before approval. Inspect returned checkReadiness for the source and bound invocation.`);
 
   lines.push('', '## Gate (preview)');

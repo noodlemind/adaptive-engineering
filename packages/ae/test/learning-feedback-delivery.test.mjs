@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { approveProject } from '../lib/trust.mjs';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { EXPOSURE_ENTRY_CAP, exposureRel, readExposure, recordExposure } from '../lib/learning-feedback.mjs';
-import { projectStoreDir } from '../lib/project-layout.mjs';
+import { projectStoreDir, checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { writeChecks, writeVersionedPlan, initGit } from './helpers/cli-fixtures.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,7 +28,7 @@ function feedbackFixture(t) {
   fs.mkdirSync(path.join(ws, 'docs/solutions/logic'), { recursive: true });
   fs.writeFileSync(path.join(ws, 'docs/solutions/logic/export.md'), episode);
   writeChecks(ws, { behavior: { command: [process.execPath, '-e', "import('./src/example.js').then(m => { if (m.value !== 2) process.exit(1); })"] } });
-  fs.writeFileSync(path.join(ws, '.github/harness/policy.yaml'), 'version: 1\nenforcement: enforce\n');
+  fs.writeFileSync(path.join(ws, '.ae-project/policy.yaml'), 'version: 1\nenforcement: enforce\n');
   initGit(ws);
   approveProject({ workspace: ws, copilotHome: copilot, home });
   const ops = path.join(dir, 'ops.json');
@@ -46,6 +46,7 @@ function feedbackFixture(t) {
 
 function decide(f, value) {
   const file = path.join(f.ws, '.harness', `decision-${value.operation}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(value));
   return f.cli('compound', '--plan', f.plan, '--learning-decision', file, '--json');
 }
@@ -64,7 +65,7 @@ test('orient records delivered learnings and a decision can judge only those lea
   const f = feedbackFixture(t);
   const out = verifiedAfterOrient(f);
   assert.deepEqual(out.deliveredLearnings, ['logic/export-example-value']);
-  const exposure = readExposure(f.ws, f.plan);
+  const exposure = readExposure(f.ws, f.plan, { home: f.home });
   assert.equal(exposure.entries.length, 1);
   assert.equal(exposure.entries[0].id, 'logic/export-example-value');
   assert.equal(exposure.entries[0].count, 1);
@@ -84,7 +85,7 @@ test('orient records delivered learnings and a decision can judge only those lea
   assert.equal(record.recalled[0].version, exposure.entries[0].version);
   assert.ok(result.feedbackRecord.path.startsWith(projectStoreDir(f.ws, { home: f.home })));
 
-  const stored = JSON.parse(fs.readFileSync(path.join(f.ws, result.learningRecord), 'utf8'));
+  const stored = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), result.learningRecord), 'utf8'));
   assert.equal(stored.decision.recalled[0].note, 'Pointed straight at the export.');
   const replay = decide(f, { operation: 'judge-known', decision: 'no-learning', rationale: 'No new lesson.', recalled: [{ id: 'logic/export-example-value', verdict: 'helped', note: 'Pointed straight at the export.' }] });
   assert.equal(replay.status, 0, replay.stderr);
@@ -100,7 +101,7 @@ test('a decision without feedback fields keeps the decision bytes and writes no 
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const out = JSON.parse(result.stdout);
   assert.equal(out.feedbackRecord, undefined);
-  const stored = JSON.parse(fs.readFileSync(path.join(f.ws, out.learningRecord), 'utf8'));
+  const stored = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), out.learningRecord), 'utf8'));
   assert.deepEqual(stored.decision, value);
   const proof = stored.proof.verificationIdentity;
   assert.equal(stored.digest, sha(JSON.stringify({ decision: value, proof })));
@@ -111,18 +112,19 @@ test('finding dispositions must name findings from this plan\'s review records',
   const f = feedbackFixture(t);
   verifiedAfterOrient(f);
   const id = 'a'.repeat(64);
-  fs.mkdirSync(path.join(f.ws, '.harness/reviews/records'), { recursive: true });
-  fs.writeFileSync(path.join(f.ws, '.harness/reviews/records', `${'b'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: f.plan, findings: [{ id, reviewers: ['correctness'], severity: 'P2' }] }));
-  fs.writeFileSync(path.join(f.ws, '.harness/reviews/records', `${'c'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: 'docs/plans/other.md', findings: [{ id: 'd'.repeat(64), reviewers: ['security'] }] }));
+  const rt = checkoutRuntimeDir(f.ws, { home: f.home });
+  fs.mkdirSync(path.join(rt, 'reviews/records'), { recursive: true });
+  fs.writeFileSync(path.join(rt, 'reviews/records', `${'b'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: f.plan, findings: [{ id, reviewers: ['correctness'], severity: 'P2' }] }));
+  fs.writeFileSync(path.join(rt, 'reviews/records', `${'c'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: 'docs/plans/other.md', findings: [{ id: 'd'.repeat(64), reviewers: ['security'] }] }));
   const foreign = decide(f, { operation: 'foreign-finding', decision: 'no-learning', rationale: 'No lesson.', findings: [{ id: 'd'.repeat(64), disposition: 'fixed' }] });
   assert.notEqual(foreign.status, 0);
   const secret = decide(f, { operation: 'secret-note', decision: 'no-learning', rationale: 'No lesson.', findings: [{ id, disposition: 'dismissed', note: 'token ghp_' + 'x'.repeat(36) }] });
   assert.notEqual(secret.status, 0);
   assert.match(secret.stdout + secret.stderr, /secret/);
   const fixedId = 'e'.repeat(64);
-  fs.writeFileSync(path.join(f.ws, '.harness/reviews/records', `${'f'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: f.plan, findings: [{ id: fixedId, reviewers: ['tests'] }] }));
-  fs.mkdirSync(path.join(f.ws, '.harness/reviews/latest'), { recursive: true });
-  fs.writeFileSync(path.join(f.ws, '.harness/reviews/latest', `${sha(JSON.stringify(f.plan))}.json`), JSON.stringify({ version: 2, id: 'b'.repeat(64) }));
+  fs.writeFileSync(path.join(rt, 'reviews/records', `${'f'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: f.plan, findings: [{ id: fixedId, reviewers: ['tests'] }] }));
+  fs.mkdirSync(path.join(rt, 'reviews/latest'), { recursive: true });
+  fs.writeFileSync(path.join(rt, 'reviews/latest', `${sha(JSON.stringify(f.plan))}.json`), JSON.stringify({ version: 2, id: 'b'.repeat(64) }));
   const ok = decide(f, { operation: 'own-finding', decision: 'no-learning', rationale: 'No lesson.', findings: [{ id, disposition: 'fixed', note: 'Guarded the null path.' }, { id: fixedId, disposition: 'fixed' }] });
   assert.equal(ok.status, 0, ok.stderr || ok.stdout);
   const record = JSON.parse(fs.readFileSync(JSON.parse(ok.stdout).feedbackRecord.path, 'utf8'));
@@ -131,7 +133,7 @@ test('finding dispositions must name findings from this plan\'s review records',
     { id: fixedId, disposition: 'fixed', reviewers: ['tests'], observed: 'no-longer-reported' },
   ], 'Harness records its own observation beside each claimed disposition');
   assert.equal(record.readiness, undefined, 'no readiness decision was recorded for this plan');
-  assert.ok(fs.existsSync(path.join(f.ws, exposureRel(f.plan))));
+  assert.ok(fs.existsSync(path.join(rt, exposureRel(f.plan))));
 });
 
 test('an exact replay reuses the accepted feedback after the exposure cap evicts its learning', t => {
@@ -144,7 +146,7 @@ test('an exact replay reuses the accepted feedback after the exposure cap evicts
   assert.equal(accepted.written, true);
   const later = Array.from({ length: EXPOSURE_ENTRY_CAP }, (_, i) => ({ id: `logic/later-${String(i).padStart(3, '0')}` }));
   recordExposure({ recordRoot: f.ws, workspace: f.ws, home: f.home, planPath: f.plan, delivered: later, now: new Date(Date.now() + 60000) });
-  assert.equal(readExposure(f.ws, f.plan).entries.some(entry => entry.id === 'logic/export-example-value'), false, 'the judged learning was evicted');
+  assert.equal(readExposure(f.ws, f.plan, { home: f.home }).entries.some(entry => entry.id === 'logic/export-example-value'), false, 'the judged learning was evicted');
   const replay = decide(f, value);
   assert.equal(replay.status, 0, replay.stderr || replay.stdout);
   const out = JSON.parse(replay.stdout);

@@ -6,11 +6,11 @@ import { resolveWriteLayer } from './layer.mjs';
 import { readLearningFile } from './store-io.mjs';
 import { deriveGitContext } from '../git-context.mjs';
 import { readFileNoFollow } from '../fs-safe.mjs';
-import { readReviewRecord, publishReviewRecord } from '../review.mjs';
+import { readReviewRecord, publishReviewRecord, runtimeRecordPath } from '../review.mjs';
 import { reviewHash } from '../review-preparation.mjs';
 import { withPlanUpdateLock } from '../plan-update.mjs';
 
-const packetRel = id => `.harness/consolidation/packets/${id}.json`;
+const packetRel = id => `consolidation/packets/${id}.json`;
 const repairable = new Set(['E_SCHEMA', 'E_BYTE_CAP', 'E_DELTA_CONTRACT', 'E_LINT']);
 const reject = (code, reason) => ({ applied: [], governed: [], rejected: [{ code, reason }], committed: false, exitCode: 1 });
 
@@ -33,13 +33,13 @@ export function prepareConsolidationPacket(options) {
   }) })).filter(c => c.episodes.length);
   const packet = { ...value, schema: 2, clusters, binding: { context: context(options), layerDir, learnings: learningBindings(layerDir), governance: reviewHash([...readGovernance(value.storeDir)]) } };
   const id = reviewHash(packet), packetPath = packetRel(id);
-  if (!options.dryRun) publishReviewRecord(options.workspace, packetPath, packet);
+  if (!options.dryRun) publishReviewRecord(options.workspace, packetPath, packet, { home: options.home });
   return { ...packet, id, packetPath };
 }
 
 function expandProposal(options, input) {
   if (!input || input.schema !== 2 || !/^[a-f0-9]{64}$/.test(input.packet || '') || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(input.operation || '') || ![1, 2].includes(input.attempt) || !Array.isArray(input.ops) || !input.ops.length || Object.keys(input).some(key => !['schema', 'packet', 'operation', 'attempt', 'ops'].includes(key))) throw new Error('Proposal requires schema 2, packet ID, operation ID, attempt 1 or 2, and ops');
-  const packet = readReviewRecord(options.workspace, packetRel(input.packet));
+  const packet = readReviewRecord(options.workspace, packetRel(input.packet), { home: options.home });
   if (!packet || reviewHash(packet) !== input.packet) throw new Error('Frozen packet is missing, tampered, or unreadable');
   const episodes = new Map(packet.clusters.flatMap(c => c.episodes).map(e => [e.id, e]));
   const selected = new Set(), targets = new Set();
@@ -77,7 +77,7 @@ export function applyConsolidationProposal(options) {
   const key = reviewHash({ repository: repoId(options.workspace), operation: input.operation });
   const routing = resolveWriteLayer({ ...options, layerOverride: options.layer === 'golden' ? 'golden' : null });
   const destination = { storeDir: storeDir(options.workspace, { home: options.home }), layer: routing.layer, bucketKey: routing.bucketKey };
-  const rel = `.harness/consolidation/operations/${key}.json`, digest = reviewHash({ input, destination });
+  const rel = `consolidation/operations/${key}.json`, digest = reviewHash({ input, destination });
   const perform = prior => {
     if (prior) {
       const { integrity, ...value } = prior;
@@ -97,11 +97,11 @@ export function applyConsolidationProposal(options) {
     const final = { ...result, packet: input.packet, operation: input.operation, attempt: input.attempt, retry, diagnostics: result.rejected || [] };
     if (!options.dryRun) {
       const value = { version: 1, packet: input.packet, operation: input.operation, eligible, nextAttempt: retry.nextAttempt, attempts: { ...prior?.attempts, [input.attempt]: { digest, result: final } } };
-      publishReviewRecord(options.workspace, rel, { ...value, integrity: reviewHash(value) });
+      publishReviewRecord(options.workspace, rel, { ...value, integrity: reviewHash(value) }, { home: options.home });
     }
     return final;
   };
-  if (options.dryRun) return perform(readReviewRecord(options.workspace, rel));
-  publishReviewRecord(options.workspace, '.harness/consolidation/operations/.ready.json', { version: 1 });
-  return withPlanUpdateLock(path.join(options.workspace, rel), () => perform(readReviewRecord(options.workspace, rel)));
+  if (options.dryRun) return perform(readReviewRecord(options.workspace, rel, { home: options.home }));
+  publishReviewRecord(options.workspace, 'consolidation/operations/.ready.json', { version: 1 }, { home: options.home });
+  return withPlanUpdateLock(runtimeRecordPath(options.workspace, rel, { home: options.home }), () => perform(readReviewRecord(options.workspace, rel, { home: options.home })));
 }

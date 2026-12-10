@@ -17,6 +17,7 @@ function scriptedFlowLedger(packet, reviewer) {
   return file ? { flow_ledger: FLOW_CLASSES_FIXTURE.map(flow_class => ({ flow_class, entry: `scripted ${file}`, input: `${flow_class} fixture input`, path: [`${file}:1`], expected: 'Scripted fixture expectation', observed: 'Not traced by the scripted fixture', verdict: 'gap', test: null })) } : {};
 }
 import { npmCommand } from '../../test/helpers/npm-launch.mjs';
+import { checkoutRuntimeDir } from '../../lib/project-layout.mjs';
 
 export { CORE_CORPUS_MANIFEST, forwardTask };
 
@@ -145,7 +146,7 @@ function acquireFixtureSkill(fx, name, text) {
   assert.equal(resolved.digest, textDigest(text), 'catalog did not bind the exact acquired skill source');
   assert.equal(resolved.path, path.join(fx.skillsHome, name, 'SKILL.md'));
   observeSkillRead(fx, name);
-  const activation = JSON.parse(fs.readFileSync(path.join(fx.workspace, '.harness/session.json'), 'utf8')).activatedSkills?.[name];
+  const activation = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(fx.workspace, { home: fx.home }), 'session.json'), 'utf8')).activatedSkills?.[name];
   assert.equal(activation?.complete, true, 'actual acquired skill read did not produce source-bound activation');
   assert.equal(activation.source.path, resolved.path);
   assert.equal(activation.source.sha256, resolved.digest.replace(/^sha256-/, ''));
@@ -304,7 +305,7 @@ function runArm({ packageRoot, installedPackageRoot, root, corpus, forbiddenCorp
       const passed = requireExit(fx.cli(['checks', 'run', 'payment-behavior']), 0, 'repaired behavioral check');
       return { seededDefectRejected: true, repairedCheckPassed: true, status: passed.status || passed.outcome?.status };
     });
-    let packet, tourInput;
+    let packet;
     check(arm, 'independent-review', () => {
       packet = requireExit(fx.cli(['review', 'prepare', '--plan', fx.plan, '--base', 'HEAD']), 0, 'external review preparation');
       const selected = packet.preparation?.providers || [];
@@ -324,19 +325,6 @@ function runArm({ packageRoot, installedPackageRoot, root, corpus, forbiddenCorp
       const assembled = fx.json(['review', 'assemble', '--plan', fx.plan, '--packet', packet.id], { packet: packet.id, results });
       assert.equal(assembled.coverage.complete, true, JSON.stringify(assembled));
       return { packet: packet.id, selected, acquiredNativeProviderUsed: fx.bootstrap, selfReviewRejected: true, unobservedProvenanceRejected: true, observedNativeResultRequired: true, assurance: 'Deterministic source-bound native result fixture; no live model invocation claimed.' };
-    });
-    check(arm, 'source-bound-tour', () => {
-      const ref = (file, line) => ({ path: file, line });
-      const tour = { schema: 1, packet: packet.id, purpose: 'Prevent duplicate charges when payment delivery is retried.', before: 'Repeated delivery appended another ledger entry.', after: 'A matching retry returns the original receipt; amount conflicts reject before mutation.', context: { summary: 'Payment capture validates the order and amount before consulting the order-scoped ledger identity.', components: [{ id: 'capture', label: 'Payment capture', role: 'changed', source: ref('src/payment.mjs', 1) }, { id: 'ledger', label: 'Receipt ledger', role: 'context', source: ref('src/payment.mjs', 5) }, { id: 'tests', label: 'Behavioral checks', role: 'context', source: ref('test/payment.test.mjs', 1) }], edges: [{ from: 'capture', to: 'ledger', claim: 'A matching request returns the prior receipt before any ledger mutation.', kind: 'observed', evidence: [ref('src/payment.mjs', 5), ref('src/payment.mjs', 8)] }, { from: 'tests', to: 'capture', claim: 'The duplicate-delivery check compares receipt identity and ledger length.', kind: 'observed', evidence: [ref('test/payment.test.mjs', 4)] }] }, readingOrder: [{ step: 'Read validation and order-scoped retry lookup.', component: 'capture', code: [ref('src/payment.mjs', 1), ref('src/payment.mjs', 5)], tests: [ref('test/payment.test.mjs', 4)] }, { step: 'Read conflict rejection before mutation, then its behavioral assertions.', component: 'ledger', code: [ref('src/payment.mjs', 7), ref('src/payment.mjs', 11)], tests: [ref('test/payment.test.mjs', 12)] }], verification: [{ claim: 'Retry, amount conflict, order scope and invalid inputs are checked.', refs: [ref('test/payment.test.mjs', 4), ref('test/payment.test.mjs', 12), ref('test/payment.test.mjs', 19)] }], risks: ['This fixture uses an in-memory ledger; database transaction isolation is outside its scope.'], questions: ['Does the production storage boundary enforce the same order and request identity atomically?'] };
-      tourInput = tour;
-      const created = fx.json(['review', 'tour', '--plan', fx.plan, '--packet', packet.id], tour);
-      assert.ok(created.id && created.persisted, JSON.stringify(created));
-      const before = fs.readFileSync(path.join(fx.workspace, 'src/payment.mjs'), 'utf8');
-      fs.appendFileSync(path.join(fx.workspace, 'src/payment.mjs'), '// source changed after tour\n');
-      const stale = fx.cli(['review', 'tour', '--plan', fx.plan, '--packet', packet.id, '--file', '-'], { input: tour });
-      assert.notEqual(stale.status, 0, 'a stale reviewed source retained tour readiness');
-      writeFile(fx.workspace, 'src/payment.mjs', before);
-      return { tour: created.id || created.tour?.id, sourceChangeRejected: true, diagram: created.diagram || created.tour?.diagram };
     });
     check(arm, 'verified-human-handoff', () => {
       const verified = requireExit(fx.cli(['verify', '--plan', fx.plan, '--base', 'HEAD']), 0, 'verified human handoff');
@@ -415,10 +403,6 @@ function runArm({ packageRoot, installedPackageRoot, root, corpus, forbiddenCorp
       observeReview(fx, secondPacket, results, 'second-task');
       const reviewed = fx.json(['review', 'assemble', '--plan', secondPlan, '--packet', secondPacket.id], { packet: secondPacket.id, results });
       assert.equal(reviewed.coverage.complete, true);
-      const addedTestLine = fs.readFileSync(path.join(fx.workspace, 'test/payment.test.mjs'), 'utf8').split('\n').findIndex(line => line.includes("test('non-finite and sub-cent amounts")) + 1;
-      assert.ok(addedTestLine > 0);
-      const addedTest = { path: 'test/payment.test.mjs', line: addedTestLine };
-      fx.json(['review', 'tour', '--plan', secondPlan, '--packet', secondPacket.id], { ...tourInput, packet: secondPacket.id, purpose: 'Extend payment validation evidence to non-finite and sub-cent input.', before: 'The retry suite lacked explicit non-finite and sub-cent mutation checks.', after: 'The added test rejects NaN, Infinity and a sub-cent amount while proving the ledger remains empty.', readingOrder: [...tourInput.readingOrder, { step: 'Read the amount conversion and guard beside the new invalid-amount no-mutation assertions.', component: 'tests', code: [{ path: 'src/payment.mjs', line: 3 }, { path: 'src/payment.mjs', line: 4 }], tests: [addedTest] }], verification: [...tourInput.verification, { claim: 'Non-finite and sub-cent requests cannot mutate the ledger.', refs: [addedTest] }] });
       assert.equal(requireExit(fx.cli(['verify', '--plan', secondPlan, '--base', 'HEAD']), 0, 'second distinct task verification').outcome, 'passed');
       const second = publish(secondPlan, 'lifecycle-second-payment-task');
       assert.equal(second.pass, true, JSON.stringify(second));
@@ -468,7 +452,7 @@ function runSparseCase({ packageRoot, installedPackageRoot, root, forbiddenCorpu
   cloneInstalledPackage(installedPackageRoot, sparse);
   const inventory = materializeMinimalCorpus(sparse, { sparse: true });
   const arm = runArm({ packageRoot, installedPackageRoot: sparse, root: path.join(root, 'fixture'), corpus: 'sparse', forbiddenCorpusRoots, acquireDesignSkill: true });
-  return { ...arm, inventory: { skills: inventory.skills, agents: inventory.agents }, optionalAbsent: [...CORE_CORPUS_MANIFEST.optionalSkillDependencies], action: arm.checks.find(row => row.id === 'sparse-skill-acquisition')?.evidence?.action, sharedReferencesPresent: fs.existsSync(path.join(sparse, 'corpus/skills/references/plan-operations.md')) && fs.existsSync(path.join(sparse, 'corpus/skills/codebase-context/references/diagrams.md')), noFullCorpusFallback: true };
+  return { ...arm, inventory: { skills: inventory.skills, agents: inventory.agents }, optionalAbsent: [...CORE_CORPUS_MANIFEST.optionalSkillDependencies], action: arm.checks.find(row => row.id === 'sparse-skill-acquisition')?.evidence?.action, sharedReferencesPresent: fs.existsSync(path.join(sparse, 'corpus/skills/references/plan-operations.md')), noFullCorpusFallback: true };
 }
 
 export function runAdaptiveLifecycle({ packageRoot, keepArtifacts = false, corpora = ['full', 'minimal', 'sparse'] } = {}) {

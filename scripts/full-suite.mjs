@@ -66,7 +66,7 @@ async function main() {
     passed: manifest.exitCode === 0,
     files: manifest.files.length,
     tests: manifest.counts?.tests ?? null,
-    failed: manifest.counts?.fail ?? null,
+    failed: manifest.counts?.failed ?? manifest.counts?.fail ?? null,
     skipped: manifest.counts?.skipped ?? null,
     platform: process.platform,
     node: process.versions.node,

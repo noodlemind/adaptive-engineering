@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-export const POLICY_RESOLVER_VERSION = 2;
+export const POLICY_RESOLVER_VERSION = 3;
 export const ENFORCEMENT_MODES = Object.freeze(['observe', 'warn', 'enforce']);
 
 export function readPolicySource(file) {
@@ -32,12 +32,13 @@ export function sourceDigest(file) {
 
 export function policySourceBinding(workspace, home, environment = process.env.HARNESS_ENFORCEMENT, authority = null) {
   const root = fs.realpathSync(workspace);
+  const projectId = createHash('sha256').update(root).digest('hex').slice(0, 16);
   return {
     resolverVersion: POLICY_RESOLVER_VERSION,
     workspace: root,
-    authority: authority ? { mode: authority.mode, directory: authority.directory } : { mode: 'shared', directory: path.join(root, '.github/harness') },
-    sources: Object.fromEntries(['config.yaml', 'policy.yaml', 'checks.yaml', 'routing.yaml'].map(name => [name, sourceDigest(authority?.files[name] || path.join(root, '.github/harness', name))])),
-    trustDigest: sourceDigest(path.join(home, 'trust.yaml')),
+    authority: authority ? { mode: authority.mode, directory: authority.directory } : { mode: 'shared', directory: path.join(root, '.ae-project') },
+    sources: Object.fromEntries(['config.yaml', 'policy.yaml', 'checks.yaml', 'routing.yaml'].map(name => [name, sourceDigest(authority?.files[name] || path.join(root, '.ae-project', name))])),
+    trustDigest: sourceDigest(path.join(home, 'trust-index', `${projectId}.yaml`)),
     environment: ENFORCEMENT_MODES.includes(environment) ? environment : null,
   };
 }

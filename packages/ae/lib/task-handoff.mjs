@@ -42,7 +42,7 @@ export function buildTaskHandoff({ workspace, task = '', domainPlan = null, home
     reason: 'Reload the selected domain coordinator contract and delegated work before continuing. Local plan recovery does not establish domain state.',
     next: ['harness', 'domain', 'status', '--name', domainPlan.name, '--plan', domainPlan.path, '--json'],
   };
-  const session = readSession(workspace) || {};
+  const session = readSession(workspace, { home }) || {};
   const source = session.contextSnapshot?.sourceState?.digest ? captureWorkingSources(workspace) : null;
   const generationChanged = source && (!source.valid || source.state.digest !== session.contextSnapshot.sourceState.digest);
   const plan = session.activePlan ? loadPlan(workspace, session.activePlan, { home }) : null;
@@ -57,7 +57,7 @@ export function buildTaskHandoff({ workspace, task = '', domainPlan = null, home
   });
   const notes = plan ? ['Research Notes', 'Implementation Notes', 'Review Findings'].map(name => extractSection(plan.text, name)).filter(Boolean).join('\n') : '';
   const oversized = Buffer.byteLength(JSON.stringify({ task, contract, notes })) > 6000;
-  const proof = plan ? readEvidence(workspace, plan.path) : null;
+  const proof = plan ? readEvidence(workspace, plan.path, { home }) : null;
   const result = {
     schema: 1,
     taskInput: oversized ? null : redactSecrets(task),

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { prepareDecision, recordDecision, decisionStatus, observeDecisionInvocation, inspectDecisionAction, inspectCapabilityDecision, inspectNativeProbe, decisionResultOf, guardDecisionTool } from '../lib/decision-agent.mjs';
 const contentDigest = text => `sha256-${createHash('sha256').update(text).digest('hex')}`;
 
@@ -269,4 +269,80 @@ test('dispatcher exposes prepare/record/status through one existing resources op
   const s = decisionResultOf({ ...f, input: { schema: 1, operation: 'status', taskId: 'task-1' } });
   assert.equal(s.counts.decisions, 1);
   assert.throws(() => decisionResultOf({ ...f, input: { schema: 1, operation: 'approve-everything' } }), /operation/i);
+});
+
+test('decision lock recovers from dead-PID stale locks and still rejects live contention after wait timeout', t => {
+  const f = fixture(t);
+  const storeHash = createHash('sha256').update(f.workspace).digest('hex');
+  const decisionsDir = path.join(f.home, 'decisions');
+  const lockDir = path.join(decisionsDir, `${storeHash}.json.lock`);
+  const staleOwner = path.join(lockDir, `owner-v1-99999999-${randomUUID()}`);
+  fs.mkdirSync(staleOwner, { recursive: true, mode: 0o700 });
+  const past = new Date(Date.now() - 60000);
+  fs.utimesSync(lockDir, past, past);
+
+  const recovered = prepareDecision({ ...f, lockWaitMs: 250, lockStaleMs: 10 });
+  assert.equal(recovered.requestId.length, 64);
+
+  const liveOwner = path.join(lockDir, `owner-v1-${process.pid}-${randomUUID()}`);
+  fs.mkdirSync(liveOwner, { recursive: true, mode: 0o700 });
+  fs.utimesSync(lockDir, past, past);
+  assert.throws(() => prepareDecision({ ...f, lockWaitMs: 40, lockStaleMs: 10 }), /decision state is busy/i);
+  fs.rmSync(lockDir, { recursive: true, force: true });
+});
+
+test('observeDecisionInvocation accepts fenced JSON and multi-block content while rejecting prose-wrapped or conflicting output', t => {
+  const f = fixture(t), packet = prepareDecision(f), value = judgment(packet.requestId);
+  const fenced = `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
+  const multiBlock = [
+    { type: 'text', text: JSON.stringify(value) },
+    { type: 'text', text: 'agentId: child-meta-123' },
+  ];
+  assert.equal(observeDecisionInvocation({ ...f, payload: invocation(f.workspace, null, { tool_response: { content: [{ type: 'text', text: fenced }] } }) }).observed, true);
+  assert.equal(observeDecisionInvocation({ ...f, payload: invocation(f.workspace, null, { tool_use_id: 'call-2', tool_response: { content: multiBlock } }) }).observed, true);
+
+  for (const bad of [
+    `Here is my judgment:\n${JSON.stringify(value)}`,
+    [{ type: 'text', text: JSON.stringify(value) }, { type: 'text', text: JSON.stringify({ ...value, verdict: 'deny' }) }],
+    [{ type: 'text', text: 'not json' }, { type: 'text', text: 'still not json' }],
+  ]) {
+    const f2 = fixture(t), p2 = prepareDecision(f2), v2 = judgment(p2.requestId);
+    const content = typeof bad === 'string'
+      ? [{ type: 'text', text: `Here is my judgment:\n${JSON.stringify(v2)}` }]
+      : bad.map((item, idx) => idx === 0 && item.text.startsWith('{') ? { type: 'text', text: JSON.stringify(v2) } : item.text.startsWith('{') ? { type: 'text', text: JSON.stringify({ ...v2, verdict: 'deny' }) } : item);
+    assert.equal(observeDecisionInvocation({ ...f2, payload: invocation(f2.workspace, null, { tool_response: { content } }) }).observed, false);
+  }
+});
+
+test('observeDecisionInvocation accepts a subdirectory cwd inside the workspace and rejects outside cwd', t => {
+  const f = fixture(t), sub = path.join(f.workspace, 'src/nested');
+  fs.mkdirSync(sub, { recursive: true });
+  const packet = prepareDecision(f);
+  assert.equal(observeDecisionInvocation({ ...f, payload: invocation(sub, judgment(packet.requestId)) }).observed, true);
+
+  const outside = path.join(path.dirname(f.workspace), 'outside');
+  fs.mkdirSync(outside, { recursive: true });
+  const f2 = fixture(t), p2 = prepareDecision(f2);
+  assert.equal(observeDecisionInvocation({ ...f2, payload: invocation(outside, judgment(p2.requestId)) }).observed, false);
+});
+
+test('guardDecisionTool local inspection canonicalizes workspace root aliases while still blocking symlinked targets', t => {
+  const f = fixture(t);
+  const alias = `${f.workspace}-alias`;
+  fs.symlinkSync(f.workspace, alias);
+  const readViaWorkspaceAlias = { cwd: alias, session_id: 'session-1', tool_name: 'Read', tool_input: { file_path: path.join(f.workspace, 'script.mjs') } };
+  assert.equal(guardDecisionTool({ ...f, payload: readViaWorkspaceAlias }).continue, true);
+
+  const extraDir = path.join(path.dirname(f.workspace), 'extra-real');
+  const extraAlias = path.join(path.dirname(f.workspace), 'extra-alias');
+  fs.mkdirSync(extraDir);
+  fs.writeFileSync(path.join(extraDir, 'ref.txt'), 'ok\n');
+  fs.symlinkSync(extraDir, extraAlias);
+  const readViaReadRootAlias = { cwd: f.workspace, session_id: 'session-1', tool_name: 'Read', tool_input: { file_path: path.join(extraDir, 'ref.txt') } };
+  assert.equal(guardDecisionTool({ ...f, policy: { ...f.policy, readRoots: [extraAlias] }, payload: readViaReadRootAlias }).continue, true);
+
+  const linkedTarget = path.join(f.workspace, 'linked-secret.mjs');
+  fs.symlinkSync(path.join(f.workspace, 'script.mjs'), linkedTarget);
+  const readBlocked = { cwd: f.workspace, session_id: 'session-1', tool_name: 'Read', tool_input: { file_path: linkedTarget } };
+  assert.equal(guardDecisionTool({ ...f, payload: readBlocked }).permissionDecision, 'deny');
 });

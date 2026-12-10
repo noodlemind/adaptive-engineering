@@ -28,6 +28,22 @@ capabilities:
     triggers: [verified success, compound learning, promotion recommendation]
     usage_count: 0
   auto-skill-draft: {type: skill, status: experimental, owner: developer-experience, version: 1, origin: starter}
+  api-integration:
+    type: skill
+    status: active
+    owner: developer-experience
+    version: 1
+    origin: starter
+    triggers: [configure API integration, internal Confluence API, fetch authenticated URL, store API secret]
+    usage_count: 0
+  api-integrator:
+    type: agent
+    status: active
+    owner: developer-experience
+    version: 1
+    origin: starter
+    triggers: [internal Confluence lookup, authenticated REST API call, API credential onboarding]
+    usage_count: 0
   architect: {type: skill, status: active, owner: developer-experience, version: 1, origin: starter}
   aws: {type: skill, status: active, owner: cloud-platform, version: 1, origin: starter}
   brainstorming: {type: skill, status: active, owner: developer-experience, version: 1, origin: starter}
@@ -291,6 +307,7 @@ engineer_allowlist:
   - code-review-coordinator
   - plan-coordinator
   - repo-research-analyst
+  - api-integrator
   - best-practices-researcher
   - framework-docs-researcher
   - bug-reproduction-validator

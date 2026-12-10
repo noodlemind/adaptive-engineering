@@ -16,8 +16,8 @@ test('policy authority uses the explicitly selected Harness home', t => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const workspace = path.join(root, 'product'), home = path.join(root, 'harness'), copilotHome = path.join(root, 'copilot');
   fs.mkdirSync(workspace); initGit(workspace);
-  fs.mkdirSync(path.join(workspace, '.github/harness'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, '.github/harness/policy.yaml'), 'version: 1\nenforcement: warn\n');
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(workspace, '.ae-project/policy.yaml'), 'version: 1\nenforcement: warn\n');
   assert.equal(approveProject({ workspace, home, copilotHome }).trusted, true);
   const policy = loadPolicy(workspace, null, { copilotHome, home });
   assert.equal(policy.projectPolicyIgnored, false);
@@ -28,8 +28,8 @@ test('policy authority uses the explicitly selected Harness home', t => {
 test('a broken policy in an untrusted project is reported, not thrown', () => {
   const ws = tempDir('policy-untrusted-ws-');
   const home = tempDir('policy-untrusted-home-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'policy.yaml'), 'version: 99\n');
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(ws, '.ae-project', 'policy.yaml'), 'version: 99\n');
 
   const policy = loadPolicy(ws, null, { copilotHome: home });
   assert.ok(policy, 'an unapproved repository must not abort every verify/gate by committing version: 99');
@@ -40,8 +40,8 @@ test('a broken policy in an untrusted project is reported, not thrown', () => {
 
 test('a broken policy in a trusted project still throws — there the file is in force', () => {
   const ws = tempDir('policy-trusted-ws-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'policy.yaml'), 'version: 99\n');
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(ws, '.ae-project', 'policy.yaml'), 'version: 99\n');
   // No copilotHome ⇒ the trust gate is not engaged ⇒ treated as trusted.
   assert.throws(() => loadPolicy(ws), /version 1 or 2/);
 });
@@ -49,8 +49,8 @@ test('a broken policy in a trusted project still throws — there the file is in
 test('unparseable YAML in an untrusted project is reported rather than fatal', () => {
   const ws = tempDir('policy-yaml-ws-');
   const home = tempDir('policy-yaml-home-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'policy.yaml'), 'version: 1\n\tbad: [unclosed\n');
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(ws, '.ae-project', 'policy.yaml'), 'version: 1\n\tbad: [unclosed\n');
   const policy = loadPolicy(ws, null, { copilotHome: home });
   assert.ok(policy.projectPolicyError);
   assert.equal(policy.enforcement, 'enforce');

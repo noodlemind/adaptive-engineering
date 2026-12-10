@@ -220,10 +220,10 @@ test('host prompt ingress and MCP decisions reconcile intent without replay acce
   const observe = (timestamp, prompt) => {
     const result = spawnSync(process.execPath, [path.join(packageRoot, 'corpus/hooks/observe-user-intent.mjs')], {
       cwd: f.workspace, input: JSON.stringify({ cwd: f.workspace, sessionId, timestamp, prompt }),
-      env: { ...process.env, AE_BIN: path.join(packageRoot, 'bin/ae.mjs'), AE_HOST: 'copilot' }, encoding: 'utf8', timeout: 10000,
+      env: { ...process.env, AE_HOME: f.home, HARNESS_HOME: f.home, AE_BIN: path.join(packageRoot, 'bin/ae.mjs'), AE_HOST: 'copilot' }, encoding: 'utf8', timeout: 10000,
     });
     assert.equal(result.status, 0, result.stderr);
-    return inspectHostIntent({ workspace: f.workspace, sessionId, planPath: plan, revision: createHash('sha256').update(fs.readFileSync(full)).digest('hex') });
+    return inspectHostIntent({ workspace: f.workspace, home: f.home, sessionId, planPath: plan, revision: createHash('sha256').update(fs.readFileSync(full)).digest('hex') });
   };
   const first = observe(1000, 'Preserve the public greeting API.');
   const c = client(t, f); await c.init();
@@ -254,7 +254,7 @@ test('host prompt ingress and MCP decisions reconcile intent without replay acce
   assert.equal(completion.result?.isError, true, JSON.stringify(completion));
   assert.match(JSON.stringify(completion), /reconcile.*observed intent/i);
   assert.deepEqual(fs.readFileSync(full), beforeCompletion);
-  assert.equal(inspectHostIntent({ workspace: f.workspace, sessionId }).state, 'pending');
+  assert.equal(inspectHostIntent({ workspace: f.workspace, home: f.home, sessionId }).state, 'pending');
   assert.equal(fs.readFileSync(path.join(f.workspace, 'hello.txt'), 'utf8'), 'hello\n');
 });
 

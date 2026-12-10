@@ -28,8 +28,9 @@ function fixture(t) {
     }
   };
   copySupport(path.join(source, 'test', 'helpers'), path.join(repo, 'test', 'helpers'));
-  const store = path.join(home, 'trust.yaml');
-  const before = 'version: 1\nprojects: {}\n';
+  const store = path.join(home, 'trust-index', 'caller.yaml');
+  const before = 'version: 2\nscope: project\nid: caller\n';
+  fs.mkdirSync(path.dirname(store), { recursive: true });
   fs.writeFileSync(store, before);
   const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js')].find(candidate => candidate && fs.existsSync(candidate));
   assert.ok(npm);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import { readFileNoFollow, assertNoSymlinkAncestors } from './fs-safe.mjs';
+import { checkoutRuntimeDir } from './project-layout.mjs';
 import { listPlanRels, normalizePlanRel, planFromText } from './plan-parse.mjs';
 import { loadNamedChecks, validateCommand, CHECKS_REL } from './checks.mjs';
 import { indexStatus } from './index-status.mjs';
@@ -48,28 +49,29 @@ function invocationIdentityOf(record) {
   return 'unverified';
 }
 
-export function reviewCoverageFacts({ workspace, plan, copilotHome }) {
+export function reviewCoverageFacts({ workspace, plan, copilotHome, home }) {
   if (!plan) return { pass: false, state: 'no-plan', requiredCount: 0, missingCount: 0, record: null };
   const required = plan.fm.reviews?.required || [];
   try {
-    const result = validateReview({ workspace, plan, copilotHome });
+    const result = validateReview({ workspace, plan, copilotHome, home });
     return { pass: result.pass, state: result.pass ? 'current' : 'incomplete-or-stale', requiredCount: required.length, missingCount: result.missing?.length || 0, record: result.record?.id || null, message: brief(result.message), invocationIdentity: invocationIdentityOf(result.record) };
   } catch (error) { return { pass: false, state: 'unavailable', requiredCount: required.length, missingCount: required.length, record: null, message: brief(error.message) }; }
 }
 
-function workFacts({ workspace, copilotHome, planPath }) {
+function workFacts({ workspace, copilotHome, home, planPath }) {
   if (!planPath) return { state: 'not-selected', plan: null, gate: null, intent: null, review: null, proof: null, completion: null };
   const snapshot = snapshotPlan(workspace, planPath);
   if (!snapshot) return { state: 'unavailable', plan: { path: planPath }, gate: null, intent: null, review: null, proof: null, completion: null };
-  const { plan } = snapshot, options = { workspace, plan, copilotHome };
+  const { plan } = snapshot, options = { workspace, plan, copilotHome, home };
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
   const safe = fn => { try { return fn(); } catch (error) { return { pass: false, message: brief(error.message) }; } };
-  const policy = loadPolicy(workspace, null, { copilotHome }), evidence = readEvidence(workspace, plan.path);
+  const policy = loadPolicy(workspace, null, { copilotHome, home }), evidence = readEvidence(workspace, plan.path, { home });
   const proof = safe(() => validateEvidence({ ...options, evidence, maxAgeHours: policy.evidenceTtlHours }));
-  const gate = safe(() => runGate({ workspace, flags: { plan: plan.path, copilotHome, dryRun: true }, planOverride: plan }));
+  const gate = safe(() => runGate({ workspace, flags: { plan: plan.path, copilotHome, harnessHome: home, dryRun: true }, planOverride: plan }));
   const intent = resolveObligation(workspace, plan, '');
   const completion = safe(() => validateCompletion(options));
-  const completionPath = `.harness/completions/${recordHash(plan.path)}.json`;
-  return { state: 'observed', plan: { ...snapshot.source, status: plan.status, intentPolicy: plan.fm.intent_source_policy || 'legacy-paths-only' }, gate: { pass: Boolean(gate.pass), reason: brief(gate.blockedReason || gate.message) }, intent: { count: intent.paths.length, selection: intent.reason, source: snapshot.source }, review: reviewCoverageFacts(options), proof: { pass: Boolean(proof.pass), observedOutcome: evidence?.outcome || null, message: brief(proof.message), source: evidence?.evidencePath ? source(workspace, evidence.evidencePath)?.ref || null : null }, completion: { pass: Boolean(completion.pass), message: brief(completion.message), source: source(workspace, completionPath)?.ref || null } };
+  const completionPath = `completions/${recordHash(plan.path)}.json`;
+  return { state: 'observed', plan: { ...snapshot.source, status: plan.status, intentPolicy: plan.fm.intent_source_policy || 'legacy-paths-only' }, gate: { pass: Boolean(gate.pass), reason: brief(gate.blockedReason || gate.message) }, intent: { count: intent.paths.length, selection: intent.reason, source: snapshot.source }, review: reviewCoverageFacts(options), proof: { pass: Boolean(proof.pass), observedOutcome: evidence?.outcome || null, message: brief(proof.message), source: evidence?.evidencePath ? source(runtimeDir, evidence.evidencePath)?.ref || null : null }, completion: { pass: Boolean(completion.pass), message: brief(completion.message), source: source(runtimeDir, completionPath)?.ref || null } };
 }
 
 function declaredGraph(root, directories) {
@@ -100,7 +102,7 @@ function declaredGraph(root, directories) {
   return { root, assurance: 'declared-only; inferred architecture requires agent analysis', counts: { nodes: nodes.length, edges: edges.length }, nodes, edges, diagnostics, mermaid };
 }
 
-export function buildFactualReport({ workspace, copilotHome, planPath = null, maxBytes = 16384 }) {
+export function buildFactualReport({ workspace, copilotHome, home, planPath = null, maxBytes = 16384 }) {
   if (!Number.isInteger(maxBytes) || maxBytes < 2048 || maxBytes > 65536) throw Object.assign(new Error('Factual report --max-bytes must be 2048–65536'), { exit: 2, code: 'E_USAGE' });
   const diagnostics = [], versions = [], extensions = Object.create(null), directories = Object.create(null);
   const listed = spawnGitSync(['ls-files', '-c', '-o', '--exclude-standard', '-z'], { cwd: workspace, encoding: 'utf8', timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
@@ -135,14 +137,15 @@ export function buildFactualReport({ workspace, copilotHome, planPath = null, ma
   if (named.error) diagnostics.push({ path: checkPath, reason: named.error });
   const index = indexStatus({ workspace, copilotHome });
   const plane = value => ({ state: !value?.indexed ? 'missing' : value.unreadable?.length ? 'unreadable' : value.stale ? 'stale' : 'current', indexedHead: value?.indexedHead || null, currentHead: value?.currentHead || null });
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
   const completions = [];
   for (const row of plans.rows.filter(p => p.status === 'done')) {
-    const rel = `.harness/completions/${recordHash(row.path)}.json`, record = readReviewRecord(workspace, rel), p = snapshotPlan(workspace, row.path);
+    const rel = `completions/${recordHash(row.path)}.json`, record = readReviewRecord(workspace, rel, { home }), p = snapshotPlan(workspace, row.path);
     let current;
     try { current = p ? validateCompletion({ workspace, plan: p.plan, copilotHome }).pass : false; } catch { current = false; }
-    completions.push({ plan: row.path, current, id: record?.id || null, completedAt: record?.completedAt || null, source: source(workspace, rel)?.ref || null, verification: record?.value?.verificationIdentity || null, review: record?.value?.review || null, learning: record?.value?.learning || null });
+    completions.push({ plan: row.path, current, id: record?.id || null, completedAt: record?.completedAt || null, source: source(runtimeDir, rel)?.ref || null, verification: record?.value?.verificationIdentity || null, review: record?.value?.review || null, learning: record?.value?.learning || null });
   }
-  const result = { schema: 1, status: 'ok', files: { state: paths ? 'observed' : 'unavailable', total: paths ? regular.length : null, inventoryDigest: paths ? hash(JSON.stringify(regular)) : null, extensions, directories }, versions, plans: { ...plans, diagnostics: undefined }, checks, productGraph: declaredGraph(workspace, ['.github/agents', '.copilot/agents']), harnessGraph: declaredGraph(copilotHome, ['agents']), index: { knowledge: plane(index.knowledge), structural: plane(index.structural) }, work: workFacts({ workspace, copilotHome, planPath }), completions, diagnostics: [...diagnostics, ...plans.diagnostics], omitted: {}, retrieval: 'Use lookup/get on source paths; report --facts --max-bytes 65536 for more rows. Graph roots separate product and installed capabilities.' };
+  const result = { schema: 1, status: 'ok', files: { state: paths ? 'observed' : 'unavailable', total: paths ? regular.length : null, inventoryDigest: paths ? hash(JSON.stringify(regular)) : null, extensions, directories }, versions, plans: { ...plans, diagnostics: undefined }, checks, productGraph: declaredGraph(workspace, ['.github/agents', '.copilot/agents']), harnessGraph: declaredGraph(copilotHome, ['agents']), index: { knowledge: plane(index.knowledge), structural: plane(index.structural) }, work: workFacts({ workspace, copilotHome, home, planPath }), completions, diagnostics: [...diagnostics, ...plans.diagnostics], omitted: {}, retrieval: 'Use lookup/get on source paths; report --facts --max-bytes 65536 for more rows. Graph roots separate product and installed capabilities.' };
   const collections = [['versions', result, 'versions'], ['plans', result.plans, 'rows'], ['checks', result, 'checks'], ['productNodes', result.productGraph, 'nodes'], ['productEdges', result.productGraph, 'edges'], ['harnessNodes', result.harnessGraph, 'nodes'], ['harnessEdges', result.harnessGraph, 'edges'], ['completions', result, 'completions'], ['diagnostics', result, 'diagnostics'], ['productDiagnostics', result.productGraph, 'diagnostics'], ['harnessDiagnostics', result.harnessGraph, 'diagnostics'], ['extensions', result.files, 'extensions'], ['directories', result.files, 'directories'], ['planStatuses', result.plans, 'counts']];
   const entries = collections.map(([key, obj, field]) => ({ key, obj, field, rows: Array.isArray(obj[field]) ? obj[field] : Object.keys(obj[field]) }));
   for (const entry of entries) entry.originalSize = entry.rows.length;

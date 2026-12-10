@@ -312,6 +312,7 @@ test('a short plan passes verify after a green file change', () => {
     fs.writeFileSync(path.join(c.ws, 'src', 'app.js'), 'export const n = 2;\n');
     const packet = JSON.parse(harness(c, ['review', 'prepare', '--plan', plan, '--base', 'HEAD', '--json']).stdout);
     const input = path.join(c.ws, '.harness/review-input.json');
+    fs.mkdirSync(path.dirname(input), { recursive: true });
     fs.writeFileSync(input, JSON.stringify({ packet: packet.id, results: packet.required.map(reviewer => ({ ...scriptedFlowLedger(packet, reviewer), reviewer, status: 'completed', findings: [], residual_risks: [], testing_gaps: [] })) }));
     const reviewed = harness(c, ['review', 'assemble', '--plan', plan, '--packet', packet.id, '--file', input, '--json']);
     assert.equal(reviewed.status, 0, reviewed.stdout + reviewed.stderr);

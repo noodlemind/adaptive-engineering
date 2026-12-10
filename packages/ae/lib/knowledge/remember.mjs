@@ -8,7 +8,7 @@ import { normalizeSlug, readStoreConfig, storeDir, listLearnings, withStoreTrans
 import { absorbOrAbort } from './admin.mjs';
 import { resolveWriteLayer } from './layer.mjs';
 import { bucketDirFor } from './overlay.mjs';
-import { episodeAbsPath } from '../project-layout.mjs';
+import { ensureCheckoutRuntimeDir, episodeAbsPath } from '../project-layout.mjs';
 import { positionalsOf } from '../positionals.mjs';
 import { checkServeSentence } from '../sentence.mjs';
 
@@ -160,9 +160,11 @@ export function runRemember({ workspace, copilotHome, flags, argv, log = () => {
     ? { op: 'SUPERSEDE', target: learningId, domain, slug, trigger: flags.trigger, body: claim, episodes: [newEpisode], ...scope }
     : { op: 'ADD', domain, slug, trigger: flags.trigger, body: claim, episodes: [newEpisode], ...scope };
   const ops = { schema: 1, ops: [op] };
-  const opsDir = path.join(workspace, '.harness');
-  fs.mkdirSync(opsDir, { recursive: true });
-    const opsPath = path.join(opsDir, `remember-ops-${process.pid}-${crypto.randomUUID()}.json`);
+  const opsDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun: false });
+  if (!opsDir) {
+    throw new Error('Checkout runtime directory is unsafe or unavailable');
+  }
+  const opsPath = path.join(opsDir, `remember-ops-${process.pid}-${crypto.randomUUID()}.json`);
   fs.writeFileSync(opsPath, JSON.stringify(ops), 'utf8');
   let applied;
   try {

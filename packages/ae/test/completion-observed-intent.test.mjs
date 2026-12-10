@@ -10,6 +10,7 @@ import { inspectHostIntent, observeHostIntent } from '../lib/host-intent.mjs';
 import { applyPlanUpdate } from '../lib/plan-update.mjs';
 import { loadPlan, planWithText } from '../lib/plan-parse.mjs';
 import { approveProject } from '../lib/trust.mjs';
+import { sessionPath } from '../lib/session.mjs';
 import { initGit, writeVersionedPlan, writeNoLearningDecision } from './helpers/cli-fixtures.mjs';
 
 const bin = path.resolve(import.meta.dirname, '../bin/ae.mjs');
@@ -37,8 +38,8 @@ function fixture(t) {
   const learning = invoke(['compound', '--plan', planPath, '--learning-decision', writeNoLearningDecision(workspace)]);
   assert.equal(learning.status, 0, learning.stdout + learning.stderr);
   const revision = () => hash(fs.readFileSync(full));
-  const inspect = () => inspectHostIntent({ workspace, planPath, revision: revision() });
-  const observe = eventId => observeHostIntent({ workspace, sessionId: JSON.parse(fs.readFileSync(path.join(workspace, '.harness/session.json'))).sessionId, host: 'copilot', eventId, prompt: `Current request ${eventId}` });
+  const inspect = () => inspectHostIntent({ workspace, home, planPath, revision: revision() });
+  const observe = eventId => observeHostIntent({ workspace, home, sessionId: JSON.parse(fs.readFileSync(sessionPath(workspace, { home }))).sessionId, host: 'copilot', eventId, prompt: `Current request ${eventId}` });
   const accept = observation => invoke(['plan-update', '--plan', planPath, '--file', '-'], {
     version: 1, id: `accept-${observation.id.slice(-12)}`, action: 'progress', expect: revision(),
     progress: { phase: 1 },
@@ -53,7 +54,7 @@ test('shared completion refuses a pending host request despite current proof', t
   const current = loadPlan(f.workspace, f.planPath, { home: f.home });
   const proposed = planWithText(current, applyPlanUpdate(current.text, { status: 'done', activity: ['Complete the accepted work.'] }));
   assert.throws(() => completeWork({ workspace: f.workspace, plan: proposed, copilotHome: f.copilotHome }), /observed intent.*reconcil/i);
-  assert.equal(loadPlan(f.workspace, f.planPath).status, 'in-progress');
+  assert.equal(loadPlan(f.workspace, f.planPath, { home: f.home }).status, 'in-progress');
 });
 
 test('legacy completion cannot consume proof before new intent is reconciled', t => {
@@ -100,7 +101,7 @@ test('a read-only followup preserves historical completion without authorizing a
   assert.equal(f.accept(f.observe('delivered')).status, 0);
   const completed = f.invoke(['plan-update', '--plan', f.planPath, '--status', 'done']);
   assert.equal(completed.status, 0, completed.stdout + completed.stderr);
-  const sessionFile = path.join(f.workspace, '.harness/session.json');
+  const sessionFile = sessionPath(f.workspace, { home: f.home });
   const session = JSON.parse(fs.readFileSync(sessionFile));
   session.lastEditAt = new Date(Date.parse(session.lastVerifyAt) - 1000).toISOString();
   session.lastEditTargets = ['src/example.js'];

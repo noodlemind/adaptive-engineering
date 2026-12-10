@@ -1,6 +1,5 @@
 import fs from 'fs';
-import { domainLinkCheck } from './domain-delivery.mjs';
-import { planRecordRoot, planHome, planTrustHome, validateDomainContext } from './domain-context.mjs';
+import { planHome, planRecordRoot, planTrustHome } from './plan-authority.mjs';
 import path from 'path';
 import { readSession, writeSession } from './session.mjs';
 import { loadPlan, pickActivePlan, listPlanRels, parsePlanFrontmatter } from './plan-parse.mjs';
@@ -23,9 +22,9 @@ export function runGate(options) {
   return withGitIdentityCache(() => readGate(options));
 }
 
-function readGate({ workspace, flags, query = '', planOverride = null, domainContext = null }) {
-  const sessionRoot = domainContext ? validateDomainContext(domainContext, workspace).root : planOverride ? planRecordRoot(workspace, planOverride) : workspace;
-  const session = readSession(sessionRoot);
+function readGate({ workspace, flags, query = '', planOverride = null }) {
+  const sessionRoot = planOverride ? planRecordRoot(workspace, planOverride) : workspace;
+  const session = readSession(sessionRoot, { home: flags?.harnessHome || flags?.home });
   const phase = flags.phase || 'implement';
   const checks = [];
   let pass = true;
@@ -35,7 +34,7 @@ function readGate({ workspace, flags, query = '', planOverride = null, domainCon
   const planPaths = listPlanRels(workspace);
   const matches = query ? findMatchingPlans(workspace, query, 5) : [];
   const plan = planOverride || (flags.plan
-    ? loadPlan(workspace, flags.plan, { home: flags.harnessHome, domainContext })
+    ? loadPlan(workspace, flags.plan, { home: flags.harnessHome })
     : pickActivePlan(workspace, session, matches, planPaths));
 
   if (!plan && planPaths.length === 0) {
@@ -193,14 +192,14 @@ function readGate({ workspace, flags, query = '', planOverride = null, domainCon
         }
       }
 
-      const isolation = plan.fm.domain_parent ? { blocked: false } : inspectIsolation({
+      const isolation = inspectIsolation({
         workspace,
         allowInplace: Boolean(flags.allowInplace),
       });
       checks.push({
         id: 'C-worktree',
         pass: !isolation.blocked,
-        message: plan.fm.domain_parent ? 'Domain coordinator gate grants no product edit authority' : worktreeGateMessage(isolation),
+        message: worktreeGateMessage(isolation),
         severity: isolation.blocked ? 'fail' : 'ok',
       });
       if (isolation.blocked) pass = false;
@@ -211,7 +210,7 @@ function readGate({ workspace, flags, query = '', planOverride = null, domainCon
     }
 
     if (phase === 'verify') {
-      const evidence = readEvidence(planRecordRoot(workspace, plan), plan.path);
+      const evidence = readEvidence(planRecordRoot(workspace, plan), plan.path, { home: planHome(workspace, plan, flags.harnessHome) });
       const freshness = validateEvidence({
         workspace,
         plan,
@@ -291,17 +290,14 @@ function readGate({ workspace, flags, query = '', planOverride = null, domainCon
             : ['ae orient', '/ensure-plan'],
   };
 
-  result.diagnostics = recoveryDiagnostics({ source: 'gate', checks, workspace, copilotHome: resolveCopilotHome(flags.copilotHome), home: domainContext?.home || flags.harnessHome || flags.home || harnessGlobalHome(), plan: plan?.path || null, domain: domainContext?.name });
+  result.diagnostics = recoveryDiagnostics({ source: 'gate', checks, workspace, copilotHome: resolveCopilotHome(flags.copilotHome), home: flags.harnessHome || flags.home || harnessGlobalHome(), plan: plan?.path || null });
   return result;
 }
 
-export function publishGateSession({ workspace, plan = null, result, policy, dryRun = false }) {
+export function publishGateSession({ workspace, plan = null, result, policy, dryRun = false, home }) {
   const recordRoot = planRecordRoot(workspace, plan);
-  if (plan?.fm?.domain_parent) {
-    const actor = domainLinkCheck({ workspace, plan, home: planHome(workspace, plan) });
-    if (!actor.pass) throw Object.assign(new Error(actor.message), { code: 'E_DOMAIN', exit: 1 });
-  }
-  const previous = readSession(recordRoot) || {};
+  const recordHome = plan ? planHome(workspace, plan, home) : home;
+  const previous = readSession(recordRoot, { home: recordHome }) || {};
   const passed = result.pass && result.exitCode === 0;
   const snapshot = passed ? configuredCheckSnapshot(workspace, { home: planTrustHome(workspace, plan) }) : null;
   if (passed && snapshot.error) throw new Error(snapshot.error);
@@ -316,7 +312,7 @@ export function publishGateSession({ workspace, plan = null, result, policy, dry
     lastGateAt: new Date().toISOString(),
     gateStatus: passed ? 'pass' : policy.enforcement === 'enforce' && !result.pass ? 'blocked' : 'warn',
     blockedReason: result.blockedReason,
-  }, dryRun);
+  }, dryRun, { home: recordHome });
   if (!written) throw new Error('Could not publish the gate session');
   return written;
 }

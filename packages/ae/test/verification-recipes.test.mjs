@@ -9,10 +9,11 @@ import { tempDir } from './helpers/temp.mjs';
 import { packageRoot } from './helpers/cli.mjs';
 import { runNamedCheck } from '../lib/checks.mjs';
 import { approveProject } from '../lib/trust.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const root = path.resolve(packageRoot, '../..');
 const recipes = ['intent-lock', 'prepare', 'issue-worktree'];
-const checks = YAML.parse(fs.readFileSync(path.join(root, '.github/harness/checks.yaml'), 'utf8')).checks;
+const checks = YAML.parse(fs.readFileSync(path.join(root, '.ae-project/checks.yaml'), 'utf8')).checks;
 
 for (const feature of recipes) {
   for (const fail of [false, true]) {
@@ -118,7 +119,7 @@ test('a real named-check parent cancellation lets the drive retain child and cle
   const result = await pending;
   assert.equal(result.cancelled, true, JSON.stringify(result));
   assert.equal(result.artifactError, undefined, JSON.stringify(result));
-  const receipt = JSON.parse(fs.readFileSync(path.join(evidenceRoot, result.artifactRoot, 'prepare/drive.json'), 'utf8'));
+  const receipt = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(evidenceRoot, { home }), result.artifactRoot, 'prepare/drive.json'), 'utf8'));
   assert.equal(receipt.lifecycle.outcome, 'cancelled');
   assert.equal(receipt.lifecycle.cleaned, true);
   for (const resource of receipt.lifecycle.resources) assert.equal(fs.existsSync(resource), false);

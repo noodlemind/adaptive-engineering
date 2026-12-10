@@ -1,6 +1,5 @@
 import fs from 'node:fs';
-import { domainLinkCheck } from './domain-delivery.mjs';
-import { planRecordRoot, planHome } from './domain-context.mjs';
+import { planRecordRoot, planHome } from './plan-authority.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseFlags } from './flags.mjs';
@@ -9,16 +8,16 @@ import { loadPlan } from './plan-parse.mjs';
 import { createEvidenceBinding, proofPolicyDigest, readEvidence, validateEvidence } from './evidence.mjs';
 import { collectChangedFiles } from './plan-scope.mjs';
 import { readFileNoFollow, writeFileContained, readBoundedInput } from './fs-safe.mjs';
-import { ensureHarnessDir, readSession } from './session.mjs';
+import { readSession } from './session.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, stripRuntimePrefix } from './project-layout.mjs';
 import { resolveCopilotHome } from './paths.mjs';
 import { redactedJson } from './redact.mjs';
 import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources, reviewHash, stableJson, compareText, DOCUMENT_REVIEW_DEFINITIONS, FLOW_REVIEWER } from './review-preparation.mjs';
 import { synthesizeReview, renderReview } from './review-synthesis.mjs';
-import { createReviewTour, validateReviewTour } from './review-tour.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import * as nativeSpecialists from './native-specialist-observation.mjs';
 
-export const REVIEW_VERBS = Object.freeze(['prepare', 'assemble', 'tour']);
+export const REVIEW_VERBS = Object.freeze(['prepare', 'assemble']);
 const ID = /^[a-f0-9]{64}$/;
 export const recordHash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const reviewKey = plan => recordHash(plan?.path || 'standalone');
@@ -53,25 +52,27 @@ function packetScopeNow(workspace, plan, packet, copilotHome) {
 }
 
 export function currentReviewScope(workspace, plan, base = null, copilotHome) {
-  if (plan?.fm?.domain_parent) {
-    const coordinator = domainLinkCheck({ workspace, plan, copilotHome, home: planHome(workspace, plan) });
-    if (!coordinator.pass) throw usage(coordinator.message);
-  }
   const changed = collectChangedFiles(workspace, base);
   if (changed.error) throw new Error(changed.error);
   return createEvidenceBinding({ workspace, plan: scopePlan(plan), base, changedFiles: changed.files, copilotHome });
 }
 
-export function readReviewRecord(workspace, rel) {
-  const text = readFileNoFollow(path.join(workspace, rel), { root: workspace, maxBytes: 1024 * 1024 });
+export function runtimeRecordPath(workspace, rel, { home } = {}) {
+  return path.join(checkoutRuntimeDir(workspace, { home }), stripRuntimePrefix(rel));
+}
+
+export function readReviewRecord(workspace, rel, { home } = {}) {
+  const root = checkoutRuntimeDir(workspace, { home });
+  const text = readFileNoFollow(path.join(root, stripRuntimePrefix(rel)), { root, maxBytes: 1024 * 1024 });
   if (text === null) return null;
   try { return JSON.parse(text); } catch { return null; }
 }
 
-export function publishReviewRecord(workspace, rel, record) {
+export function publishReviewRecord(workspace, rel, record, { home } = {}) {
   const serialized = `${JSON.stringify(record, null, 2)}\n`;
   if (Buffer.byteLength(serialized) > 1024 * 1024) throw usage(`Record exceeds the 1 MiB storage/read limit: ${rel}; reduce review input size`);
-  if (!ensureHarnessDir(workspace) || !writeFileContained(workspace, rel, serialized)) throw new Error(`Could not publish ${rel}`);
+  const root = ensureCheckoutRuntimeDir(workspace, { home });
+  if (!root || !writeFileContained(root, stripRuntimePrefix(rel), serialized)) throw new Error(`Could not publish ${rel}`);
   return rel;
 }
 
@@ -79,11 +80,11 @@ export function publishReviewRecord(workspace, rel, record) {
 export function nativeReviewPacketBinding({ workspace, home, copilotHome, packetId }) {
   try {
     if (!ID.test(packetId || '')) return { current: false, reason: 'Invalid review packet identity' };
-    const relative = `.harness/reviews/packets/${packetId}.json`;
-    let packet = readReviewRecord(workspace, relative);
-    const planPath = packet?.plan || readSession(workspace)?.activePlan;
+    const relative = `reviews/packets/${packetId}.json`;
+    let packet = readReviewRecord(workspace, relative, { home });
+    const planPath = packet?.plan || readSession(workspace, { home })?.activePlan;
     const plan = planPath ? loadPlan(workspace, planPath, { home }) : null;
-    if (!packet && plan) packet = readReviewRecord(planRecordRoot(workspace, plan), relative);
+    if (!packet && plan) packet = readReviewRecord(planRecordRoot(workspace, plan), relative, { home: planHome(workspace, plan, home) });
     if (!packet || packet.version !== 2 || packet.id !== packetId || packetHash(packet) !== packetId
       || packet.plan !== (plan?.path || null) || !packet.adaptive?.independentReview) return { current: false, reason: 'Current adaptive review packet is unavailable' };
     const scope = packetScopeNow(workspace, plan, packet, copilotHome);
@@ -95,17 +96,18 @@ export function nativeReviewPacketBinding({ workspace, home, copilotHome, packet
 
 export function prepareReview({ workspace, plan, base = null, copilotHome, kind = 'code', reviewers = [], files = null, maxBytes = 16384, dryRun = false, home }) {
   const recordRoot = planRecordRoot(workspace, plan);
+  const recordHome = plan ? planHome(workspace, plan, home) : home;
   if (!['code', 'document'].includes(kind)) throw usage('Review domain must be code or document');
   if (kind === 'document' && plan?.fm.reviews?.required?.includes('code-review')) throw usage('A document review cannot satisfy this plan\'s required code review; use a standalone document packet');
   const selectedDocument = kind === 'document' && !plan && files?.length;
   if (selectedDocument && !validBase(base)) throw usage('Review base must be a nonempty safe string or null');
   const scope = selectedDocument ? { mode: 'selected-document-v1', base, policyDigest: proofPolicyDigest(workspace, copilotHome), files: selectedDocumentSources(workspace, files) } : currentReviewScope(workspace, plan, base, copilotHome);
-  const prepared = reviewPreparation({ workspace, scope, plan, kind, reviewers, files: files || (plan?.fm?.domain_parent ? [plan.path] : null), maxBytes, home, copilotHome });
+  const prepared = reviewPreparation({ workspace, scope, plan, kind, reviewers, files, maxBytes, home, copilotHome });
   const contract = { version: 2, plan: plan?.path || null, kind, scope, ...prepared };
   const id = reviewHash(contract);
   const packet = { ...contract, id, createdAt: new Date().toISOString() };
-  const rel = `.harness/reviews/packets/${id}.json`;
-  const existing = readReviewRecord(recordRoot, rel);
+  const rel = `reviews/packets/${id}.json`;
+  const existing = readReviewRecord(recordRoot, rel, { home: recordHome });
   if (existing) {
     if (packetHash(existing) !== id) throw usage('Stored review packet is invalid');
     if (selectedDocument && (stableJson(scope) !== stableJson(packetScopeNow(workspace, plan, existing, copilotHome)) || !preparationIsCurrent(workspace, existing.preparation, { plan, home, copilotHome }))) throw usage('Review scope changed during preparation');
@@ -113,7 +115,7 @@ export function prepareReview({ workspace, plan, base = null, copilotHome, kind 
   }
   if (JSON.stringify(scope) !== JSON.stringify(packetScopeNow(workspace, plan, packet, copilotHome)) || !preparationIsCurrent(workspace, prepared.preparation, { plan, home, copilotHome })) throw usage('Review scope changed during preparation');
   if (Buffer.byteLength(JSON.stringify(packet)) > 1024 * 1024) throw usage('Review packet exceeds storage limit; narrow the explicit review files');
-  if (!dryRun) publishReviewRecord(recordRoot, rel, packet);
+  if (!dryRun) publishReviewRecord(recordRoot, rel, packet, { home: recordHome });
   return packet;
 }
 
@@ -123,8 +125,9 @@ const touchesSource = files => (Array.isArray(files) ? files : []).some(file => 
 
 export function assembleReview({ workspace, plan, packetId, input, copilotHome, dryRun = false, home, verificationFor }) {
   const recordRoot = planRecordRoot(workspace, plan);
+  const recordHome = plan ? planHome(workspace, plan, home) : home;
   if (!ID.test(packetId || '')) throw usage('--packet requires the captured packet ID');
-  const packet = readReviewRecord(recordRoot, `.harness/reviews/packets/${packetId}.json`);
+  const packet = readReviewRecord(recordRoot, `reviews/packets/${packetId}.json`, { home: recordHome });
   if (!packet || packet.id !== packetId || packetHash(packet) !== packetId) throw usage('Review packet is missing or tampered');
   if (packet.version !== 2) throw usage('Review packet version requires current preparation; version 1 records remain readable');
   const scope = packetScopeNow(workspace, plan, packet, copilotHome);
@@ -136,30 +139,30 @@ export function assembleReview({ workspace, plan, packetId, input, copilotHome, 
     ledgerReviewers: packet.kind !== 'document' && packet.required.includes(FLOW_REVIEWER) && (touchesSource(packet.scope?.changedFiles) || input.results.some(r => r?.reviewer === FLOW_REVIEWER && r.flow_ledger !== undefined)) ? [FLOW_REVIEWER] : [],
     packetId, verificationFor,
     observationFor: (result, provider) => nativeSpecialists.validateReviewObservation?.({ workspace, home: plan ? planHome(workspace, plan) : home,
-      copilotHome, packetId, result, provider, sessionId: readSession(workspace)?.sessionId }),
+      copilotHome, packetId, result, provider, sessionId: readSession(workspace, { home })?.sessionId }),
   });
   const value = { version: packet.version, plan: packet.plan, packet: packetId, kind: packet.kind || 'code', ...(packet.adaptive ? { adaptive: packet.adaptive } : {}), scope, required: packet.required, declaredRequired: packet.declaredRequired || packet.required, ...synthesis };
   const id = reviewHash(value);
   const record = { ...value, id, recordedAt: new Date().toISOString() };
   if (JSON.stringify(scope) !== JSON.stringify(packetScopeNow(workspace, plan, packet, copilotHome)) || (packet.version === 2 && !preparationIsCurrent(workspace, packet.preparation, { plan, home, copilotHome }))) throw usage('Review scope changed during assembly');
   if (Buffer.byteLength(JSON.stringify(record)) > 1024 * 1024) throw usage('Review record exceeds storage limit; reduce input size');
-  const observationPath = `.harness/reviews/observations/${recordHash(input)}.json`;
+  const observationPath = `reviews/observations/${recordHash(input)}.json`;
   if (!dryRun) {
-    publishReviewRecord(recordRoot, observationPath, input);
-    const recordPath = `.harness/reviews/records/${id}.json`;
-    if (!readReviewRecord(recordRoot, recordPath)) publishReviewRecord(recordRoot, recordPath, record);
-    publishReviewRecord(recordRoot, `.harness/reviews/latest/${reviewKey(plan)}.json`, { version: packet.version, id });
+    publishReviewRecord(recordRoot, observationPath, input, { home: recordHome });
+    const recordPath = `reviews/records/${id}.json`;
+    if (!readReviewRecord(recordRoot, recordPath, { home: recordHome })) publishReviewRecord(recordRoot, recordPath, record, { home: recordHome });
+    publishReviewRecord(recordRoot, `reviews/latest/${reviewKey(plan)}.json`, { version: packet.version, id }, { home: recordHome });
   }
   return { ...record, observationPath };
 }
 
-export function validateReview({ workspace, plan, copilotHome, requireHandoff = false }) {
-  const home = planHome(workspace, plan);
+export function validateReview({ workspace, plan, copilotHome, home: fallbackHome, requireHandoff = false }) {
+  const home = planHome(workspace, plan, fallbackHome);
   const recordRoot = planRecordRoot(workspace, plan);
   const required = plan.fm.reviews?.required || [];
   if (!required.length && !requireHandoff) return { pass: true, record: null, missing: [], critical: [], message: 'No required reviews' };
-  const pointer = readReviewRecord(recordRoot, `.harness/reviews/latest/${reviewKey(plan)}.json`);
-  const record = ID.test(pointer?.id || '') ? readReviewRecord(recordRoot, `.harness/reviews/records/${pointer.id}.json`) : null;
+  const pointer = readReviewRecord(recordRoot, `reviews/latest/${reviewKey(plan)}.json`, { home });
+  const record = ID.test(pointer?.id || '') ? readReviewRecord(recordRoot, `reviews/records/${pointer.id}.json`, { home }) : null;
   const failure = message => ({ pass: false, record, missing: required.slice(), critical: [], message });
   if (!record || ![1, 2].includes(record.version)) return failure('Required reviews need a bound Harness review record; declared completed strings do not supply evidence');
   const { id, recordedAt, ...value } = record;
@@ -169,7 +172,7 @@ export function validateReview({ workspace, plan, copilotHome, requireHandoff = 
   if (record.version === 2 && required.includes('code-review') && record.kind !== 'code') return failure('Required code review perspectives are missing');
   if (JSON.stringify(record.scope) !== JSON.stringify(currentReviewScope(workspace, plan, record.scope.base, copilotHome))) return failure('Reviewed content or policy changed; prepare and review the current scope');
   if (record.version === 2) {
-    const packet = readReviewRecord(recordRoot, `.harness/reviews/packets/${record.packet}.json`);
+    const packet = readReviewRecord(recordRoot, `reviews/packets/${record.packet}.json`, { home });
     if (!packet || packetHash(packet) !== record.packet || packet.kind !== record.kind || JSON.stringify(packet.required) !== JSON.stringify(record.required) || !preparationIsCurrent(workspace, packet.preparation, { plan, home, copilotHome })) return failure('Review definitions or retrieved sources changed');
     if (packet.adaptive?.independentReview) for (const result of record.results.filter(result => result.status === 'completed')) {
       const provider = packet.preparation.providers.find(value => value.perspective === result.reviewer);
@@ -177,23 +180,9 @@ export function validateReview({ workspace, plan, copilotHome, requireHandoff = 
         result: result.raw, provider, sessionId: result.provenance?.sessionId });
       if (result.provenance?.independence !== 'separate-reviewer' || !observation?.valid) return failure('Required independent native review observation is absent or stale');
     }
-    if (packet.adaptive?.tourRequired) {
-      const tour = validateReviewTour({ workspace, recordRoot, packet, currentScope: packetScopeNow(workspace, plan, packet, copilotHome), plan, home, copilotHome });
-      if (!tour.pass) return failure(tour.message);
-    }
   }
   if (!record.coverage?.complete) return { ...failure('Review coverage is incomplete'), missing: record.coverage?.missing || required };
   return { pass: true, record, missing: [], critical: record.findings.filter(f => f.severity === 'P1'), message: 'Required results collected; review judgment and invocation identity remain host responsibilities' };
-}
-
-export async function authorReviewTour({ workspace, plan, packetId, input, home, copilotHome, dryRun = false }) {
-  const recordRoot = planRecordRoot(workspace, plan);
-  if (!ID.test(packetId || '')) throw usage('--packet requires the captured packet ID');
-  const packet = readReviewRecord(recordRoot, `.harness/reviews/packets/${packetId}.json`);
-  if (!packet || packet.id !== packetId || packetHash(packet) !== packetId || packet.plan !== (plan?.path || null)) throw usage('Review packet is missing, tampered or bound to another plan');
-  const result = await createReviewTour({ workspace, recordRoot, plan, packet, input, home, copilotHome, currentScope: packetScopeNow(workspace, plan, packet, copilotHome), dryRun });
-  if (JSON.stringify(packet.scope) !== JSON.stringify(packetScopeNow(workspace, plan, packet, copilotHome)) || !preparationIsCurrent(workspace, packet.preparation, { plan, home, copilotHome })) throw usage('Review scope changed during tour rendering');
-  return result;
 }
 
 /** Server-derived handoff evidence for the native decision agent; input claims never establish readiness. */
@@ -203,25 +192,21 @@ export function reviewReadinessEvidence({ workspace, home, copilotHome, planPath
   if (!plan) return { ready: false, binding: { plan: planPath || null }, failures: ['A current valid plan is required for review readiness'] };
   try {
     const recordRoot = planRecordRoot(workspace, plan);
-    const catalog = discoverCapabilities({ workspace, home: planHome(workspace, plan), copilotHome, limit: 1 });
+    const recordHome = planHome(workspace, plan, home);
+    const catalog = discoverCapabilities({ workspace, home: recordHome, copilotHome, limit: 1 });
     const review = validateReview({ workspace, plan, copilotHome, requireHandoff: catalog.configured });
     if (!review.pass) failures.push(review.message);
     if (review.critical.length) failures.push('Critical review findings remain open');
-    const pointer = readReviewRecord(recordRoot, `.harness/reviews/latest/${reviewKey(plan)}.json`);
-    const record = ID.test(pointer?.id || '') ? readReviewRecord(recordRoot, `.harness/reviews/records/${pointer.id}.json`) : null;
-    const packet = ID.test(record?.packet || '') ? readReviewRecord(recordRoot, `.harness/reviews/packets/${record.packet}.json`) : null;
-    let tour = null;
-    if (catalog.configured || packet?.adaptive?.tourRequired) {
-      if (!packet?.adaptive || !record?.coverage?.complete) failures.push('Adaptive handoff requires a current independent review packet and complete specialist coverage');
-      if (packet) {
-        tour = validateReviewTour({ workspace, recordRoot, plan, packet, home, copilotHome, currentScope: packetScopeNow(workspace, plan, packet, copilotHome) });
-        if (!tour.pass) failures.push(tour.message);
-      } else failures.push('A current source-linked review tour is required');
+    const pointer = readReviewRecord(recordRoot, `reviews/latest/${reviewKey(plan)}.json`, { home: recordHome });
+    const record = ID.test(pointer?.id || '') ? readReviewRecord(recordRoot, `reviews/records/${pointer.id}.json`, { home: recordHome }) : null;
+    const packet = ID.test(record?.packet || '') ? readReviewRecord(recordRoot, `reviews/packets/${record.packet}.json`, { home: recordHome }) : null;
+    if (catalog.configured && (!packet?.adaptive || !record?.coverage?.complete)) {
+      failures.push('Adaptive handoff requires a current independent review packet and complete specialist coverage');
     }
-    const evidence = readEvidence(recordRoot, plan.path);
+    const evidence = readEvidence(recordRoot, plan.path, { home: recordHome });
     const verification = validateEvidence({ workspace, plan, evidence, copilotHome });
     if (!verification.pass) failures.push(verification.message);
-    const binding = { plan: plan.path, scope: currentReviewScope(workspace, plan, packet?.scope?.base || null, copilotHome), policyRevision: catalog.policyRevision, review: record?.id || null, packet: packet?.id || null, tour: tour?.pass ? { id: tour.id, sources: tour.sources } : null, verification: evidence ? reviewHash(evidence) : null };
+    const binding = { plan: plan.path, scope: currentReviewScope(workspace, plan, packet?.scope?.base || null, copilotHome), policyRevision: catalog.policyRevision, review: record?.id || null, packet: packet?.id || null, verification: evidence ? reviewHash(evidence) : null };
     return { ready: failures.length === 0, binding, failures: [...new Set(failures)] };
   } catch (error) { return { ready: false, binding: { plan: plan.path }, failures: [...new Set([...failures, error.message])] }; }
 }
@@ -230,7 +215,7 @@ export async function reviewResultOf(argv) {
   const flags = parseFlags(argv);
   const positionals = positionalsOf(argv);
   const verb = positionals[0];
-  if (!REVIEW_VERBS.includes(verb)) throw usage('review requires prepare, assemble or tour');
+  if (!REVIEW_VERBS.includes(verb)) throw usage('review requires prepare or assemble');
   const boundary = argv.indexOf('--');
   const unexpected = positionals[1] ?? (boundary === -1 ? undefined : argv[boundary + 1]);
   if (unexpected !== undefined) throw usage(`review: unexpected argument ${unexpected}; use --file for input paths`);
@@ -241,13 +226,12 @@ export async function reviewResultOf(argv) {
   const copilotHome = resolveCopilotHome(flags.copilotHome);
   if (verb === 'prepare') {
     const packet = prepareReview({ workspace, plan, home: flags.harnessHome, base: flags.base, copilotHome, kind: flags.domain || 'code', reviewers: flags.reviewers || [], files: flags.files, maxBytes: argv.some(a => a.startsWith('--max-bytes')) ? flags.maxBytes : 16384, dryRun: flags.dryRun });
-    return { ...packet, packetPath: `.harness/reviews/packets/${packet.id}.json`, persisted: !flags.dryRun };
+    return { ...packet, packetPath: `reviews/packets/${packet.id}.json`, persisted: !flags.dryRun };
   }
   const text = flags.files?.length && flags.files[0] !== '-' ? readFileNoFollow(path.resolve(workspace, flags.files[0]), { maxBytes: 1024 * 1024 }) : readBoundedInput();
   if (!text || Buffer.byteLength(text) > 1024 * 1024) throw usage('Review input is absent, unreadable, or too large');
   let input;
   try { input = JSON.parse(text); } catch { throw usage('Review input must be JSON'); }
-  if (verb === 'tour') return authorReviewTour({ workspace, plan, home: flags.harnessHome, packetId: flags.packet, input, copilotHome, dryRun: flags.dryRun });
   // Loaded on demand: decision-agent already imports this module, and only assembly with verifications reads it.
   let verificationFor;
   if (input?.verifications !== undefined) {
@@ -255,7 +239,7 @@ export async function reviewResultOf(argv) {
     verificationFor = requestId => findingVerification({ workspace, home: flags.harnessHome, requestId });
   }
   const result = assembleReview({ workspace, plan, home: flags.harnessHome, packetId: flags.packet, input, copilotHome, dryRun: flags.dryRun, verificationFor });
-  const recordPath = `.harness/reviews/records/${result.id}.json`;
+  const recordPath = `reviews/records/${result.id}.json`;
   const rendered = renderReview({ ...result, recordPath });
   return { ...result, results: result.results.map(({ raw, ...entry }) => entry), recordPath, report: rendered.text, reportOmittedRows: rendered.omittedRows, persisted: !flags.dryRun };
 }

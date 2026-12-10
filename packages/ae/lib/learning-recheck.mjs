@@ -7,7 +7,7 @@ import { readRecheckConfig, readStoreConfig, repoId, inertLine } from './knowled
 import { learningApplicability, APPLICABILITY_VERSION } from './knowledge/applicability.mjs';
 import { scanSecrets } from './secret-scan.mjs';
 import { createRedactor } from './redact.mjs';
-import { externalPlansDir, normalizePlanRel } from './project-layout.mjs';
+import { externalPlansDir, normalizePlanRel, checkoutRuntimeDir } from './project-layout.mjs';
 import { loadNamedChecks } from './checks.mjs';
 import { CODE_REVIEWERS, DOCUMENT_REVIEWERS, FLOW_REVIEWER, LANGUAGE_REVIEWER_IDS } from './review-preparation.mjs';
 import { hasCommand } from './command-names.mjs';
@@ -364,9 +364,10 @@ function widen(row, at) {
  * digest-named evidence history Harness writes on every verification. The
  * rows hold the recorded values; `evidenceRows` maps them to what is shown.
  */
-function evidenceClusters(workspace, resolved, preselect = SCAN_CAP * 2) {
-  const history = listRecordNames(workspace, '.harness/evidence/history', HASH_FILE, preselect);
-  const read = history.names.map(name => ({ name, value: readDigestRecord(workspace, `.harness/evidence/history/${name}`, name) })).filter(row => row.value);
+function evidenceClusters(workspace, resolved, preselect = SCAN_CAP * 2, home = undefined) {
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
+  const history = listRecordNames(runtimeDir, 'evidence/history', HASH_FILE, preselect);
+  const read = history.names.map(name => ({ name, value: readDigestRecord(runtimeDir, `evidence/history/${name}`, name) })).filter(row => row.value);
   const { records, omitted } = newestRecords(read.map(row => row.value), record => record.verifiedAt, history.omitted);
   const clusters = groupEvidence(records, resolved);
   // The due window is a prefix of the same mtime order, so it is the set status reads with its own preselect.
@@ -419,10 +420,10 @@ function evidenceRows(rows, ctx) {
  * symlinked journal contributes nothing; an oversized one contributes its
  * tail, without the first partial line, and says so.
  */
-function readJournalBounded(workspace) {
-  const rel = path.join('.harness', RUNS_FILE);
-  const full = assertNoSymlinkAncestors(workspace, rel);
-  const tail = full ? readFileTailNoFollow(full, { root: workspace, maxBytes: JOURNAL_BYTE_CAP }) : null;
+function readJournalBounded(workspace, home) {
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
+  const full = assertNoSymlinkAncestors(runtimeDir, RUNS_FILE);
+  const tail = full ? readFileTailNoFollow(full, { root: runtimeDir, maxBytes: JOURNAL_BYTE_CAP }) : null;
   if (!tail) return { records: [], truncated: false };
   let text = tail.buffer.toString('utf8');
   if (tail.truncated) text = text.slice(text.indexOf('\n') + 1);
@@ -436,7 +437,7 @@ function readJournalBounded(workspace) {
  * normalized as `loadPlan` resolves them before they are counted.
  */
 function journalClusters(workspace, resolved, ctx) {
-  const journal = readJournalBounded(workspace);
+  const journal = readJournalBounded(workspace, ctx.home);
   let runs = [];
   try { runs = foldRuns(journal.records, { isAlive: () => false }); } catch { return { clusters: [], truncated: journal.truncated }; }
   const clusters = new Map();
@@ -457,12 +458,13 @@ function journalClusters(workspace, resolved, ctx) {
 
 /** Recurring review findings grouped by perspective (the finding category) and file across plans. */
 function findingClusters(workspace, ctx) {
-  const { names, omitted, truncated } = listRecordNames(workspace, '.harness/reviews/observations', HASH_FILE, SCAN_CAP);
+  const runtimeDir = checkoutRuntimeDir(workspace, { home: ctx.home });
+  const { names, omitted, truncated } = listRecordNames(runtimeDir, 'reviews/observations', HASH_FILE, SCAN_CAP);
   const packetPlans = new Map(), clusters = new Map();
   for (const name of names) {
-    const input = readDigestRecord(workspace, `.harness/reviews/observations/${name}`, name);
+    const input = readDigestRecord(runtimeDir, `reviews/observations/${name}`, name);
     if (!input || !/^[a-f0-9]{64}$/.test(input.packet || '') || !Array.isArray(input.results)) continue;
-    if (!packetPlans.has(input.packet)) packetPlans.set(input.packet, readJson(workspace, `.harness/reviews/packets/${input.packet}.json`)?.plan ?? null);
+    if (!packetPlans.has(input.packet)) packetPlans.set(input.packet, readJson(runtimeDir, `reviews/packets/${input.packet}.json`)?.plan ?? null);
     const plan = packetPlans.get(input.packet);
     if (typeof plan !== 'string' || !plan) continue; // standalone reviews belong to no plan
     for (const result of input.results) {
@@ -488,9 +490,10 @@ function findingClusters(workspace, ctx) {
  * exposure, total count, plans. `omitted` counts the plan records left out by
  * the preselect and the cap.
  */
-function exposureIndex(workspace) {
-  const listed = listRecordNames(workspace, '.harness/learning/exposures', /^plan-[a-f0-9]{64}\.json$/);
-  const valid = listed.names.map(name => readJson(workspace, `.harness/learning/exposures/${name}`))
+function exposureIndex(workspace, home) {
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
+  const listed = listRecordNames(runtimeDir, 'learning/exposures', /^plan-[a-f0-9]{64}\.json$/);
+  const valid = listed.names.map(name => readJson(runtimeDir, `learning/exposures/${name}`))
     .filter(record => record?.version === 1 && typeof record.plan === 'string' && Array.isArray(record.entries));
   const latest = record => record.entries.reduce((max, entry) => (timeMs(entry?.lastExposedAt) > timeMs(max) ? safeTime(entry.lastExposedAt) : max), null);
   const index = new Map();
@@ -510,8 +513,8 @@ function exposureIndex(workspace) {
 }
 
 /** Exposed learnings whose recorded source bindings no longer match the checkout. */
-function staleExposed(workspace, learnings) {
-  const { index: exposed, omitted, truncated } = exposureIndex(workspace);
+function staleExposed(workspace, learnings, home) {
+  const { index: exposed, omitted, truncated } = exposureIndex(workspace, home);
   if (!exposed.size) return { rows: [], omitted, truncated };
   const repository = learnings.some(l => String(l.fm.applicability_version) === String(APPLICABILITY_VERSION)) ? repoId(workspace) : null;
   const cache = new Map(), out = [];
@@ -631,8 +634,8 @@ const plansAtLeast = n => row => row.plan_count >= n;
 export function recheckSummary({ workspace, home, learnings, allLearnings = learnings, reviewRequired: reviewIds = [], resolved = new Map(), preselect = SCAN_CAP * 2, scope = 'full' }) {
   const reviewRequired = reviewIds.map(safeLearningId);
   const ctx = { workspace, home, planDirs: externalPlanDirs(workspace, home), declared: declaredChecks(workspace, home), journalPlans: new Map() };
-  const evidence = evidenceClusters(workspace, resolved, preselect);
-  const { rows: stale, omitted: exposureOmitted, truncated: exposureTruncated } = staleExposed(workspace, learnings);
+  const evidence = evidenceClusters(workspace, resolved, preselect, home);
+  const { rows: stale, omitted: exposureOmitted, truncated: exposureTruncated } = staleExposed(workspace, learnings, home);
   const dueCounted = evidence.dueClusters.map(row => ({ id: row.id, ...shownPlans(row, ctx) })).filter(plansAtLeast(RECHECK_PLAN_THRESHOLD));
   const max_cluster_plans = dueCounted.reduce((n, row) => Math.max(n, row.plan_count), 0);
   if (scope === 'due') {

@@ -59,7 +59,7 @@ ae knowledge migrate-store --from-id <previous-repository-id> --json
 
 Both commands use the same AE home as your other `ae` commands; add `--ae-home <path>` if the old store lives elsewhere. The explicit binding keeps saved plans and knowledge at their original physical paths. It refuses an occupied destination or another binding. Repeated application is safe. Rebuild indexes for the new remote ID and refresh active-work proof. Renaming a governing document still requires the existing content-bound intent amendment.
 
-Package metadata and documentation links already point to the renamed repository. The local directory name can remain unchanged. The `.github/harness` policy directory, `.harness` workspace records, lock filenames, JSON fields, protocol keys and historical evidence retain their existing contracts.
+Package metadata and documentation links already point to the renamed repository. The local directory name can remain unchanged. The `.ae-project` policy directory, `.harness` workspace records, lock filenames, JSON fields, protocol keys and historical evidence retain their existing contracts.
 
 ## Recover learnings that are still on disk
 

@@ -3,14 +3,14 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { readFileNoFollow } from './fs-safe.mjs';
-import { readReviewRecord, publishReviewRecord, recordHash } from './review.mjs';
+import { readReviewRecord, publishReviewRecord, recordHash, runtimeRecordPath } from './review.mjs';
 import { reviewHash } from './review-preparation.mjs';
 import { withPlanUpdateLock } from './plan-update.mjs';
 import { loadNamedChecks } from './checks.mjs';
 import { consolidateStatus } from './knowledge/consolidate.mjs';
 import { primitivePath, validatePrimitiveContent } from './resource-validation.mjs';
 import { verifiedEpisodeRecurrence } from './resource-recurrence.mjs';
-import { solutionsScanRoots } from './project-layout.mjs';
+import { checkoutRuntimeDir, solutionsScanRoots } from './project-layout.mjs';
 
 const fail = message => Object.assign(new Error(message), { code: 'E_USAGE', exit: 2 });
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -31,12 +31,13 @@ export function resourceCandidates({ workspace, copilotHome, home, dryRun = fals
     if (!entry.observations.has(observation)) entry.observations.set(observation, evidence);
     map.set(key, entry);
   };
-  for (const rel of files(workspace, '.harness/reviews/records')) {
-    const record = readReviewRecord(workspace, rel);
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
+  for (const rel of files(runtimeDir, 'reviews/records')) {
+    const record = readReviewRecord(workspace, rel, { home });
     if (!record) { diagnostics.push({ path: rel, reason: 'unreadable review record' }); continue; }
     const { id, recordedAt, ...value } = record;
     if (record.version !== 2 || id !== reviewHash(value) || path.basename(rel, '.json') !== id) { diagnostics.push({ path: rel, reason: 'unsupported or damaged review identity' }); continue; }
-    const evidence = { source: 'workspace', ...source(workspace, rel), record: id };
+    const evidence = { source: 'runtime', ...source(runtimeDir, rel), record: id };
     const observation = reviewHash(record.scope);
     for (const finding of record.findings || []) {
       observe(exact, `review:${finding.id}`, observation, evidence, { kind: 'review-claim', file: finding.file, title: finding.title, independence: 'unverified' });
@@ -47,12 +48,12 @@ export function resourceCandidates({ workspace, copilotHome, home, dryRun = fals
       related.claims.add(finding.id);
     }
   }
-  for (const rel of files(workspace, '.harness/evidence/history')) {
-    const record = readReviewRecord(workspace, rel);
+  for (const rel of files(runtimeDir, 'evidence/history')) {
+    const record = readReviewRecord(workspace, rel, { home });
     if (!record) { diagnostics.push({ path: rel, reason: 'unreadable verification observation' }); continue; }
     if (digest(JSON.stringify(record)) !== path.basename(rel, '.json')) { diagnostics.push({ path: rel, reason: 'damaged verification observation' }); continue; }
     if (record.outcome === 'repeated-mistake' && !record.repeatEvidence?.length) diagnostics.push({ path: rel, reason: 'legacy repeated-mistake observation has no claim identity' });
-    for (const repeat of record.repeatEvidence || []) observe(exact, `mistake:${repeat.identity}`, reviewHash(record.binding), { source: 'workspace', ...source(workspace, rel), record: path.basename(rel, '.json') }, { kind: 'repeated-mistake', method: repeat.method, applicability: 'heuristic; agent must assess scope' });
+    for (const repeat of record.repeatEvidence || []) observe(exact, `mistake:${repeat.identity}`, reviewHash(record.binding), { source: 'runtime', ...source(runtimeDir, rel), record: path.basename(rel, '.json') }, { kind: 'repeated-mistake', method: repeat.method, applicability: 'heuristic; agent must assess scope' });
   }
   const rows = [...exact.values()].filter(e => e.observations.size >= 2).map(e => ({ identity: e.identity, recurrence: 'exact-recorded-identity', count: e.observations.size, detail: e.detail, evidence: [...e.observations.values()] }));
   const related = [...suspected.values()].filter(e => e.claims.size >= 2).map(e => ({ identity: e.identity, recurrence: 'suspected-semantic', count: e.observations.size, distinctClaims: e.claims.size, detail: e.detail, evidence: [...new Map([...e.observations.values()].map(ref => [ref.path, ref])).values()] }));
@@ -76,9 +77,9 @@ export function resourceCandidates({ workspace, copilotHome, home, dryRun = fals
   const existingChecks = checks ? Object.keys(checks).sort() : [];
   const candidates = [...rows, ...related, ...verified.claimRecurrence].map(e => ({ ...e, id: reviewHash(e), existingChecks, checkRelevance: 'unassessed; agent decides' })).sort((a, b) => a.id.localeCompare(b.id));
   const promotion = consolidateStatus({ workspace, copilotHome, home, withRecheck: false }).promotionCandidates || [];
-  const packet = { schema: 1, verb: 'candidates', status: 'ok', candidates, resourceUseRecurrence: verified.resourceUseRecurrence, recurrenceCoverage: { omitted: verified.omitted, scanned: verified.scanned, assurance: verified.assurance }, globalTagClustering, verifiedUsePromotion: { source: 'consolidate --status', assurance: 'legacy fix/plan declarations; audit passed proof before promotion', candidates: promotion }, existingChecks, diagnostics: [...diagnostics, ...(error ? [{ path: '.github/harness/checks.yaml', reason: error }] : [])], activated: false };
-  const id = reviewHash(packet), packetPath = `.harness/proposals/candidates/${id}.json`;
-  if (!dryRun) publishReviewRecord(workspace, packetPath, packet);
+  const packet = { schema: 1, verb: 'candidates', status: 'ok', candidates, resourceUseRecurrence: verified.resourceUseRecurrence, recurrenceCoverage: { omitted: verified.omitted, scanned: verified.scanned, assurance: verified.assurance }, globalTagClustering, verifiedUsePromotion: { source: 'consolidate --status', assurance: 'legacy fix/plan declarations; audit passed proof before promotion', candidates: promotion }, existingChecks, diagnostics: [...diagnostics, ...(error ? [{ path: '.ae-project/checks.yaml', reason: error }] : [])], activated: false };
+  const id = reviewHash(packet), packetPath = `proposals/candidates/${id}.json`;
+  if (!dryRun) publishReviewRecord(workspace, packetPath, packet, { home });
   const bounded = { ...packet, candidates: candidates.slice(0, 100), resourceUseRecurrence: packet.resourceUseRecurrence.slice(0, 100), globalTagClustering: globalTagClustering.slice(0, 100), diagnostics: packet.diagnostics.slice(0, 100), existingChecks: existingChecks.slice(0, 100), verifiedUsePromotion: { ...packet.verifiedUsePromotion, candidates: promotion.slice(0, 100) }, omitted: { candidates: Math.max(0, candidates.length - 100), resourceUseRecurrence: Math.max(0, packet.resourceUseRecurrence.length - 100), globalTagClustering: Math.max(0, globalTagClustering.length - 100), diagnostics: Math.max(0, packet.diagnostics.length - 100), existingChecks: Math.max(0, existingChecks.length - 100), verifiedUsePromotion: Math.max(0, promotion.length - 100) }, id, packetPath, persisted: !dryRun };
   if (Buffer.byteLength(JSON.stringify(bounded)) > 65536) return { schema: 1, verb: 'candidates', status: 'ok', candidates: [], resourceUseRecurrence: [], recurrenceCoverage: packet.recurrenceCoverage, globalTagClustering: [], diagnostics: [], existingChecks: [], verifiedUsePromotion: { ...packet.verifiedUsePromotion, candidates: [] }, activated: false, omitted: { candidates: candidates.length, resourceUseRecurrence: packet.resourceUseRecurrence.length, globalTagClustering: globalTagClustering.length, diagnostics: packet.diagnostics.length, existingChecks: existingChecks.length, verifiedUsePromotion: promotion.length }, id, packetPath, persisted: !dryRun, detail: 'Rows exceed 64 KiB; retrieve the frozen packet by packetPath' };
   return bounded;
@@ -101,27 +102,31 @@ export function proposeResource({ workspace, copilotHome, home, input, dryRun = 
   });
   if (input.candidate) {
     if (!/^[a-f0-9]{64}$/.test(input.candidatePacket || '')) throw fail('Candidate requires a frozen candidate packet');
-    const packet = readReviewRecord(workspace, `.harness/proposals/candidates/${input.candidatePacket}.json`);
+    const packet = readReviewRecord(workspace, `proposals/candidates/${input.candidatePacket}.json`, { home });
     if (!packet || reviewHash(packet) !== input.candidatePacket) throw fail('Candidate packet is absent or damaged');
     const candidate = [...packet.candidates, ...packet.globalTagClustering, ...(packet.resourceUseRecurrence || [])].find(e => e.id === input.candidate);
     if (!candidate) throw fail('Candidate identity is absent from the packet');
     evidence.push(...candidate.evidence);
   }
   for (const ref of evidence) {
-    const root = ref.source === 'copilot' ? copilotHome : ref.source === 'user' ? solutionsScanRoots(workspace, { home }).find(root => root.kind === 'user' && root.base === ref.base)?.base : workspace;
+    const root = ref.source === 'copilot' ? copilotHome
+      : ref.source === 'user' ? solutionsScanRoots(workspace, { home }).find(root => root.kind === 'user' && root.base === ref.base)?.base
+      : ref.source === 'runtime' ? checkoutRuntimeDir(workspace, { home })
+      : workspace;
     if (!root) throw fail('Proposal episode source no longer belongs to the selected project store');
     if (source(root, ref.path)?.sha256 !== ref.sha256) throw fail('Proposal evidence changed; prepare again');
   }
   const value = { version: 1, input, evidence, activated: false, approvalPolicy: 'skills/references/human-approval-policy.md' }, id = reviewHash(value);
-  const key = reviewHash(input.operation), proposalPath = `.harness/proposals/resources/${key}.json`;
+  const key = reviewHash(input.operation), proposalPath = `proposals/resources/${key}.json`;
+  const proposalFull = runtimeRecordPath(workspace, proposalPath, { home });
   const perform = () => {
-    const previous = readReviewRecord(workspace, proposalPath);
-    if (!previous && fs.existsSync(path.join(workspace, proposalPath))) throw fail('Proposal receipt is unreadable; preserve it and inspect before retrying');
+    const previous = readReviewRecord(workspace, proposalPath, { home });
+    if (!previous && fs.existsSync(proposalFull)) throw fail('Proposal receipt is unreadable; preserve it and inspect before retrying');
     if (previous && (previous.id !== id || reviewHash(previous.value) !== previous.id)) throw fail('Proposal operation conflicts with another decision or a damaged receipt');
-    if (!dryRun && !previous) publishReviewRecord(workspace, proposalPath, { id, value });
+    if (!dryRun && !previous) publishReviewRecord(workspace, proposalPath, { id, value }, { home });
     return { schema: 1, verb: 'propose', status: 'ok', id, proposalPath, activated: false, replayed: Boolean(previous), persisted: !dryRun };
   };
   if (dryRun) return perform();
-  publishReviewRecord(workspace, '.harness/proposals/resources/.ready.json', { version: 1 });
-  return withPlanUpdateLock(path.join(workspace, proposalPath), perform);
+  publishReviewRecord(workspace, 'proposals/resources/.ready.json', { version: 1 }, { home });
+  return withPlanUpdateLock(proposalFull, perform);
 }

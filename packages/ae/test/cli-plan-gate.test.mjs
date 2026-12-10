@@ -11,9 +11,8 @@ import { CONTEXT_PACK_MAX_BYTES, buildContextPack } from '../lib/context-pack.mj
 import { extractGoalFromPlan } from '../lib/plan-goal.mjs';
 import { loadPlan } from '../lib/plan-parse.mjs';
 import { createEvidenceBinding, readEvidence, validateEvidence, writeEvidence } from '../lib/evidence.mjs';
-import { ensureHarnessDir } from '../lib/session.mjs';
+import { ensureHarnessDir, sessionPath } from '../lib/session.mjs';
 import { installGlobalHarnessShim, globalHarnessShimPath, INSTALL_FIX_HINT } from '../lib/global-bin.mjs';
-import { harnessRunnerSource, RUNNER_VERSION, writeHarnessRunner } from '../lib/resolve-harness-bin.mjs';
 import { installHarnessBin } from '../lib/install-harness-bin.mjs';
 import { recordSkillUsage } from '../lib/telemetry.mjs';
 import { mergeVSCodeSettings, parseVSCodeSettings } from '../lib/vscode-settings.mjs';
@@ -23,7 +22,8 @@ import { listCommands } from '../lib/registry.mjs';
 import { HELP_COMMAND_ORDER } from '../bin/ae.mjs';
 import YAML from 'yaml';
 import { approveProject } from '../lib/trust.mjs';
-import { tempDir, runHarness, writePlan, packageRoot, binPath } from './helpers/index.mjs';
+import { tempDir, runHarness, writePlan, packageRoot, binPath, cliHarnessHome } from './helpers/index.mjs';
+import { eventPath } from '../lib/events.mjs';
 import {
   writeKnowledgeSolution,
   runIndex,
@@ -40,7 +40,7 @@ import {
 } from './helpers/cli-fixtures.mjs';
 
 function readEvents(workspace) {
-  const eventsPath = path.join(workspace, '.harness', 'events.jsonl');
+  const eventsPath = eventPath(workspace, { home: cliHarnessHome() });
   if (!fs.existsSync(eventsPath)) return [];
   return fs
     .readFileSync(eventsPath, 'utf8')
@@ -84,7 +84,7 @@ test('validate-plan reports malformed YAML frontmatter as a schema failure', () 
 
 test('gate rejects malformed policy files and invalid enforcement overrides', () => {
   const workspace = tempDir('harness-workspace-');
-  const configDir = path.join(workspace, '.github', 'harness');
+  const configDir = path.join(workspace, '.ae-project');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(path.join(configDir, 'policy.yaml'), 'version: 1\nenforcement: [unterminated\n', 'utf8');
 
@@ -123,19 +123,17 @@ test('harness artifact paths do not collide for same-named plans in different di
   assert.equal(readEvidence(workspace, 'docs/plans/team-b/change.md')?.outcome, 'failed');
 });
 
-test('harness gitignore matching uses complete lines and preserves missing newline boundaries', () => {
+test('ensureHarnessDir prepares external checkout runtime state without touching legacy .harness/.gitignore', () => {
   const workspace = tempDir('harness-workspace-');
-  const harnessDir = path.join(workspace, '.harness');
-  fs.mkdirSync(harnessDir, { recursive: true });
-  fs.writeFileSync(path.join(harnessDir, '.gitignore'), '# evidence/ is documented here\ncontext-pack.md', 'utf8');
+  const legacyDir = path.join(workspace, '.harness');
+  fs.mkdirSync(legacyDir, { recursive: true });
+  const before = '# evidence/ is documented here\ncontext-pack.md';
+  fs.writeFileSync(path.join(legacyDir, '.gitignore'), before, 'utf8');
 
-  ensureHarnessDir(workspace, false);
-
-  const lines = fs.readFileSync(path.join(harnessDir, '.gitignore'), 'utf8').split(/\r?\n/);
-  assert.ok(lines.includes('context-pack.md'));
-  assert.ok(lines.includes('events.jsonl'));
-  assert.ok(lines.includes('evidence/'));
-  assert.ok(lines.includes('session.json'));
+  const dir = ensureHarnessDir(workspace, false, { home: cliHarnessHome() });
+  assert.ok(dir);
+  assert.equal(fs.existsSync(dir), true);
+  assert.equal(fs.readFileSync(path.join(legacyDir, '.gitignore'), 'utf8'), before);
 });
 
 test('gate rejects unsupported phases instead of bypassing lifecycle checks', () => {
@@ -470,8 +468,9 @@ test('gate honors an explicit plan instead of stale session state', () => {
   const workspace = tempDir('harness-workspace-');
   const first = writeVersionedPlan(workspace, { name: 'first-plan.md' });
   const second = writeVersionedPlan(workspace, { name: 'second-plan.md' });
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, '.harness', 'session.json'), JSON.stringify({ activePlan: first }));
+  const sPath = sessionPath(workspace, { home: cliHarnessHome() });
+  fs.mkdirSync(path.dirname(sPath), { recursive: true });
+  fs.writeFileSync(sPath, JSON.stringify({ activePlan: first }));
 
   const result = runHarness(['gate', '--plan', second, '--workspace', workspace, '--json']);
 
@@ -487,8 +486,9 @@ test('automatic plan selection ignores terminal session state', () => {
   fs.writeFileSync(stalePath, fs.readFileSync(stalePath, 'utf8').replace('status: in-progress', 'status: done'), 'utf8');
   const activePath = path.join(workspace, active);
   fs.writeFileSync(activePath, fs.readFileSync(activePath, 'utf8').replace('status: in-progress', 'status: review'), 'utf8');
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, '.harness', 'session.json'), JSON.stringify({ activePlan: stale }), 'utf8');
+  const sPath = sessionPath(workspace, { home: cliHarnessHome() });
+  fs.mkdirSync(path.dirname(sPath), { recursive: true });
+  fs.writeFileSync(sPath, JSON.stringify({ activePlan: stale }), 'utf8');
 
   const result = runHarness(['validate-plan', '--workspace', workspace, '--json']);
 

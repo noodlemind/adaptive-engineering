@@ -32,6 +32,11 @@ export function projectStoreDir(workspace, options) {
   return layout.projectStoreDir(workspace, options);
 }
 
+export function checkoutRuntimeDir(workspace, options) {
+  if (!layout) throw new Error('AE project-layout authority is unavailable; upgrade AE');
+  return layout.checkoutRuntimeDir(workspace, options);
+}
+
 function isDirectory(full) {
   try {
     return fs.statSync(full).isDirectory();

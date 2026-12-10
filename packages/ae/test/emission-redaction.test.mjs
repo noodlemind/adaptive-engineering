@@ -207,9 +207,10 @@ test('P1: report --sync repersists each row through the redactor into the global
   const { syncWorkspaceEvents } = await import('../lib/telemetry-store.mjs');
   const workspace = tempDir('emit-redact-sync-ws-');
   const home = tempDir('emit-redact-sync-home-');
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
+  const evFile = eventPath(workspace, { home });
+  fs.mkdirSync(path.dirname(evFile), { recursive: true });
   fs.writeFileSync(
-    eventPath(workspace),
+    evFile,
     JSON.stringify({ id: 'e1', type: 'orient', host: KV_SECRET, agent: GHP_SECRET }) + '\n',
     'utf8'
   );

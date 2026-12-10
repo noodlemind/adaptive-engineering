@@ -7,8 +7,9 @@ import { bucketDirFor, readBucketMeta, listBuckets, bucketAncestryOk, isSafeBuck
 import { deriveGitContext, isDetachedKey } from '../git-context.mjs';
 import { writeFileContained } from '../fs-safe.mjs';
 import { readLearningFile } from './store-io.mjs';
+import { ensureCheckoutRuntimeDir } from '../project-layout.mjs';
 
-export const PROMOTE_OPS_REL = path.join('.harness', 'promote-ops.json');
+export const PROMOTE_OPS_REL = 'promote-ops.json';
 
 export function promotionDigest(ops) {
   return crypto.createHash('sha256').update(JSON.stringify(ops)).digest('hex');
@@ -148,7 +149,9 @@ export function buildPromotionOps({ workspace, home, branchKey = null, ids = nul
     promotion: { branchKey: key, meta: bucketMeta, digest: promotionDigest(chunk) },
     ops: chunk,
   };
-    const written = writeFileContained(workspace, PROMOTE_OPS_REL, JSON.stringify(opset, null, 2) + '\n');
+  const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home });
+  const written = runtimeDir && writeFileContained(runtimeDir, PROMOTE_OPS_REL, JSON.stringify(opset, null, 2) + '\n');
+  const opsPath = path.join(runtimeDir || workspace, PROMOTE_OPS_REL);
   if (!written) {
     return {
       pass: false,
@@ -157,19 +160,19 @@ export function buildPromotionOps({ workspace, home, branchKey = null, ids = nul
       ops: 0,
       remaining: 0,
       skipped,
-      blockedReason: `refused to write ${PROMOTE_OPS_REL} — a symlinked path component would place it outside the workspace`,
+      blockedReason: `refused to write ${opsPath} — a symlinked path component would place it outside the runtime store`,
     };
   }
-  log(`wrote ${PROMOTE_OPS_REL} (${chunk.length} op(s), ${remaining} remaining)`);
+  log(`wrote ${opsPath} (${chunk.length} op(s), ${remaining} remaining)`);
   return {
     pass: true,
     exitCode: 0,
-    opsPath: PROMOTE_OPS_REL,
+    opsPath,
     ops: chunk.length,
     remaining,
     skipped,
     bucketKey: key,
     blockedReason: null,
-    nextTools: [`ae consolidate --apply --ops ${PROMOTE_OPS_REL}`],
+    nextTools: [`ae consolidate --apply --ops ${opsPath}`],
   };
 }

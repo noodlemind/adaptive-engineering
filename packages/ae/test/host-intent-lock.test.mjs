@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { tempDir } from './helpers/temp.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { inspectHostIntent, observeHostIntent, publishObservedIntent, validateObservedIntent } from '../lib/host-intent.mjs';
 
 function fixture(t) {
@@ -15,7 +16,7 @@ function fixture(t) {
   const input = { action: 'progress', observedIntent: { id: first.id, disposition: 'unchanged', rationale: 'Current scope covers this request.' } };
   const captured = validateObservedIntent({ ...options, input });
   publishObservedIntent({ ...options, captured, input, beforeRevision: 'a'.repeat(64), afterRevision: 'b'.repeat(64), operationId: 'accept-original' });
-  const lock = path.join(workspace, '.harness', 'intent-observations', 'locks', first.sessionHash);
+  const lock = path.join(checkoutRuntimeDir(workspace), 'intent-observations', 'locks', first.sessionHash);
   return { ...options, lock };
 }
 

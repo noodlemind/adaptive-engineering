@@ -171,7 +171,7 @@ function migrateItem({ workspace, kind, fromRel, destRoot, destRel, dryRun }) {
 }
 
 function rewriteSessionPlanPaths(workspace, moved, dryRun, home) {
-  const session = readSession(workspace);
+  const session = readSession(workspace, { home });
   if (!session) return false;
   const movedFrom = new Set(
     (moved || []).filter((item) => item.kind === 'plans' || item.kind === 'session-plans').map((item) => posixRel(item.from))
@@ -187,7 +187,7 @@ function rewriteSessionPlanPaths(workspace, moved, dryRun, home) {
     next[key] = path.join(projectStoreDir(workspace, { home }), 'plans', path.posix.basename(n));
     changed = true;
   }
-  if (changed && !dryRun) writeSession(workspace, next, false);
+  if (changed && !dryRun) writeSession(workspace, next, false, { home });
   return changed;
 }
 
@@ -249,7 +249,7 @@ export function leftoverWorkspaceArtifacts(workspace, { home } = {}) {
 }
 
 export function runMigrateLayout({ workspace, dryRun = false, log = () => {}, home } = {}) {
-  ensureHarnessDir(workspace, dryRun);
+  ensureHarnessDir(workspace, dryRun, { home });
   const inspected = inspectLayout(workspace, { home });
   const moved = [];
   const kept = [];

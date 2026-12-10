@@ -40,9 +40,5 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Intent lock](./intent-lock.md), named check `verify-intent-lock`, covers spec discovery, accepted hashes, changed/missing-source rejection, frozen selections, and explicit amendments.
 - [Issue worktree](./issue-worktree.md) covers isolation from the default-branch checkout and `ae worktree --slug`.
 - [Prepare](./prepare.md) covers starter spec and ADR files, orient discovery, skip-on-edit, and gitignored `docs/`.
-- [Journey performance](./performance.md) covers a disposable domain, linked analysis views, stale measurements and scoped authoring/review context through `verify-performance`.
-- [Installed release](./installed-release.md) covers a packed fresh installation, predecessor upgrade, matching hydrated runtime and corpus, and completed bounded experiment delivery.
-- [Self-contained diagrams](./diagrams.md), named check `adaptive-diagram-tests`, covers authored views, import and flow projections, source freshness, native tool admission, and offline renderer installation.
-- [Formal models](./formal-models.md), named check `verify-formal-flows`, covers committed-default-branch preparation, authored map publication, relevant bounded orientation, freshness, obsolete-candidate rejection, and explicit maintenance. It needs ordinary Node/Git readiness; deeper checking is opt-in.
+- [Installed release](./installed-release.md) covers a packed fresh installation, matching hydrated runtime and corpus, and a completed delivery lifecycle.
 - [Workflow invariants](./workflow-invariants.md), named checks `verify-workflow-invariants` and `verify-workflow-invariants-negative`, cover actual mutation/recovery/completion authority and deliberate-break detection in an owned package copy. They do not require TLC.
-- The [delivery-evidence model](../formal/delivery-evidence/SKILL.md), named check `verify-formal-delivery`, checks every path through a Mermaid state diagram of the delivery workflow. It needs only Node and describes the intended workflow; the workflow-invariant checks confirm the code follows it.

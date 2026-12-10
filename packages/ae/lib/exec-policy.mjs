@@ -28,8 +28,16 @@ export const BASE_ENV_ALLOWLIST = Object.freeze([
 
 export const NEVER_ALLOWED = Object.freeze([
   'LD_PRELOAD',
+  'LD_AUDIT',
+  'LD_LIBRARY_PATH',
   'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
   'NODE_OPTIONS',
+  'BASH_ENV',
+  'ENV',
+  'GIT_SSH_COMMAND',
+  'PYTHONSTARTUP',
+  'JAVA_TOOL_OPTIONS',
 ]);
 
 function usageError(message, hint) {

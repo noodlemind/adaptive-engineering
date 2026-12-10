@@ -2,7 +2,7 @@ import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveIndexDir } from './recall-config.mjs';
-import { structuralIndexDir, readStructuralIndex, structuralIndexIsCurrent } from './repo-map/structural-index.mjs';
+import { structuralIndexDir, readStructuralIndex, readStructuralSnapshot, structuralIndexIsCurrent, STRUCTURAL_INDEX_VERSION } from './repo-map/structural-index.mjs';
 import { POSTINGS_INDEX_VERSION, loadPostingsIndex } from './postings-index.mjs';
 import { structuralCurrentness } from './repo-map/working-sources.mjs';
 import { loadManifest } from './recall-rank.mjs';
@@ -142,7 +142,27 @@ export function knowledgeIndexStatus({ workspace, copilotHome, home }) {
  * Built by `ae index --structural`.
  */
 export function structuralIndexStatus(workspace, { home } = {}) {
-  const index = readStructuralIndex(workspace, { home });
+  const rawSnapshot = readStructuralSnapshot(workspace, { home });
+  const index = rawSnapshot?.meta && Number.isFinite(rawSnapshot.meta.version) && rawSnapshot.meta.version <= STRUCTURAL_INDEX_VERSION ? rawSnapshot : null;
+  const unreadable = Array.isArray(rawSnapshot?.unreadable) ? rawSnapshot.unreadable.filter(Boolean) : [];
+  if (unreadable.length) {
+    const meta = rawSnapshot?.meta || {};
+    return {
+      plane: 'structural',
+      indexed: true,
+      filesIndexed: Number.isFinite(meta.filesIndexed) ? meta.filesIndexed : null,
+      tier: meta.extractorTier || null,
+      updated: meta.updated || meta.builtAt || null,
+      indexedHead: meta.sha || meta.headSha || meta.baseSha || null,
+      currentHead: git(workspace, ['rev-parse', 'HEAD']),
+      commitsSince: null,
+      filesChanged: null,
+      stale: true,
+      unreadable,
+      recommendation: `code symbol index unreadable (${unreadable.join('; ')}) — run \`ae index --structural\``,
+      next: 'ae index --structural',
+    };
+  }
   if (!index?.meta) {
     return {
       plane: 'structural',
@@ -161,24 +181,6 @@ export function structuralIndexStatus(workspace, { home } = {}) {
   }
 
   const meta = index.meta;
-  const unreadable = Array.isArray(index.unreadable) ? index.unreadable.filter(Boolean) : [];
-  if (unreadable.length) {
-    return {
-      plane: 'structural',
-      indexed: true,
-      filesIndexed: Number.isFinite(meta.filesIndexed) ? meta.filesIndexed : null,
-      tier: meta.extractorTier || null,
-      updated: meta.updated || meta.builtAt || null,
-      indexedHead: meta.sha || meta.headSha || meta.baseSha || null,
-      currentHead: git(workspace, ['rev-parse', 'HEAD']),
-      commitsSince: null,
-      filesChanged: null,
-      stale: true,
-      unreadable,
-      recommendation: `code symbol index unreadable (${unreadable.join('; ')}) — run \`ae index --structural\``,
-      next: 'ae index --structural',
-    };
-  }
 
   const indexedHead = meta.sha || meta.headSha || meta.baseSha || null;
   const { head, commitsSince, filesChanged } = driftFromHead(workspace, indexedHead);

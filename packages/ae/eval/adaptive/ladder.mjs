@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkoutRuntimeDir } from '../../lib/project-layout.mjs';
 import {
   createFixture,
   exists,
@@ -109,6 +110,8 @@ function arm(fx, files = ['src/example.js']) {
   assert(body.checkReadiness.behavioralChecks.includes('unit-tests'), 'ready checks omitted the configured behavioral check', body.checkReadiness);
   assert(exists(fx, '.harness/repo-map.md') === false, 'orient --read wrote a repo map');
   assert(exists(fx, '.harness/context-pack.md') === false, 'orient --read wrote a context pack');
+  assert(!fs.existsSync(path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), 'repo-map.md')), 'orient --read wrote a repo map to runtimeDir');
+  assert(!fs.existsSync(path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), 'context-pack.md')), 'orient --read wrote a context pack to runtimeDir');
   return body;
 }
 
@@ -117,7 +120,8 @@ function verify(fx, plan) {
 }
 
 function recordNoLearning(fx, plan, operation) {
-  const file = path.join(fx.workspace, '.harness/no-learning.json');
+  const file = path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), 'no-learning.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ operation, decision: 'no-learning', rationale: 'Disposable ladder unit has no durable product lesson.' }));
   expectExit(harness(fx, ['compound', '--plan', plan, '--learning-decision', file, '--json']), 0, 'record no-learning decision');
 }
@@ -208,7 +212,7 @@ const RUNGS = [
     run(fx) {
       writeChecks(fx, passingChecks());
       expectExit(harness(fx, ['trust', 'approve']), 0, 'trust approve');
-      fs.appendFileSync(path.join(fx.workspace, '.github', 'harness', 'checks.yaml'), '\n# edited after approval\n');
+      fs.appendFileSync(path.join(fx.workspace, '.ae-project', 'checks.yaml'), '\n# edited after approval\n');
       const status = trustState(fx);
       assert(status.state === 'stale' && status.trusted === false, 'edited pin did not go stale', status);
       const denied = harness(fx, ['checks', 'run', 'unit-tests']);
@@ -273,6 +277,8 @@ const RUNGS = [
       assert(readSession(fx) === null, 'cold read wrote a session', readSession(fx));
       assert(exists(fx, '.harness/repo-map.md') === false, 'cold read wrote a repo map');
       assert(exists(fx, '.harness/context-pack.md') === false, 'cold read wrote a context pack');
+      assert(!fs.existsSync(path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), 'repo-map.md')), 'cold read wrote a repo map to runtimeDir');
+      assert(!fs.existsSync(path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), 'context-pack.md')), 'cold read wrote a context pack to runtimeDir');
       return { keys: SLICE_KEYS };
     },
   },
@@ -280,8 +286,9 @@ const RUNGS = [
     id: 'orient-read-stores',
     ladder: 'orient',
     run(fx) {
-      fs.mkdirSync(path.join(fx.workspace, '.harness'), { recursive: true });
-      fs.writeFileSync(path.join(fx.workspace, '.harness', 'session.json'), `${JSON.stringify({ version: 1, activePlan: 'docs/plans/keep.md' })}\n`);
+      const keepSessionPath = path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), 'session.json');
+      fs.mkdirSync(path.dirname(keepSessionPath), { recursive: true });
+      fs.writeFileSync(keepSessionPath, `${JSON.stringify({ version: 1, activePlan: 'docs/plans/keep.md' })}\n`);
       const body = expectExit(harness(fx, [
         'orient', '--read', '--query', 'compile the weekly report', '--file', 'src/example.js',
       ]), 0, 'ranked orient --read');
@@ -293,6 +300,8 @@ const RUNGS = [
       assert(session.activePlan === 'docs/plans/keep.md', 'orient --read dropped the active plan', session);
       assert(exists(fx, '.harness/repo-map.md') === false, 'ranked read wrote a repo map');
       assert(exists(fx, '.harness/context-pack.md') === false, 'ranked read wrote a context pack');
+      assert(!fs.existsSync(path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), 'repo-map.md')), 'ranked read wrote a repo map to runtimeDir');
+      assert(!fs.existsSync(path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), 'context-pack.md')), 'ranked read wrote a context pack to runtimeDir');
       return { lastQuery: session.lastQuery, files: session.files };
     },
   },
@@ -395,7 +404,7 @@ const RUNGS = [
       const plan = prepare(fx);
       const body = expectExit(verify(fx, plan), 0, 'verify');
       assert(body.outcome === 'passed', 'clean verify did not pass', body);
-      const evidence = JSON.parse(fs.readFileSync(path.join(fx.workspace, body.evidencePath), 'utf8'));
+      const evidence = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(fx.workspace, { home: fx.harnessHome }), body.evidencePath), 'utf8'));
       const current = head(fx);
       assert(evidence.version === 5, 'evidence version is not 5', evidence);
       assert(evidence.binding?.head === current, 'evidence head does not match git HEAD', { bound: evidence.binding?.head, current });

@@ -545,6 +545,9 @@ export function makeStructuralExtract({ parseForLanguage, counters = { parseFail
   return { extract, counters };
 }
 
+const runtimeCache = new Map();
+const languageCache = new Map();
+
 export async function createTreesitterExtract({ grammarRoots, lockPath, loaderPath } = {}) {
   const counters = { parseFailures: 0, parsed: 0, errorFiles: 0 };
   const lexicalOnly = (reason, integrityFailures = []) => ({
@@ -591,11 +594,17 @@ export async function createTreesitterExtract({ grammarRoots, lockPath, loaderPa
     return lexicalOnly('runtime integrity mismatch', [failure]);
   }
 
+  const rtKey = `${lock.runtime.loader.sha256}:${lock.runtime.sha256}`;
   let Parser;
   let Language;
   try {
-    ({ Parser, Language } = await import(pathToFileURL(loaderFull).href));
-    await Parser.init({ wasmBinary: runtimeBytes });
+    if (runtimeCache.has(rtKey)) {
+      ({ Parser, Language } = runtimeCache.get(rtKey));
+    } else {
+      ({ Parser, Language } = await import(pathToFileURL(loaderFull).href));
+      await Parser.init({ wasmBinary: runtimeBytes });
+      runtimeCache.set(rtKey, { Parser, Language });
+    }
   } catch {
     return lexicalOnly('web-tree-sitter init failed');
   }
@@ -621,7 +630,13 @@ export async function createTreesitterExtract({ grammarRoots, lockPath, loaderPa
       continue; // loud lexical fallback for this grammar — recorded, surfaced by doctor S1
     }
     try {
-      languages.set(language, await Language.load(bytes));
+      const langKey = `${rtKey}:${spec.sha256}`;
+      let loaded = languageCache.get(langKey);
+      if (!loaded) {
+        loaded = await Language.load(bytes);
+        languageCache.set(langKey, loaded);
+      }
+      languages.set(language, loaded);
       grammarVersions[language] = spec.version;
     } catch {
       integrityFailures.push({ language, file: spec.file, reason: 'wasm failed to instantiate' });

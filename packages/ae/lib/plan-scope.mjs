@@ -1,6 +1,6 @@
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import fs from 'node:fs';
-import { planRecordRoot } from './domain-context.mjs';
+import { planRecordRoot } from './plan-authority.mjs';
 import path from 'node:path';
 import { readGitArgs, gitMetadataEnvironment } from '../corpus/hooks/lib/product-diff.mjs';
 import { parseImpactedText } from '../corpus/hooks/lib/impacted-files.mjs';

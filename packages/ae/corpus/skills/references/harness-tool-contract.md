@@ -32,7 +32,7 @@ Installed to `~/.copilot/bin/ae` on every `ae install`. Add to PATH with `ae ins
 | Checkout | `npm install -g ./packages/ae` from the repository root, then `ae install` |
 | Local clone | `node packages/ae/bin/ae.mjs install --configure-path` |
 
-**Per-repo bootstrap:** `ae init-repo` creates private project configuration in the external AE project store and `.harness/run.mjs` (delegates to the selected installation + sets `--workspace`). `ae init-repo --shared` explicitly publishes team configuration under `.github/harness/`. Review its returned commit inventory before locking product work. Existing shared configuration stays selected; user approval remains private.
+**Per-repo bootstrap:** `ae init-repo` creates private project configuration in the external AE project store (`ae init-repo --trust` also approves trust for the initialized policy and checks in the same step). `ae init-repo --shared` explicitly publishes team configuration under `.ae-project/`. Review its returned commit inventory before locking product work. Existing shared configuration stays selected; user approval remains private.
 
 - Select a deliberately installed AE version and inspect `ae --version`. The global runner does not enforce a product dependency pin or read `.harness-version`.
 - If `ae` is not on `PATH`, install from a checkout of this repository with `npm install -g ./packages/ae` at the repository root, then `ae install --configure-path`. The package is not on the npm registry.

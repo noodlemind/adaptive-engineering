@@ -2,7 +2,6 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { authorizeFixtureChecks, memoryAgentArgs, runAgentProcess, resolveStudyOutput, runStudy, runnableArms } from './study.mjs';
-import { PROVIDERS } from '../../lib/provider.mjs';
 
 const args = process.argv.slice(2);
 const options = {};
@@ -19,12 +18,7 @@ if (!options.out) throw new Error('--out <new-external-directory> is required');
 if (options.repeats !== undefined && !/^[1-9][0-9]*$/.test(options.repeats)) throw new Error('--repeats must be a positive decimal integer');
 const checkout = path.resolve(import.meta.dirname, '../../../..');
 const out = resolveStudyOutput({ checkout, output: options.out });
-if (options.live && (!Object.hasOwn(PROVIDERS, options.provider) || !options.model)) throw new Error('live runs require an explicit provider and model; no fallback is selected');
-if (options.live && options.model.trim().toLowerCase() === 'auto') {
-  if (!options.allowAuto) throw new Error('Auto diagnostics require explicit --allow-auto; results cannot qualify promotion');
-  if (options.provider !== 'github-copilot') throw new Error('--allow-auto supports native GitHub Copilot Auto only');
-  options.model = 'auto';
-}
+if (options.live) throw new Error('live agent-provider runs were removed in v1.0.0');
 const split = options.split || 'all';
 if (!['all', 'development', 'held-out'].includes(split)) throw new Error('split must be all, development or held-out');
 const bin = path.resolve(import.meta.dirname, '../../bin/ae.mjs');

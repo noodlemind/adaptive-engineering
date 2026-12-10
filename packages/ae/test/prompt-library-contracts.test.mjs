@@ -177,7 +177,7 @@ test('named checks execute argv from checks.yaml, not plan text', () => {
   assert.match(verify, /runNamedCheck/, 'verify runs named checks, not plan command strings');
   assert.doesNotMatch(verify, /verification_commands/, 'verify must not read plan command strings');
   const checks = read('packages/ae/lib/checks.mjs');
-  assert.match(checks, /CHECKS_REL = '\.github\/harness\/checks\.yaml'/, 'named checks live in checks.yaml');
+  assert.match(checks, /CHECKS_REL = '\.ae-project\/checks\.yaml'/, 'named checks live in checks.yaml');
   const runner = read('packages/ae/lib/runner.mjs');
   assert.match(runner, /shell:\s*false/, 'named checks must not run through a shell');
 });
@@ -202,7 +202,7 @@ test('engineer agent is frozen, thin, and leaves the delivery checklist to the h
   assert.match(engineer, /Compound before completion\/cleanup/);
   assert.match(engineer, /after commit\/merge revalidate final HEAD/);
   assert.match(engineer, /adaptive-lifecycle\.md/);
-  assert.match(engineer, /source-linked visual tour/);
+  assert.match(engineer, /Give current AE proof\./);
   assert.match(engineer, /architect\/SKILL\.md/);
   assert.match(engineer, /do not edit the CLI's state store in the editor/i);
 
@@ -219,7 +219,8 @@ test('engineer recovers blocked mutations, routes primitives, and exposes findin
 
   assert.match(engineer, /Requested file changes enter Deliver before editing/i);
   assert.match(engineer, /blocked[\s\S]*ensure-plan[\s\S]*start decision[\s\S]*implement gate before editing/i);
-  assert.match(engineer, /skill, agent, instruction, prompt, check, reference, or solution[\s\S]{0,100}create-primitive/i);
+  assert.match(engineer, /AE harness primitives \(skills, agents, instructions, or review checks\)[\s\S]{0,120}create-primitive/i);
+  assert.match(engineer, /never load it for ordinary lookups or product code/i);
   assert.match(engineer, /skills\/create-primitive\/SKILL\.md[\s\S]{0,180}not activation/i);
   assert.match(engineer, /host read tool[\s\S]{0,220}not activation/i);
   assert.doesNotMatch(engineer, /ae get --reference skills\/create-primitive\/SKILL\.md/);
@@ -664,7 +665,7 @@ test('hooks and CI enforce explicit plans and passed verification evidence', () 
   assert.match(workflow, /private plans/i);
   assert.match(workflow, /persist-credentials: false/);
 
-  const policy = YAML.parse(read('.github/harness/policy.yaml'));
+  const policy = YAML.parse(read('.ae-project/policy.yaml'));
   assert.equal(policy.version, 1);
   assert.ok(['observe', 'warn', 'enforce'].includes(policy.enforcement));
   assert.ok(Array.isArray(policy.exemptions));
@@ -1006,7 +1007,7 @@ test('review fixes preserve thin wrappers, complete skill metadata, and CI pinni
   assert.match(workflow, /sha256sum --check/i);
   assert.doesNotMatch(workflow, /pull_request:|pull_request_target:/);
 
-  const checks = YAML.parse(read('.github/harness/checks.yaml'));
+  const checks = YAML.parse(read('.ae-project/checks.yaml'));
   assert.match(checks.checks['prompt-contracts'].command.join(' '), /prompt-library-contracts\.test\.mjs/);
   assert.equal(checks.checks['build-assets'], undefined);
   assert.equal(exists('scripts/build-harness-assets.mjs'), false);

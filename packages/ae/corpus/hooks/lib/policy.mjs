@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { nodeAuthority } from './authority-bin.mjs';
 import { PROOF_AUTHORITY_TIMEOUT_MS } from './proof-authority.mjs';
@@ -71,9 +72,10 @@ export function inspectProjectTrust(workspace) {
     return unavailable('The installed AE runtime returned incompatible trust status. Inspect the installed runtime version before retrying.');
   }
   const { binding } = status;
+  const projectId = createHash('sha256').update(checkout).digest('hex').slice(0, 16);
   if (status.project !== checkout || binding.workspace !== checkout || binding.home !== home
     || binding.copilotHome !== path.resolve(process.env.COPILOT_HOME) || binding.store !== status.store
-    || binding.store !== path.join(home, 'trust.yaml')) {
+    || binding.store !== path.join(home, 'trust-index', `${projectId}.yaml`)) {
     return unavailable('The trust result belongs to a different checkout or AE installation. Reconcile the host checkout, AE home, Copilot home, and trust store before retrying.');
   }
   if (status.trusted) return { trusted: true };

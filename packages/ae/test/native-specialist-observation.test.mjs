@@ -11,6 +11,7 @@ import { prepareDecision, observeDecisionInvocation, recordDecision, guardDecisi
 import { configureDiscovery, discoveryPolicy, resolveCapability } from '../lib/capability-catalog.mjs';
 import { runHostSetup } from '../lib/hosts/setup.mjs';
 import { createHostResource } from '../lib/hosts/personal-resource.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const hash = text => `sha256-${createHash('sha256').update(text).digest('hex')}`;
 const packageRoot = path.resolve(import.meta.dirname, '..');
@@ -144,8 +145,8 @@ test('a real consumed decision receipt allows first native use and transitions o
 test('configured native hooks retain actual session identity while preserving active plan and old activation provenance', t => {
   const f = fixture(t), { workspace, home, copilotHome } = f.options;
   configureDiscovery({ workspace, home, copilotHome, input: { schema: 1, roots: [{ path: copilotHome, kind: 'config', included: true }], ongoing: true, grants: { decision: false } } });
-  fs.mkdirSync(path.join(workspace, '.harness'));
-  const sessionFile = path.join(workspace, '.harness/session.json');
+  const sessionFile = sessionPath(workspace, { home });
+  fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
   const previous = { sessionId: 'old-session', activePlan: 'docs/plans/accepted.md', activatedSkills: { conventions: { sessionId: 'old-session', complete: true } } };
   fs.writeFileSync(sessionFile, JSON.stringify(previous));
   const env = { ...process.env, AE_HOME: home, HARNESS_HOME: home, AE_BIN: path.join(packageRoot, 'bin/ae.mjs'), HARNESS_BIN: path.join(packageRoot, 'bin/ae.mjs'), COPILOT_HOME: copilotHome };

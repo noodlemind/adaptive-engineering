@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { buildStructuralIndex, readStructuralIndex } from '../lib/repo-map/structural-index.mjs';
@@ -62,7 +63,12 @@ test('selected generation validates its own table hashes and never falls back to
   const first = await buildStructuralIndex(f);
   f.write('a.mjs', "import { c } from './c.mjs';\n");
   await buildStructuralIndex(f);
-  fs.appendFileSync(path.join(first.dir, 'graph.json'), ' ');
+  const db = new DatabaseSync(path.join(first.dir, 'structural.sqlite'));
+  try {
+    db.prepare("UPDATE generations SET graph_json = graph_json || ' ' WHERE generation = ?").run(first.meta.generation);
+  } finally {
+    db.close();
+  }
   assert.throws(() => queryGraph({ ...f, operation: 'deps', files: ['a.mjs'], generation: first.meta.generation }), { code: 'E_GRAPH_SNAPSHOT' });
 });
 

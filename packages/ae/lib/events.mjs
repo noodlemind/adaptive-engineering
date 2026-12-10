@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { ensureHarnessDir, readSession } from './session.mjs';
+import { readSession } from './session.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir } from './project-layout.mjs';
 import { summarizeUsage } from './token-meter.mjs';
 import { createRedactor } from './redact.mjs';
 import { currentRunContext } from './run-context.mjs';
@@ -73,17 +74,18 @@ function safeChecks(checks) {
   }));
 }
 
-export function eventPath(workspace) {
-  return path.join(workspace, '.harness', EVENTS_FILE);
+export function eventPath(workspace, { home } = {}) {
+  return path.join(checkoutRuntimeDir(workspace, { home }), EVENTS_FILE);
 }
 
 export function writeEvent(workspace, flags, payload) {
   if (shouldSkipEvents(flags)) return null;
   if (!EVENT_TYPES.has(payload.type)) return null;
-    if (ensureHarnessDir(workspace, false) === null) return null;
+  const home = flags?.harnessHome || flags?.home;
+  if (ensureCheckoutRuntimeDir(workspace, { home, dryRun: false }) === null) return null;
 
   const checks = safeChecks(payload.checks);
-  const session = readSession(workspace);
+  const session = readSession(workspace, { home });
     const ambient = currentRunContext();
   const event = {
     version: 2,
@@ -135,7 +137,7 @@ export function writeEvent(workspace, flags, payload) {
   }
 
     const safeEvent = createRedactor().redactValue(event);
-  const file = eventPath(workspace);
+  const file = eventPath(workspace, { home });
   appendGuarded(file, JSON.stringify(safeEvent) + '\n');
     pruneJournalFile(file, {
     retentionDays: retentionDaysFor(workspace, flags),
@@ -158,7 +160,7 @@ export function writeEvent(workspace, flags, payload) {
 
 export function readEvents(workspace, options = 20) {
   const config = typeof options === 'number' ? { limit: options } : options || {};
-  const file = eventPath(workspace);
+  const file = eventPath(workspace, { home: config.home });
   if (!fs.existsSync(file)) return [];
   const events = fs
     .readFileSync(file, 'utf8')

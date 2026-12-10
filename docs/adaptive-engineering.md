@@ -160,7 +160,7 @@ You do not write check files by hand. The Engineer reads your project's test set
 
 Before any project-defined command runs, a person approves the project's policy and checks with `ae trust approve`. Approval is stored per person and per machine, and it is bound to the exact bytes of the policy files. If someone changes a check command, approval is withdrawn until it is reviewed again. Installing AE, passing a health check, or cloning a team's configuration never grants trust.
 
-Project configuration is private by default, under `~/.ae/projects/<repo-id>/authority/`, so nothing new appears in your repository. `ae init-repo --shared` writes it to `.github/harness/` instead, for a team to review and commit. See [Project setup and trust](reference/project-setup.md).
+Project configuration is private by default, under `~/.ae/projects/<repo-id>/authority/`, so nothing new appears in your repository. `ae init-repo --shared` writes it to `.ae-project/` instead, for a team to review and commit. See [Project setup and trust](reference/project-setup.md).
 
 ### Enforcement modes
 
@@ -289,10 +289,10 @@ A person can confirm, dispute, retire or promote a learning with `ae learning`. 
 | Plans, private configuration, solution episodes | `~/.ae/projects/<repo-id>/` |
 | Learnings | `~/.ae/knowledge/<repo-id>/` |
 | Knowledge search index | `~/.ae/index/<repo-id>/knowledge/` |
-| Trust approvals | `~/.ae/trust.yaml` |
+| Trust approvals | `~/.ae/trust-index/<project-id>.yaml` |
 | Recall and review feedback records | `~/.ae/projects/<repo-id>/feedback/` |
 | Runtime evidence for one checkout | `.harness/` in the checkout, excluded from Git |
-| Shared team configuration (optional) | `.github/harness/` in the repository |
+| Shared team configuration (optional) | `.ae-project/` in the repository |
 
 `--ae-home <path>` selects a different root for one command; `AE_HOME` sets it for every command. The state home must be outside the product checkout. Every checkout maps to one repository ID: the normalized `origin` remote, or the path of the main worktree when there is no remote. Linked worktrees share it.
 

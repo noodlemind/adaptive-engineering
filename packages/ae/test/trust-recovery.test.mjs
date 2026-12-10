@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import YAML from 'yaml';
-import { approveProject, revokeProject, trustStatus, trustStorePath, formatTrustRecovery, policyDigest, LEGACY_PINNED_FILES } from '../lib/trust.mjs';
+import { approveProject, revokeProject, trustStatus, trustStorePath, formatTrustRecovery, policyDigest, projectIdentity, LEGACY_PINNED_FILES } from '../lib/trust.mjs';
 import { addIsolatedWorktree } from '../lib/worktree.mjs';
 import { projectStoreDir } from '../lib/project-layout.mjs';
 import { configureCheckConfiguration } from '../lib/check-configuration.mjs';
@@ -21,7 +21,7 @@ function fixture(t) {
   return { root, workspace, home, copilotHome };
 }
 function write(workspace, name, text) {
-  const full = path.join(workspace, '.github/harness', name);
+  const full = path.join(workspace, '.ae-project', name);
   fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, text);
 }
 function git(workspace, args) {
@@ -64,12 +64,12 @@ test('inherited approval uses the same primary policy snapshot as the child comp
     const { s, child } = linkedFixture(sub), approvedBytes = 'enforcement: enforce\n';
     if (legacy) {
       const file = trustStorePath(s), store = YAML.parse(fs.readFileSync(file, 'utf8'));
-      store.projects[s.workspace].digest = policyDigest(s.workspace, LEGACY_PINNED_FILES);
+      store.digest = policyDigest(s.workspace, LEGACY_PINNED_FILES);
       fs.writeFileSync(file, YAML.stringify(store));
     }
     for (const target of [s, child]) write(target.workspace, 'policy.yaml', 'enforcement: observe\n');
     const unapprovedDigest = policyDigest(child.workspace);
-    const restored = restorePolicyAfterFirstRead(sub, path.join(s.workspace, '.github/harness/policy.yaml'), approvedBytes);
+    const restored = restorePolicyAfterFirstRead(sub, path.join(s.workspace, '.ae-project/policy.yaml'), approvedBytes);
 
     const result = trustStatus(child);
     assert.equal(restored(), true);
@@ -77,7 +77,7 @@ test('inherited approval uses the same primary policy snapshot as the child comp
     assert.equal(result.primary.state, 'stale');
     assert.equal(result.trusted, false);
     assert.equal(result.inherited, false);
-    assert.equal(fs.readFileSync(path.join(s.workspace, '.github/harness/policy.yaml'), 'utf8'), approvedBytes);
+    assert.equal(fs.readFileSync(path.join(s.workspace, '.ae-project/policy.yaml'), 'utf8'), approvedBytes);
 
     write(child.workspace, 'policy.yaml', approvedBytes);
     assert.equal(trustStatus(child).inherited, true, 'the approved snapshot still permits normal inheritance');
@@ -89,7 +89,7 @@ test('direct approval is checked against the digest returned by the same observa
   write(s.workspace, 'policy.yaml', approvedBytes); approveProject(s);
   write(s.workspace, 'policy.yaml', 'enforcement: observe\n');
   const unapprovedDigest = policyDigest(s.workspace);
-  const restored = restorePolicyAfterFirstRead(t, path.join(s.workspace, '.github/harness/policy.yaml'), approvedBytes);
+  const restored = restorePolicyAfterFirstRead(t, path.join(s.workspace, '.ae-project/policy.yaml'), approvedBytes);
 
   const result = trustStatus(s);
   assert.equal(restored(), true);
@@ -146,9 +146,14 @@ test('direct revocation and conflicting decisions still block primary fallback',
     const { s, child } = linkedFixture(sub);
     revokeProject(child);
     if (conflict) {
-      const file = trustStorePath(s), store = YAML.parse(fs.readFileSync(file, 'utf8'));
-      store.projects[`${child.workspace}/.`] = { status: 'trusted', digest: trustStatus(s).digest };
-      fs.writeFileSync(file, YAML.stringify(store));
+      const childIdentity = projectIdentity(child.workspace);
+      fs.writeFileSync(trustStorePath(child), YAML.stringify({
+        version: 2,
+        scope: 'project',
+        id: childIdentity.id,
+        project: childIdentity.root,
+        status: 'conflict',
+      }));
     }
     const result = trustStatus(child);
     assert.equal(result.trusted, false); assert.equal(result.inherited, false);
@@ -168,7 +173,7 @@ test('unreadable stores and competing authority require inspection without an ap
   for (const kind of ['store', 'authority']) await t.test(kind, sub => {
     const s = fixture(sub);
     write(s.workspace, 'policy.yaml', 'enforcement: enforce\n'); approveProject(s);
-    if (kind === 'store') fs.writeFileSync(trustStorePath(s), 'projects: [broken');
+    if (kind === 'store') fs.writeFileSync(trustStorePath(s), 'version: 2\nstatus: [broken');
     else {
       const local = path.join(projectStoreDir(s.workspace, { home: s.home }), 'authority');
       fs.mkdirSync(local, { recursive: true }); fs.writeFileSync(path.join(local, 'config.yaml'), 'version: 1\n');
@@ -188,7 +193,7 @@ test('unreadable stores and competing authority require inspection without an ap
 test('bound trust recheck observes approval in the selected workspace and homes from another cwd', t => {
   const s = fixture(t), other = path.join(s.root, 'other'); fs.mkdirSync(other);
   const result = trustStatus(s);
-  assert.deepEqual(result.binding, { workspace: s.workspace, home: s.home, copilotHome: s.copilotHome, store: path.join(s.home, 'trust.yaml') });
+  assert.deepEqual(result.binding, { workspace: s.workspace, home: s.home, copilotHome: s.copilotHome, store: trustStorePath(s) });
   assert.equal(result.recovery.owner, 'person');
   const command = result.recovery.command;
   assert.deepEqual(command, [fs.realpathSync(process.execPath), bin, 'trust', 'approve', '--workspace', s.workspace, '--ae-home', s.home, '--copilot-home', s.copilotHome, '--json']);
@@ -219,7 +224,7 @@ test('a legacy split store and authority binding requires reconciliation', t => 
   let selectedHome;
   try { selectedHome = harnessGlobalHome(); } finally { for (const [key, value] of Object.entries(before)) if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   assert.equal(status.binding.home, selectedHome);
-  assert.equal(status.binding.store, path.join(s.copilotHome, 'trust.yaml'));
+  assert.equal(status.binding.store, trustStorePath({ copilotHome: s.copilotHome, workspace: s.workspace }));
   assert.equal(status.statusCommand, null);
   assert.equal(status.recovery.owner, 'engineer');
   assert.equal(status.recovery.kind, 'select-binding'); assert.equal(status.recovery.command, null);
@@ -237,10 +242,18 @@ test('named check denial retains the bound recovery and never executes the check
 });
 
 test('invalid trust-store versions and project records require inspection', async t => {
-  for (const invalid of [{ version: 2, record: { status: 'revoked' } }, { version: 1, record: null }, { version: 1, record: { status: 'trusted', digest: 42 } }]) {
-    await t.test(JSON.stringify(invalid), sub => {
+  const id = workspace => projectIdentity(workspace).id;
+  for (const invalid of [
+    doc => ({ ...doc, version: 1 }),
+    doc => ({ ...doc, scope: 'user' }),
+    doc => ({ ...doc, status: 'trusted', digest: 42 }),
+  ]) {
+    await t.test('invalid record', sub => {
       const s = fixture(sub);
-      fs.writeFileSync(trustStorePath(s), YAML.stringify({ version: invalid.version, projects: { [s.workspace]: invalid.record } }));
+      const base = { version: 2, scope: 'project', id: id(s.workspace), project: s.workspace, status: 'revoked' };
+      const file = trustStorePath(s);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, YAML.stringify(invalid(base)));
       const result = trustStatus(s);
       assert.equal(result.trusted, false);
       assert.equal(result.cause, 'store-unreadable');
@@ -261,29 +274,14 @@ test('uncommitted primary policy missing from a child requires engineer alignmen
   assert.equal(result.trusted, false); assert.equal(result.cause, 'authority-unavailable');
   assert.equal(result.authority.mode, 'unavailable'); assert.equal(result.primary, null);
   assert.equal(result.recovery.kind, 'inspect-authority');
-  assert.ok(result.recovery.message.includes(path.join(s.workspace, '.github', 'harness')));
+  assert.ok(result.recovery.message.includes(path.join(s.workspace, '.ae-project')));
   assert.equal(result.recovery.afterInspection, undefined);
   assert.doesNotMatch(formatTrustRecovery(result.recovery), /trust.*approve/);
   assert.equal(result.recovery.owner, 'engineer'); assert.equal(result.recovery.command, null);
   assert.equal(trustStatus(s).trusted, true);
-  assert.equal(fs.existsSync(path.join(linked.path, '.github/harness/policy.yaml')), false);
+  assert.equal(fs.existsSync(path.join(linked.path, '.ae-project/policy.yaml')), false);
 });
 
-test('read-only diagnosis reads legacy approvals without migrating the store', t => {
-  const s = fixture(t);
-  approveProject(s);
-  const file = trustStorePath(s), legacy = path.join(s.copilotHome, 'harness', 'trust.yaml');
-  fs.mkdirSync(path.dirname(legacy), { recursive: true }); fs.renameSync(file, legacy);
-  const before = fs.readFileSync(legacy);
-  const diagnosis = trustStatus({ ...s, readOnly: true });
-  assert.equal(diagnosis.trusted, true);
-  const [executable, ...argv] = diagnosis.statusCommand;
-  const result = spawnSync(executable, argv, { cwd: s.root, encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).trusted, true);
-  assert.equal(fs.existsSync(file), false);
-  assert.deepEqual(fs.readFileSync(legacy), before);
-});
 
 test('local worktree authority and approvals stay bound to the selected home', t => {
   const s = fixture(t);
@@ -299,7 +297,7 @@ test('local worktree authority and approvals stay bound to the selected home', t
   const other = path.join(s.root, 'other home'); fs.mkdirSync(other);
   const result = trustStatus({ ...child, home: other });
   assert.equal(result.trusted, false); assert.equal(result.cause, 'primary-not-current');
-  assert.equal(result.binding.home, other); assert.equal(result.store, path.join(other, 'trust.yaml'));
+  assert.equal(result.binding.home, other); assert.equal(result.store, trustStorePath({ home: other, workspace: child.workspace }));
   assert.equal(result.recovery.command, null);
 });
 

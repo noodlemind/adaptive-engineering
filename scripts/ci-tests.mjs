@@ -9,9 +9,8 @@ const reporter = new URL('./ci-test-reporter.mjs', import.meta.url).href;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sorted = values => [...values].sort();
 export const GIT_REGRESSION_FILES = Object.freeze([
-  'domain-contract.test.mjs', 'domain-context.test.mjs', 'domain-delivery.test.mjs',
   'storage-aliases.test.mjs', 'workspace-layout.test.mjs', 'migrate-layout.test.mjs',
-  'package-standalone.test.mjs', 'unchanged-retry.test.mjs', 'domain-commands.test.mjs',
+  'package-standalone.test.mjs', 'unchanged-retry.test.mjs',
 ]);
 
 // The pull-request tier: every file whose recorded Windows duration is at most

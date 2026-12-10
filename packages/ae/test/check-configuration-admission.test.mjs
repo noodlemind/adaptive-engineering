@@ -13,6 +13,7 @@ import { nativeHookConfig } from '../lib/hosts/native-hook.mjs';
 import { resolveProjectAuthority } from '../lib/project-authority.mjs';
 import { checkConfigurationRecoveryControl, harnessControlCommand, normalizeToolPayload } from '../corpus/hooks/lib/tool-payload.mjs';
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(packageRoot, 'bin/ae.mjs');
@@ -44,7 +45,7 @@ function fixture(t, host = null) {
   for (const directory of [workspace, copilotHome, skillsHome]) fs.mkdirSync(directory);
   assert.equal(spawnGitSync(['init', '-q'], { cwd: workspace }).status, 0);
   if (host) assert.equal(runHostSetup({ verb: 'setup', host, packageRoot, configHome: copilotHome, skillsHome, home }).exitCode, 0);
-  const config = path.join(workspace, '.github/harness');
+  const config = path.join(workspace, '.ae-project');
   fs.mkdirSync(config, { recursive: true });
   const source = path.join(config, 'checks.yaml');
   fs.writeFileSync(source, 'version: 1\nchecks: {}\n');
@@ -88,13 +89,14 @@ for (const host of [null, 'claude-code', 'codex', 'cursor']) test(`${host || 'Co
   // This is a disposable simulation of a person's prior approval of an empty
   // shared configuration, not approval of a real checkout.
   assert.equal(approveProject(f).trusted, true);
-  const trustBefore = fs.readFileSync(path.join(f.home, 'trust.yaml'));
+  const storePath = trustStatus(f).store;
+  const trustBefore = fs.readFileSync(storePath);
   const argv = [...f.argv, '--ae-home', slash(f.home), '--copilot-home', slash(f.copilotHome), ...(host ? ['--skills-home', slash(f.skillsHome)] : [])];
   f.admitted(commandOf(argv));
   const result = spawnSync(argv[0], argv.slice(1), { cwd: f.workspace, env: f.env, input: JSON.stringify(f.decision), encoding: 'utf8', timeout: 15000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(YAML.parse(fs.readFileSync(f.source, 'utf8')).checks['unit-tests'].command, f.decision.checks['unit-tests'].command);
-  assert.deepEqual(fs.readFileSync(path.join(f.home, 'trust.yaml')), trustBefore, 'configuration must never approve trust');
+  assert.deepEqual(fs.readFileSync(storePath), trustBefore, 'configuration must never approve trust');
   assert.equal(trustStatus(f).state, 'stale');
   assert.equal(fs.existsSync(f.executed), false, 'configuration must never execute the proposed check');
 });
@@ -110,7 +112,7 @@ test('an untrusted workspace can prepare private checks without a gate or new pr
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(YAML.parse(fs.readFileSync(authority.files['checks.yaml'], 'utf8')).checks['unit-tests'].command, f.decision.checks['unit-tests'].command);
   assert.equal(fs.existsSync(f.source), false);
-  assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
   assert.equal(trustStatus(f).trusted, false);
   assert.equal(fs.existsSync(f.executed), false);
 });
@@ -169,8 +171,9 @@ test('native check bootstrap refuses changed root aliases and retains stdin deci
 
 test('a changed check binding admits bounded recovery and keeps execution blocked', t => {
   const f = fixture(t), roots = ['--workspace', slash(f.workspace), '--ae-home', slash(f.home), '--copilot-home', slash(f.copilotHome), '--json'];
-  fs.mkdirSync(path.join(f.workspace, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(f.workspace, '.harness/session.json'), JSON.stringify({ gatedChecksDigest: '0'.repeat(64) }));
+  const sp = sessionPath(f.workspace, { home: f.home });
+  fs.mkdirSync(path.dirname(sp), { recursive: true });
+  fs.writeFileSync(sp, JSON.stringify({ gatedChecksDigest: '0'.repeat(64) }));
   const prefix = f.argv.slice(0, 2);
   const recovery = [
     f.argv,
@@ -204,8 +207,9 @@ test('a changed check binding admits bounded recovery and keeps execution blocke
 
 test('a stale prior check binding permits a new authored plan after check preparation', t => {
   const f = fixture(t);
-  fs.mkdirSync(path.join(f.workspace, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(f.workspace, '.harness/session.json'), JSON.stringify({ gatedChecksDigest: '0'.repeat(64) }));
+  const sp = sessionPath(f.workspace, { home: f.home });
+  fs.mkdirSync(path.dirname(sp), { recursive: true });
+  fs.writeFileSync(sp, JSON.stringify({ gatedChecksDigest: '0'.repeat(64) }));
   f.admitted(commandOf(f.argv));
   const configured = spawnSync(f.argv[0], f.argv.slice(1), { cwd: f.workspace, env: f.env, input: JSON.stringify(f.decision), encoding: 'utf8', timeout: 15000 });
   assert.equal(configured.status, 0, configured.stdout + configured.stderr);
@@ -213,7 +217,7 @@ test('a stale prior check binding permits a new authored plan after check prepar
   const decision = {
     version: 1, format: 'full', slug: 'prepared-check-recovery', status: 'planned', goal: 'Keep the product value equal to seven.',
     acceptance: ['The existing value assertion passes.'], constraints: ['Use the prepared behavioral check.'],
-    scope: ['app.json', '.github/harness/checks.yaml'], check: 'unit-tests', skillsUsed: ['engineer'],
+    scope: ['app.json', '.ae-project/checks.yaml'], check: 'unit-tests', skillsUsed: ['engineer'],
   };
   withEnv(f.env, () => assert.equal(checkConfigurationRecoveryControl(argv, f.workspace), 'plan-new'));
   f.admitted(commandOf(argv));
@@ -225,8 +229,8 @@ test('a stale prior check binding permits a new authored plan after check prepar
   const document = fs.readFileSync(plan.path, 'utf8');
   assert.match(document, /status: planned/);
   assert.match(document, /unit-tests/);
-  assert.match(document, /\.github\/harness\/checks\.yaml/);
-  assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.match(document, /\.ae-project\/checks\.yaml/);
+  assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
   assert.equal(fs.existsSync(f.executed), false);
 });
 
@@ -239,7 +243,8 @@ test('a literal stdin decision remains a single recovery operation', t => {
     assert.equal(effects.ambiguous, false);
     assert.equal(effects.invocations.length, 1);
   });
-  fs.mkdirSync(path.join(f.workspace, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(f.workspace, '.harness/session.json'), JSON.stringify({ gatedChecksDigest: '0'.repeat(64) }));
+  const sp = sessionPath(f.workspace, { home: f.home });
+  fs.mkdirSync(path.dirname(sp), { recursive: true });
+  fs.writeFileSync(sp, JSON.stringify({ gatedChecksDigest: '0'.repeat(64) }));
   f.admitted(command);
 });

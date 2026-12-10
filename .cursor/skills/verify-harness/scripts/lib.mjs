@@ -98,9 +98,9 @@ export function initWorkspace() {
   git(ws, ['config', 'user.name', 'Harness Verify']);
   fs.mkdirSync(path.join(ws, 'src'), { recursive: true });
   fs.writeFileSync(path.join(ws, 'src/example.js'), 'export const value = 1;\n');
-  fs.mkdirSync(path.join(ws, '.github/harness'), { recursive: true });
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
   fs.writeFileSync(
-    path.join(ws, '.github/harness/checks.yaml'),
+    path.join(ws, '.ae-project/checks.yaml'),
     `version: 1\nchecks:\n  unit-tests:\n    command: ${JSON.stringify([process.execPath, '-e', 'process.exit(0)'])}\n`
   );
   git(ws, ['add', '.']);

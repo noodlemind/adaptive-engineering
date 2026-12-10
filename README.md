@@ -92,9 +92,11 @@ Host setup installs hooks that apply to every repository you open with that host
 
 ## Status
 
-AE is at version 0.14.3 and changes quickly. `ae --version` prints the version you installed.
+AE is at version 1.0.0. `ae --version` prints the version you installed.
 
 - **Install from source.** The `ae-harness` package is not yet published to npm.
+- **Zero `.harness/` workspace runtime clutter.** Product repositories store project authority under `.ae-project/`, per-project trust in `~/.ae/trust-index/`, SQLite WAL structural indexes under `~/.ae/index/`, checkout session state in `~/.ae/checkouts/<checkout-id>/`, and host assets compiled dynamically by `lib/hosts/`.
+- **Optional centralized Blink workspace (v0.11.0 CLI & `--batch`).** Configure `ae config set blink.home <path>` (`blink.mode` `fs|dual|blink`) to store clean Markdown plans, sealed plan trails, learnings, API integration profiles/notes (`ae api`), and trust mirrors in isolated `project/<repo-id>` and `ae/integrations` notebooks (`blink-mcp` is excluded).
 - **Native behavior is not certified.** Setup reports `nativeQualification: unverified`. The mechanics are covered by automated tests on Linux and Windows, but a configured hook is not proof that a particular host version loaded it. Try AE on the host, version and OS you plan to rely on.
 - **Hooks are global.** Host setup affects every repository you open with that host. Use `HARNESS_ENFORCEMENT=observe` while evaluating.
 - **`ae doctor` is for the legacy Copilot install.** On other hosts use `ae host status`.

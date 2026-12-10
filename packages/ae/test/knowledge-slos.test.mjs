@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { buildReport, renderReport, knowledgeSlos } from '../lib/report.mjs';
 import { createStyle } from '../lib/style.mjs';
 import { ensureStore, appendLedger } from '../lib/knowledge/store.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -24,10 +25,10 @@ function run({ ws, home, harnessHome }, args, { json = true } = {}) {
   );
 }
 
-function writeEvents(ws, events) {
-  const dir = path.join(ws, '.harness');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'events.jsonl'), `${events.map((e) => JSON.stringify(e)).join('\n')}\n`);
+function writeEvents(c, events) {
+  const file = eventPath(c.ws, { home: c.harnessHome });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${events.map((e) => JSON.stringify(e)).join('\n')}\n`);
 }
 
 test('knowledgeSlos computes cited/surfaced utilization and consolidation engagement', () => {
@@ -192,7 +193,7 @@ test('renderReport skips the knowledge section entirely with no surfaced learnin
 
 test('ae report --json surfaces slos.knowledge cited-over-surfaced utilization', () => {
   const c = ctx();
-  writeEvents(c.ws, [
+  writeEvents(c, [
     { version: 2, type: 'orient', session: 's1', learnings: ['a'] },
     { version: 2, type: 'orient', session: 's1', learnings: ['b'] },
     { version: 2, type: 'orient', session: 's1', learnings: ['c'] },
@@ -223,7 +224,7 @@ test('ae report --json surfaces slos.knowledge cited-over-surfaced utilization',
 
 test('plain ae report renders a knowledge line', () => {
   const c = ctx();
-  writeEvents(c.ws, [
+  writeEvents(c, [
     { version: 2, type: 'orient', session: 's1', learnings: ['a'] },
     { version: 2, type: 'verify', session: 's1', learnings: ['a'] },
   ]);
@@ -235,7 +236,7 @@ test('plain ae report renders a knowledge line', () => {
 
 test('ae doctor K1 fails (optional) when consolidate events exist but the knowledge store is missing', () => {
   const c = ctx();
-  writeEvents(c.ws, [{ version: 2, type: 'consolidate', decision: 'apply', result: 'pass' }]);
+  writeEvents(c, [{ version: 2, type: 'consolidate', decision: 'apply', result: 'pass' }]);
 
   const res = run(c, ['doctor', '--verbose'], { json: false });
   assert.match(res.stdout, /\[!\]\s+K1\b/);
@@ -244,7 +245,7 @@ test('ae doctor K1 fails (optional) when consolidate events exist but the knowle
 test('ae doctor K1 passes when the only consolidate event is a non-creating status check', () => {
   const c = ctx();
   // Matches what `consolidate --status` actually writes: no `decision` field.
-  writeEvents(c.ws, [{ version: 2, type: 'consolidate', command: 'consolidate', result: 'pass', exitCode: 0 }]);
+  writeEvents(c, [{ version: 2, type: 'consolidate', command: 'consolidate', result: 'pass', exitCode: 0 }]);
 
   const res = run(c, ['doctor']);
   const doc = JSON.parse(res.stdout);
@@ -279,7 +280,7 @@ test('ae doctor K3 fails (optional) when utilization is under 15% with 20+ surfa
   const events = Array.from({ length: 20 }, (_, i) => ({
     version: 2, type: 'orient', session: 's1', learnings: [`id${i}`],
   }));
-  writeEvents(c.ws, events);
+  writeEvents(c, events);
 
   const res = run(c, ['doctor', '--verbose'], { json: false });
   assert.match(res.stdout, /\[!\]\s+K3\b/);
@@ -287,7 +288,7 @@ test('ae doctor K3 fails (optional) when utilization is under 15% with 20+ surfa
 
 test('ae doctor K3 passes below the 20-surfaced floor even with 0% utilization', () => {
   const c = ctx();
-  writeEvents(c.ws, [{ version: 2, type: 'orient', session: 's1', learnings: ['a'] }]);
+  writeEvents(c, [{ version: 2, type: 'orient', session: 's1', learnings: ['a'] }]);
 
   const res = run(c, ['doctor']);
   const doc = JSON.parse(res.stdout);
@@ -301,7 +302,7 @@ test('ae doctor K3 fails (optional) when weighted utilization is under 15% despi
   const events = Array.from({ length: 25 }, () => ({
     version: 2, type: 'orient', session: 's1', learnings: ['x'],
   })).concat([{ version: 2, type: 'verify', session: 's1', learnings: ['x'] }]);
-  writeEvents(c.ws, events);
+  writeEvents(c, events);
 
   const res = run(c, ['doctor', '--verbose'], { json: false });
   assert.match(res.stdout, /\[!\]\s+K3\b/);
@@ -309,7 +310,7 @@ test('ae doctor K3 fails (optional) when weighted utilization is under 15% despi
 
 test('ae doctor K3 passes when weighted utilization is healthy for small surfaced/cited counts', () => {
   const c = ctx();
-  writeEvents(c.ws, [
+  writeEvents(c, [
     { version: 2, type: 'orient', session: 's1', learnings: ['a'] },
     { version: 2, type: 'orient', session: 's1', learnings: ['b'] },
     { version: 2, type: 'orient', session: 's1', learnings: ['c'] },

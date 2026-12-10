@@ -1,4 +1,5 @@
 import { spawnGitSync } from '../../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -16,7 +17,7 @@ export function worktreeId(workspace) {
   const cached = worktreeIds.get(key);
   if (cached) return cached;
   let root = key;
-  const top = spawnGitSync(['-C', key, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 10_000 });
+  const top = spawnGitSync(['-C', key, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 10_000, env: gitMetadataEnvironment() });
   if (top.status === 0 && top.stdout.trim()) root = top.stdout.trim();
   try {
     root = fs.realpathSync(root);

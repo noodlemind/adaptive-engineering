@@ -252,8 +252,8 @@ test('P0 fails when the effective policy is observe', () => {
   const copilot = path.join(root, 'copilot');
   fs.mkdirSync(copilot, { recursive: true });
   const workspace = freshWorkspace();
-  fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, '.github', 'harness', 'policy.yaml'), 'version: 1\nenforcement: observe\n');
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(workspace, '.ae-project', 'policy.yaml'), 'version: 1\nenforcement: observe\n');
 
   const ignored = checks(run(['doctor'], { home, copilot, workspace }));
   const before = ignored.checks.find((check) => check.id === 'P0');

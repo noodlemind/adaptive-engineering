@@ -94,8 +94,6 @@ ae compound --plan <path> --learning-decision - --workspace . --json
 
 The command validates current proof, publishes through the existing writer, and reports the persisted destination and index or dormant proposal result. Never edit learning frontmatter before publication. Reuse valid proof; refresh verification and required review when the checkout, HEAD or evidence binding changed or records are missing. Report actual evidence and publication outcomes.
 
-When a successful compound result includes `flowMaintenance`, treat it as advisory context maintenance. It identifies an existing shared model made stale by watched changes on the observed default branch. Read `<copilot-home>/skills/codebase-context/references/flow-models.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/codebase-context/references/flow-models.md --json` prints the same file. Inspect the bound committed sources, and regenerate explicitly through `/codebase-context` within authorized scope. Compound neither merges the default branch nor invokes an agent, rewrites the model, or creates a missing one. Flow maintenance does not replace the learning decision or change delivery completion authority.
-
 ## Debt check (session-end drain)
 
 After persisting, run:

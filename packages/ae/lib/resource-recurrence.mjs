@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
-import { solutionsScanRoots, solutionsWriteTarget, projectStoreDir } from './project-layout.mjs';
+import { solutionsScanRoots, solutionsWriteTarget, projectStoreDir, checkoutRuntimeDir, stripRuntimePrefix } from './project-layout.mjs';
 import { recordHash } from './review.mjs';
 import { verifyRetainedReviewUse } from './native-specialist-observation.mjs';
 
@@ -84,17 +84,17 @@ export function verifiedEpisodeRecurrence({ workspace, home, maxRecords = 256, m
   if (!Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > 1024 || !Number.isSafeInteger(maxEpisodes) || maxEpisodes < 1 || maxEpisodes > 2048) throw new Error('Recurrence history limits are invalid');
   const diagnostics = [], omitted = { records: 0, episodes: 0, categories: 0, bytes: 0 };
   const budget = { bytes: 0, max: 8 * 1024 * 1024 }, proofs = new Map(), publications = new Map();
-  const proofRoots = [{ base: path.resolve(workspace), source: 'workspace' }, { base: projectStoreDir(workspace, { home }), source: 'user' }];
-  for (const proofRoot of proofRoots) for (const name of entries(proofRoot.base, '.harness/evidence/history', entry => entry.isFile() && /^[a-f0-9]{64}\.json$/.test(entry.name), maxRecords, diagnostics, omitted, 'records')) {
-    const relative = `.harness/evidence/history/${name}`, text = read(proofRoot.base, relative, budget);
+  const proofRoots = [{ base: checkoutRuntimeDir(workspace, { home }), source: 'runtime' }, { base: projectStoreDir(workspace, { home }), source: 'user' }];
+  for (const proofRoot of proofRoots) for (const name of entries(proofRoot.base, 'evidence/history', entry => entry.isFile() && /^[a-f0-9]{64}\.json$/.test(entry.name), maxRecords, diagnostics, omitted, 'records')) {
+    const relative = `evidence/history/${name}`, text = read(proofRoot.base, relative, budget);
     if (text === null) { diagnostics.push({ path: relative, reason: 'historical verification evidence is unsafe, unreadable or over budget' }); continue; }
     let evidence; try { evidence = JSON.parse(text); } catch { continue; }
     const identity = historicalProof(evidence);
     if (!identity || hash(JSON.stringify(evidence)) !== name.slice(0, -5)) continue;
     proofs.set(identity, { identity, evidence, ref: { source: proofRoot.source, ...(proofRoot.source === 'user' ? { base: proofRoot.base } : {}), path: relative, sha256: hash(text) } });
   }
-  for (const proofRoot of proofRoots) for (const name of entries(proofRoot.base, '.harness/learning', entry => entry.isFile() && /^[a-f0-9]{64}\.json$/.test(entry.name), maxRecords, diagnostics, omitted, 'records')) {
-    const relative = `.harness/learning/${name}`, text = read(proofRoot.base, relative, budget);
+  for (const proofRoot of proofRoots) for (const name of entries(proofRoot.base, 'learning', entry => entry.isFile() && /^[a-f0-9]{64}\.json$/.test(entry.name), maxRecords, diagnostics, omitted, 'records')) {
+    const relative = `learning/${name}`, text = read(proofRoot.base, relative, budget);
     if (text === null) { diagnostics.push({ path: relative, reason: 'learning publication receipt is unsafe, unreadable or over budget' }); continue; }
     let record; try { record = JSON.parse(text); } catch { continue; }
     const proof = proofs.get(record?.proof?.verificationIdentity);
@@ -150,16 +150,18 @@ export function verifiedEpisodeRecurrence({ workspace, home, maxRecords = 256, m
 export function retainVerifiedPublication({ workspace, home, record }) {
   if (record?.decision?.decision !== 'publish' || ![undefined, 'private'].includes(record.decision.scope)) return { retained: false, reason: 'Only private verified publications retain recurrence proof' };
   if (!HEX.test(record.operation || '')) throw new Error('Publication proof operation is invalid');
-  const budget = { bytes: 0, max: 1024 * 1024 }, recordRelative = `.harness/learning/${record.operation}.json`;
-  const recordedText = read(workspace, recordRelative, budget);
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
+  const budget = { bytes: 0, max: 1024 * 1024 }, recordRelative = `learning/${record.operation}.json`;
+  const recordedText = read(runtimeDir, recordRelative, budget);
   let current; try { current = JSON.parse(recordedText); } catch { throw new Error('Current publication receipt is absent or unreadable'); }
   if (recordHash(current) !== recordHash(record)) throw new Error('Publication receipt changed before proof retention');
-  const evidenceRelative = record.proof?.evidencePath;
-  if (typeof evidenceRelative !== 'string' || !evidenceRelative.startsWith('.harness/evidence/') || evidenceRelative.split(/[\\/]/).includes('..')) throw new Error('Publication verification source is invalid');
-  const evidenceText = read(workspace, evidenceRelative, budget);
+  const rawEvidencePath = record.proof?.evidencePath;
+  const evidenceRelative = stripRuntimePrefix(rawEvidencePath);
+  if (typeof rawEvidencePath !== 'string' || !evidenceRelative.startsWith('evidence/') || evidenceRelative.split('/').includes('..')) throw new Error('Publication verification source is invalid');
+  const evidenceText = read(runtimeDir, evidenceRelative, budget);
   let evidence; try { evidence = JSON.parse(evidenceText); } catch { throw new Error('Publication verification source is unreadable'); }
-  const identity = historicalProof(evidence), historyRelative = `.harness/evidence/history/${hash(JSON.stringify(evidence))}.json`;
-  const historyText = read(workspace, historyRelative, budget);
+  const identity = historicalProof(evidence), historyRelative = `evidence/history/${hash(JSON.stringify(evidence))}.json`;
+  const historyText = read(runtimeDir, historyRelative, budget);
   if (!identity || identity !== record.proof.verificationIdentity || historyText === null || !validLearning(record, record.operation, { identity, evidence })) throw new Error('Publication has no matching passed immutable verification history');
   let history; try { history = JSON.parse(historyText); } catch { throw new Error('Publication verification history is damaged'); }
   if (JSON.stringify(history) !== JSON.stringify(evidence)) throw new Error('Publication verification history changed');

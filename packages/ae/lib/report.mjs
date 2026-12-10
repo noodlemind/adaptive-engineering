@@ -30,9 +30,9 @@ function estimateTokensLite(text) {
 }
 
 /** Read events for a report from an explicit list or a workspace log, capped. */
-export function loadReportEvents({ workspace, events }) {
+export function loadReportEvents({ workspace, events, home }) {
   if (Array.isArray(events)) return chronologicalCap(events);
-  const file = eventPath(workspace);
+  const file = eventPath(workspace, { home });
   if (!fs.existsSync(file)) return [];
   const parsed = fs
     .readFileSync(file, 'utf8')
@@ -382,8 +382,8 @@ export function sessionPerformance(events) {
   return { rows: rows.slice(0, SESSION_PERF_CAP), totals, coverage, coverageDetails };
 }
 
-export function buildReport({ workspace, copilotHome, events }) {
-  const all = loadReportEvents({ workspace, events });
+export function buildReport({ workspace, copilotHome, events, home }) {
+  const all = loadReportEvents({ workspace, events, home });
   const usage = summarizeUsage(all);
   const span = {
     from: all.length ? all[0].ts : null,

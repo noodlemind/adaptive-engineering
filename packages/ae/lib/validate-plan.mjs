@@ -19,7 +19,7 @@ export function runValidatePlan({ workspace, flags, planPath = null }) {
   let pass = true;
   let exitCode = 0;
 
-  const session = readSession(workspace);
+  const session = readSession(workspace, { home: flags?.harnessHome || flags?.home });
   let plan = null;
 
   if (planPath) {

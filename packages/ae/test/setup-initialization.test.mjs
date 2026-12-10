@@ -25,7 +25,7 @@ const init = (f, flags = {}) => runInitRepo({ ...f, flags: { home: f.home, ...fl
 
 test('personal initialization leaves product status and task scope clean and exposes local ownership', t => {
   const f = fixture(t), result = init(f);
-  assert.equal(fs.existsSync(path.join(f.workspace, '.github')), false);
+  assert.equal(fs.existsSync(path.join(f.workspace, '.ae-project')), false);
   assert.equal(fs.existsSync(path.join(f.authority, 'checks.yaml')), true);
   assert.equal(result.authority.mode, 'local');
   assert.equal(result.authority.commit, false);
@@ -39,13 +39,13 @@ test('explicit shared initialization returns an exact commit inventory without a
   const f = fixture(t), result = init(f, { shared: true });
   assert.equal(result.authority.mode, 'shared');
   assert.equal(result.authority.commit, true);
-  assert.deepEqual(result.authority.files, ['policy.yaml', 'checks.yaml', 'routing.yaml'].map(n => `.github/harness/${n}`));
+  assert.deepEqual(result.authority.files, ['policy.yaml', 'checks.yaml', 'routing.yaml'].map(n => `.ae-project/${n}`));
   assert.equal(fs.existsSync(f.authority), false);
-  assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
 });
 
 test('existing shared policy is preserved and selected without an implicit local overlay', t => {
-  const f = fixture(t), dir = path.join(f.workspace, '.github/harness');
+  const f = fixture(t), dir = path.join(f.workspace, '.ae-project');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'policy.yaml'), 'version: 1\nenforcement: observe\n');
   const result = init(f);
@@ -87,15 +87,15 @@ test('explicit shared setup promotes personal policy with backup and a reviewabl
   const preview = init(f, { shared: true, dryRun: true });
   assert.equal(preview.authority.mode, 'shared');
   assert.equal(preview.authority.commit, true);
-  assert.equal(fs.existsSync(path.join(f.workspace, '.github')), false);
+  assert.equal(fs.existsSync(path.join(f.workspace, '.ae-project')), false);
   const result = init(f, { shared: true });
   assert.equal(result.promotion.promoted, true);
   assert.equal(fs.readFileSync(path.join(result.promotion.backup, 'policy.yaml'), 'utf8'), authored);
-  assert.equal(fs.readFileSync(path.join(f.workspace, '.github/harness/policy.yaml'), 'utf8'), authored);
+  assert.equal(fs.readFileSync(path.join(f.workspace, '.ae-project/policy.yaml'), 'utf8'), authored);
   assert.equal(fs.existsSync(f.authority), false);
   const scope = validatePlanScope({ workspace: f.workspace, plan: { path: 'plan.md', sections: { impactedFiles: '- `app.js`' } } });
   assert.equal(scope.status, 'failed');
-  assert.ok(scope.violations.every(file => file.startsWith('.github/harness/')));
+  assert.ok(scope.violations.every(file => file.startsWith('.ae-project/')));
 });
 
 test('shared commit inventory includes optional config in preview, promotion and existing setup', t => {
@@ -103,7 +103,7 @@ test('shared commit inventory includes optional config in preview, promotion and
   fs.writeFileSync(path.join(f.authority, 'config.yaml'), 'version: 1\nexec.timeout_seconds: 60\n');
   for (const flags of [{ shared: true, dryRun: true }, { shared: true }, {}]) {
     const result = init(f, flags);
-    assert.deepEqual(result.authority.files, ['config.yaml', 'policy.yaml', 'checks.yaml', 'routing.yaml'].map(n => `.github/harness/${n}`));
+    assert.deepEqual(result.authority.files, ['config.yaml', 'policy.yaml', 'checks.yaml', 'routing.yaml'].map(n => `.ae-project/${n}`));
   }
 });
 

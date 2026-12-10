@@ -365,9 +365,10 @@ test('exclusive prepare publish does not replace a spec that already exists', as
   assert.equal(fs.readFileSync(path.join(ws, SPEC_REL), 'utf8'), human);
 });
 
-test('init-repo points at prepare when the repo has no intent sources', () => {
+test('init-repo surfaces trust approve and does not nag ae prepare when the repo has no intent sources', () => {
   const ws = prepareWorkspace();
   const result = runHarness(['init-repo', '--workspace', ws], { env: GIT_ENV });
   assert.equal(result.status, 0, result.stderr + result.stdout);
-  assert.match(result.stdout, /ae prepare/);
+  assert.match(result.stdout, /ae trust approve/);
+  assert.doesNotMatch(result.stdout, /ae prepare/);
 });

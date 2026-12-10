@@ -10,6 +10,7 @@ import { applyOps } from '../lib/knowledge/apply.mjs';
 import { storeDir } from '../lib/knowledge/store.mjs';
 import { structuralIndexDir } from '../lib/repo-map/structural-index.mjs';
 import { getCorpusRoot } from '../lib/assets.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -223,7 +224,7 @@ routing:
       path: corpusFile('agents/java-reviewer.agent.md'),
       when: null,
     }]);
-    const pack = fs.readFileSync(path.join(c.ws, '.harness', 'context-pack.md'), 'utf8');
+    const pack = fs.readFileSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md'), 'utf8');
     assert.equal(pack.includes('unavailable skill j'), false);
   } finally {
     fs.rmSync(c.ws, { recursive: true, force: true });

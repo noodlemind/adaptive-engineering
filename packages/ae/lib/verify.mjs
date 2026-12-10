@@ -1,6 +1,5 @@
-import { planRecordRoot, planHome, planTrustHome, validateDomainContext } from './domain-context.mjs';
+import { planHome, planRecordRoot, planTrustHome } from './plan-authority.mjs';
 import { reloadPlan } from './plan-parse.mjs';
-import { domainPrerequisites, runDomainJointChecks, domainLinkCheck } from './domain-delivery.mjs';
 import { readProductDiff } from '../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
 import { validateReview } from './review.mjs';
@@ -25,7 +24,6 @@ import { inertLine } from './knowledge/store.mjs';
 import { loadNamedChecks, validateCommand, runNamedCheck } from './checks.mjs';
 import { createRedactor, redactionMarker } from './redact.mjs';
 import { intentSourcesCheck } from './intent-sources.mjs';
-import { experimentProof } from './experiment-authority.mjs';
 
 const DEFAULT_CHECK_SEVERITIES = { [STRUCTURAL_CHECK_ID]: 'advisory' };
 
@@ -333,7 +331,7 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
   const repeatEvidence = !typeCheckOnly && resolved === 'passed' ? repeatEvidenceFromServed({
     workspace,
     home: flags.harnessHome || flags.home || process.env.HARNESS_HOME,
-    session: readSession(workspace),
+    session: readSession(workspace, { home: flags.harnessHome || flags.home }),
     delivered: readProductDiff(workspace, { base: flags.base || 'HEAD', planPath: partial.plan, timeout: 30000 }) || '',
   }) : [];
   const result = {
@@ -355,20 +353,19 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
     binding: partial.binding || null,
     evidencePath: null,
   };
-  result.evidencePath = skipEvidence ? null : writeEvidence(planRecordRoot(workspace, plan), result, flags.dryRun);
+  result.evidencePath = skipEvidence ? null : writeEvidence(planRecordRoot(workspace, plan), result, flags.dryRun, { home: planHome(workspace, plan, flags.harnessHome) });
   // Kept off the evidence file. The edit gate compares this string later.
   if (result.evidencePath) result.diffFingerprint = readProductDiff(workspace, { base: flags.base || 'HEAD', planPath: result.plan, timeout: 30000 }) || '';
   return result;
 }
 
-export async function runVerify({ workspace, flags, signal, onEvent, events = null, domainContext = null }) {
-  const session = readSession(domainContext ? validateDomainContext(domainContext, workspace).root : workspace);
+export async function runVerify({ workspace, flags, signal, onEvent, events = null }) {
+  const session = readSession(workspace, { home: flags.harnessHome || flags.home });
   const selected = selectPlan(workspace, {
     planPath: flags.plan,
     session,
     requireUnique: true,
     home: flags.harnessHome,
-    domainContext,
   });
   if (!selected.plan) {
     return finalize(workspace, flags, {
@@ -381,10 +378,6 @@ export async function runVerify({ workspace, flags, signal, onEvent, events = nu
   const recordRoot = planRecordRoot(workspace, plan);
   const finish = (partial, options = {}) => finalize(workspace, flags, partial, { ...options, plan });
   const checks = [];
-  if (plan.fm.domain_parent) {
-    const coordinator = domainLinkCheck({ workspace, plan, copilotHome: resolveCopilotHome(flags.copilotHome), home: planHome(workspace, plan) });
-    if (!coordinator.pass) return finish({ plan: plan.path, checks: [resultCheck('domain-coordinator', 'failed', coordinator.message)] }, { skipEvidence: true });
-  }
   const schema = validatePlanSchema(plan);
   checks.push(
     resultCheck(
@@ -469,7 +462,7 @@ export async function runVerify({ workspace, flags, signal, onEvent, events = nu
       copilotHome: resolveCopilotHome(flags.copilotHome),
       events,
       recordRoot,
-      home: planTrustHome(workspace, plan),
+      home: planHome(workspace, plan, flags.harnessHome),
     });
     streamer?.flush();
     onEvent?.('row', { check: name, status: outcome.status, unifiedStatus: unifiedStatusForCheck(outcome), message: outcome.message });
@@ -477,15 +470,6 @@ export async function runVerify({ workspace, flags, signal, onEvent, events = nu
     if (signal?.aborted) break; // stop running further checks once cancelled
   }
   checks.push(...namedResults);
-  if (plan.fm.experiment) {
-    const proof = preBinding.experiment;
-    checks.push(resultCheck('experiment-target', proof?.pass ? 'passed' : 'failed', proof?.message || 'Retained experiment target proof required'));
-  }
-  if (plan.fm.domain_parent) {
-    const prerequisites = domainPrerequisites({ workspace, plan, copilotHome: resolveCopilotHome(flags.copilotHome), home: planHome(workspace, plan) });
-    checks.push(resultCheck('domain-children', prerequisites.pass ? 'passed' : 'failed', prerequisites.message));
-    if (prerequisites.pass && readiness.pass) checks.push(...(await runDomainJointChecks({ workspace, plan, copilotHome: resolveCopilotHome(flags.copilotHome), flags, signal, onEvent, recordRoot })).checks);
-  }
 
     if (signal?.aborted) {
     return finish(
@@ -569,15 +553,9 @@ export async function runVerify({ workspace, flags, signal, onEvent, events = nu
     preBinding.policyDigest === binding.policyDigest &&
     preBinding.executionPhase === binding.executionPhase &&
     JSON.stringify(preBinding.intentSources) === JSON.stringify(binding.intentSources) &&
-    JSON.stringify(preBinding.domainAuthority) === JSON.stringify(binding.domainAuthority) &&
-    (!binding.domainAuthority || binding.domainAuthority.pass) &&
-    JSON.stringify(preBinding.domainExecution) === JSON.stringify(binding.domainExecution) &&
-    JSON.stringify(preBinding.experiment) === JSON.stringify(binding.experiment) &&
-    (!binding.experiment || binding.experiment.pass) &&
     ((currentPlan || plan).fm?.intent_source_policy === undefined || intentSourcesCheck(currentPlan || plan, workspace).pass) &&
     Boolean(currentPlan) &&
     !headMoved;
-  if (plan.fm.experiment) checks.push(resultCheck('experiment-retention-stability', stable && experimentProof({ workspace, plan: currentPlan || plan, copilotHome: resolveCopilotHome(flags.copilotHome), home: planHome(workspace, plan) }).pass ? 'passed' : 'failed', 'Experiment retained candidate, target and immutable receipts must remain current throughout final verification'));
   checks.push(
     resultCheck(
       'workspace-stability',

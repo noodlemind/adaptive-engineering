@@ -19,7 +19,7 @@ test('installed full and reduced corpora complete the adaptive capability lifecy
   assert.deepEqual(report.arms.map(arm => arm.corpus), ['full', 'minimal']);
   for (const arm of report.arms) {
     assert.equal(arm.pass, true, JSON.stringify(arm, null, 2));
-    for (const id of ['consent-persistence', 'bounded-miss-refresh', 'native-action-decision', 'exclusion-revocation', 'specialist-acquisition', 'independent-review', 'verification-negative-control', 'source-bound-tour', 'verified-human-handoff', 'cross-session-memory', 'verified-learning-recurrence']) {
+    for (const id of ['consent-persistence', 'bounded-miss-refresh', 'native-action-decision', 'exclusion-revocation', 'specialist-acquisition', 'independent-review', 'verification-negative-control', 'verified-human-handoff', 'cross-session-memory', 'verified-learning-recurrence']) {
       assert.equal(arm.checks.find(check => check.id === id)?.pass, true, `${arm.corpus}: ${id}\n${JSON.stringify(arm, null, 2)}`);
     }
   }

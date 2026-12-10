@@ -6,11 +6,12 @@ import { readFileNoFollow } from './fs-safe.mjs';
 import { getCorpusRoot } from './assets.mjs';
 import { assertSourceCurrent, parseSourceReference, sourceContext, sourceHash } from './retrieval/source-evidence.mjs';
 import { redactSecrets } from './secret-scan.mjs';
-import { externalPlansDir } from './project-layout.mjs';
-import { domainContextOf, planRecordRoot } from './domain-context.mjs';
+import { externalPlansDir, checkoutRuntimeDir } from './project-layout.mjs';
+import { planRecordRoot } from './plan-authority.mjs';
 import { installedCorpusHomes, resolveInstalledReference } from './corpus-reference.mjs';
 
 const PACKAGED_REL = /^(skills|agents|instructions)\//;
+const RUNTIME_RECORD_REL = /^(?:evidence|reviews|completions|learning|proposals|operations\/plans|intent-observations|consolidation|undo)\/|^(?:promote-ops\.json|context-pack\.md|repo-map\.md|codebase-map\.md|events\.jsonl|runs\.jsonl|session\.json|todo\.json|undo\.jsonl)$/;
 // Internal read provenance for the headless adapter; omitted from CLI JSON.
 export const READ_SOURCE = Symbol('ae.readSource');
 
@@ -33,9 +34,16 @@ function resolvePackagedRel(relPath, copilotHome) {
 
 function resolveReadPointer(fullPath, workspace, copilotHome, home) {
   if (!path.isAbsolute(fullPath)) return null;
+  let corpusRoot = null;
+  try {
+    corpusRoot = getCorpusRoot();
+  } catch {
+    corpusRoot = null;
+  }
   const roots = [{ root: workspace, allow: () => true },
     { root: copilotHome, allow: rel => PACKAGED_REL.test(rel) },
-    { root: getCorpusRoot(), allow: rel => PACKAGED_REL.test(rel) },
+    ...(corpusRoot ? [{ root: corpusRoot, allow: rel => PACKAGED_REL.test(rel) }] : []),
+    { root: checkoutRuntimeDir(workspace, { home }), allow: rel => RUNTIME_RECORD_REL.test(rel) },
     { root: externalPlansDir(workspace, { home }), allow: rel => !rel.includes('/') && /\.(?:md|hplan)$/.test(rel) }];
   for (const { root, allow } of roots) {
     if (!root) continue;
@@ -58,7 +66,10 @@ function truncateUtf8(text, maxBytes) {
   return prefix + marker;
 }
 
-export function runGet({ workspace, copilotHome, flags, home, authorizedPlan = null }) {
+export function runGet({ workspace, copilotHome, flags, home, authorizedPlan = null, workspaceOnly = false }) {
+  if (flags.reference && (flags.docid || flags.path)) {
+    throw Object.assign(new Error('get accepts only one of --reference, --docid, or --path'), { code: 'E_USAGE', exit: 2 });
+  }
   const reference = parseSourceReference(flags.docid || flags.path);
   const documentReference = reference.sha256 && reference.path.startsWith('docid:');
   const docid = documentReference ? reference.path.slice('docid:'.length) : flags.docid ? reference.path : null;
@@ -67,6 +78,7 @@ export function runGet({ workspace, copilotHome, flags, home, authorizedPlan = n
   const maxBytes = flags.maxBytes || GET_DEFAULT_MAX_BYTES;
   const offset = Math.max(1, Math.floor(flags.offset || 1));
   const workspaceResolved = path.resolve(workspace);
+  const stateHome = home || flags.home || flags.harnessHome;
 
   let entry = null;
   let fullPath = null;
@@ -82,19 +94,17 @@ export function runGet({ workspace, copilotHome, flags, home, authorizedPlan = n
     relPath = found.rel;
     entry = { docid: null, path: found.rel, title: path.basename(found.fullPath) };
   } else if (docid) {
-    entry = findEntryByDocid(copilotHome, workspace, docid, { home: home || flags.home || flags.harnessHome });
+    entry = findEntryByDocid(copilotHome, workspace, docid, { home: stateHome });
     if (!entry) throw new Error(`docid not found in manifest: ${docid}`);
     const resolved = resolveDocPath(copilotHome, workspace, entry, {
-      home: home || flags.home,
+      home: stateHome,
     });
     fullPath = resolved?.full ?? null;
     readRoot = resolved?.root ?? null;
   } else if (relPath) {
-    let authorized = null;
-    if (authorizedPlan && domainContextOf(authorizedPlan) && path.resolve(relPath) === authorizedPlan.fullPath) {
-      authorized = { fullPath: authorizedPlan.fullPath, readRoot: planRecordRoot(workspaceResolved, authorizedPlan) };
-    }
-    const packaged = authorized || resolveReadPointer(relPath, workspaceResolved, copilotHome, home || flags.home) || resolvePackagedRel(relPath, copilotHome);
+    const packaged = workspaceOnly
+      ? null
+      : resolveReadPointer(relPath, workspaceResolved, copilotHome, stateHome) || resolvePackagedRel(relPath, copilotHome);
     if (packaged) {
       fullPath = packaged.fullPath;
       readRoot = packaged.readRoot;
@@ -102,8 +112,17 @@ export function runGet({ workspace, copilotHome, flags, home, authorizedPlan = n
       fullPath = safeResolveUnderRoot(workspaceResolved, relPath);
       if (!fullPath) throw new Error(`path escapes workspace: ${relPath}`);
       readRoot = workspaceResolved;
+      const normalized = path.posix.normalize(String(relPath).replace(/\\/g, '/')).replace(/^\.\//, '');
+      if (!fs.existsSync(fullPath) && RUNTIME_RECORD_REL.test(normalized)) {
+        const runtimeDir = checkoutRuntimeDir(workspaceResolved, { home: stateHome });
+        const runtimeCandidate = safeResolveUnderRoot(runtimeDir, normalized);
+        if (runtimeCandidate) {
+          fullPath = runtimeCandidate;
+          readRoot = runtimeDir;
+        }
+      }
     }
-    entry = findEntryByDocid(copilotHome, workspace, path.basename(relPath, '.md'), { home: home || flags.home || flags.harnessHome }) || {
+    entry = findEntryByDocid(copilotHome, workspace, path.basename(relPath, '.md'), { home: stateHome }) || {
       docid: null,
       path: relPath,
       title: path.basename(relPath),

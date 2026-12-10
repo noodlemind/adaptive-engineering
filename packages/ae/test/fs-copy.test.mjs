@@ -70,3 +70,29 @@ test('directory copying honors refusal to overwrite existing files', () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('directory copying refuses symlinked destination roots and subdirectories without escaping', () => {
+  const root = tempDir('copy-symlink-dest-');
+  const source = path.join(root, 'source');
+  const target = path.join(root, 'target');
+  const outside = path.join(root, 'outside');
+  fs.mkdirSync(path.join(source, 'sub'), { recursive: true });
+  fs.mkdirSync(target, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(source, 'sub', 'victim.txt'), 'hijacked\n');
+  fs.writeFileSync(path.join(outside, 'victim.txt'), 'original\n');
+  fs.symlinkSync(outside, path.join(target, 'sub'), 'dir');
+
+  const symlinkRoot = path.join(root, 'linked-target');
+  fs.symlinkSync(outside, symlinkRoot, 'dir');
+
+  try {
+    assert.throws(() => copyDirectorySync(source, target), { code: 'ELOOP' });
+    assert.equal(fs.readFileSync(path.join(outside, 'victim.txt'), 'utf8'), 'original\n');
+
+    assert.throws(() => copyDirectorySync(source, symlinkRoot), { code: 'ELOOP' });
+    assert.equal(fs.readFileSync(path.join(outside, 'victim.txt'), 'utf8'), 'original\n');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

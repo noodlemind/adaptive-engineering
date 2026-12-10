@@ -5,6 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { planDisplayPath, planRoots } from './lib/external-plans.mjs';
+import { sessionStatePath } from './lib/session-state.mjs';
 
 function readStdin() {
   try {
@@ -22,7 +23,7 @@ try {
   /* use cwd */
 }
 
-const sessionPath = path.join(workspace, '.harness', 'session.json');
+const sessionPath = sessionStatePath(workspace);
 const lines = ['[harness hook] Preserve before compact:'];
 if (fs.existsSync(sessionPath)) {
   try {

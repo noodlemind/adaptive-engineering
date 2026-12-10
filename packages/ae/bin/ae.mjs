@@ -7,14 +7,11 @@ import { createStyle, keyWidthFor, EXIT } from '../lib/style.mjs';
 import { dispatch as dispatchRegistered, hasCommand, describeCommand, getCommand, commandHelpRequested, compoundLineMayBeSplit, GLOBAL_FLAGS } from '../lib/registry.mjs';
 import { createProcessEventRegistry, detectActor } from '../lib/event-registry.mjs';
 import { parseFlags, hasFlag } from '../lib/flags.mjs';
-import { applyHarnessHomeFlag, resolveCopilotHome } from '../lib/paths.mjs';
-import { commandIndexEnvelope } from '../lib/command-index.mjs';
+import { applyHarnessHomeFlag } from '../lib/paths.mjs';
 import { createRedactor, redactedJson } from '../lib/redact.mjs';
 import { readPkgVersion } from '../lib/commands.mjs';
 import { newRunId, startRun, finishRun, runStatusFromReported, runStatusForExit } from '../lib/run-journal.mjs';
 import { setRunContext } from '../lib/run-context.mjs';
-import { resolveDomainCommandContext } from '../lib/domain-cmd.mjs';
-import { validateDomainContext } from '../lib/domain-context.mjs';
 
 const [, , command = 'help', ...args] = process.argv;
 // This renderer only writes error blocks, which go to stderr — detect there.
@@ -23,10 +20,10 @@ const ui = createStyle({ argv: args, stream: process.stderr });
 const out = createStyle({ argv: args });
 
 export const HELP_COMMAND_ORDER = [
-  'host', 'mcp', 'install', 'upgrade', 'doctor', 'inventory', 'domain', 'specs', 'experiment', 'performance', 'flows', 'diagrams', 'status', 'uninstall',
+  'host', 'mcp', 'install', 'upgrade', 'doctor', 'inventory', 'status', 'uninstall',
   'init-repo', 'prepare', 'migrate', 'index', 'plan-new', 'plan-update', 'worktree', 'route', 'config',
-  'model', 'trust', 'resources', 'review', 'graph',
-    'orient', 'gate', 'verify', 'checks', 'exec', 'bash', 'agent', 'validate-plan', 'compound', 'recall', 'get', 'edit', 'write', 'apply', 'todo', 'undo', 'search', 'lookup', 'tree', 'run', 'inspect', 'tui', 'events', 'report',
+  'trust', 'resources', 'api', 'review', 'graph',
+    'orient', 'gate', 'verify', 'checks', 'exec', 'bash', 'validate-plan', 'compound', 'recall', 'get', 'edit', 'write', 'apply', 'todo', 'undo', 'search', 'lookup', 'tree', 'run', 'inspect', 'events', 'report',
   'knowledge', 'consolidate', 'remember', 'correct', 'learning', 'learnings', 'eval-knowledge',
   'resolve',
 ];
@@ -204,22 +201,14 @@ export async function main() {
       } else {
         console.log(renderHelp());
       }
-    } else if (command === 'palette') {
-      const flags = parseFlags(args);
-      console.log(redactedJson(commandIndexEnvelope({
-        workspace: path.resolve(flags.workspace),
-        copilotHome: resolveCopilotHome(flags.copilotHome),
-      })));
     } else if (hasCommand(command) && commandHelpRequested(args, getCommand(command))) {
       console.log(renderCommandHelp(command));
     } else if (hasCommand(command)) {
       const { args: laneArgs, output } = extractOutputLane(args, getCommand(command));
       const runFlags = parseFlags(args);
       const executionWorkspace = path.resolve(runFlags.workspace);
-      const domainInput = {};
-      const domainContext = command === 'domain' ? resolveDomainCommandContext(laneArgs, { domainInput }) : null;
-      const runWorkspace = domainContext ? domainContext.root : executionWorkspace;
-      const journaling = (getCommand(command)?.workspaceJournal !== false || domainContext !== null) && !shouldSkipRunJournal(runFlags);
+      const runWorkspace = executionWorkspace;
+      const journaling = getCommand(command)?.workspaceJournal !== false && !shouldSkipRunJournal(runFlags);
       runId = newRunId();
       runStartedAt = Date.now();
       setRunContext({ run: runId, actor: detectActor() });
@@ -227,7 +216,6 @@ export async function main() {
       runJournalFlags = runFlags;
       const openRun = () => {
         if (!journaling || runOpened) return;
-        if (domainContext) validateDomainContext(domainContext, executionWorkspace);
         runOpened = true;
         startRun(runWorkspace, {
           run: runId,
@@ -243,10 +231,9 @@ export async function main() {
       };
       const events = createProcessEventRegistry(args, runId, { recordWorkspace: runWorkspace });
       let signal;
-      if (['verify', 'exec', 'bash', 'checks', 'agent', 'domain', 'experiment'].includes(command)) {
+      if (['verify', 'exec', 'bash', 'checks'].includes(command)) {
         const controller = new AbortController();
         process.once('SIGINT', () => controller.abort());
-        if (command === 'experiment') process.once('SIGTERM', () => controller.abort());
         signal = controller.signal;
       }
       code = await dispatchRegistered([command, ...laneArgs], {
@@ -254,8 +241,6 @@ export async function main() {
         output,
         events,
         signal,
-        domainContext,
-        domainInput,
         onRunStart: openRun,
                 reportStatus: (status) => { reportedStatus = status; },
       });

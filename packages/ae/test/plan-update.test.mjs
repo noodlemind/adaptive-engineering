@@ -20,9 +20,9 @@ function workspace() {
   roots.push(root);
   const ws = path.join(root, 'product');
   fs.mkdirSync(path.join(ws, 'docs', 'plans'), { recursive: true });
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'policy.yaml'), 'version: 1\nenforcement: enforce\ngate_ttl_minutes: 30\nevidence_ttl_hours: 24\n');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(ws, '.ae-project', 'policy.yaml'), 'version: 1\nenforcement: enforce\ngate_ttl_minutes: 30\nevidence_ttl_hours: 24\n');
+  fs.writeFileSync(path.join(ws, '.ae-project', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
   const git = (args) => spawnSync('git', args, {
     cwd: ws,
     encoding: 'utf8',
@@ -60,7 +60,7 @@ function newPlan(ws, type = 'feat') {
 
 test('plan-update refuses a path outside the plan store and does not write it', () => {
   const ws = workspace();
-  const outside = path.join(aeHome(ws), 'trust.yaml');
+  const outside = path.join(aeHome(ws), 'trust-index', 'outside.yaml');
   fs.mkdirSync(path.dirname(outside), { recursive: true });
   fs.writeFileSync(outside, 'trust: no\n');
   const refused = harness(ws, ['plan-update', '--plan', outside, '--status', 'done', '--json']);

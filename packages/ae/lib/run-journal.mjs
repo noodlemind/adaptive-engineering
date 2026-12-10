@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureHarnessDir } from './session.mjs';
-import { assertNoSymlinkAncestors } from './fs-safe.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir } from './project-layout.mjs';
+import { assertNoSymlinkAncestors, readFileNoFollow } from './fs-safe.mjs';
 import { createRedactor } from './redact.mjs';
 import { appendGuarded, pruneJournalFile } from './retention.mjs';
 import { retentionDaysFor } from './retention-config.mjs';
@@ -44,8 +44,8 @@ export function runStatusForExit(code, { cancelled = false, timedOut = false } =
   return 'failed';
 }
 
-export function runsPath(workspace) {
-  return path.join(workspace, '.harness', RUNS_FILE);
+export function runsPath(workspace, { home } = {}) {
+  return path.join(checkoutRuntimeDir(workspace, { home }), RUNS_FILE);
 }
 
 export function newRunId() {
@@ -53,12 +53,14 @@ export function newRunId() {
 }
 
 function append(workspace, record, flags = {}) {
-  if (ensureHarnessDir(workspace, false) === null) return null;
-    if (!assertNoSymlinkAncestors(path.resolve(workspace), path.join('.harness', RUNS_FILE))) {
+  const home = flags?.harnessHome || flags?.home;
+  const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun: false });
+  if (runtimeDir === null) return null;
+  if (!assertNoSymlinkAncestors(runtimeDir, RUNS_FILE)) {
     return null;
   }
-    const safe = createRedactor().redactValue(record);
-  const file = runsPath(workspace);
+  const safe = createRedactor().redactValue(record);
+  const file = runsPath(workspace, { home });
   ensureNewlineTerminated(file);
   appendGuarded(file, `${JSON.stringify(safe)}\n`);
     pruneJournalFile(file, {
@@ -106,32 +108,39 @@ export function finishRun(workspace, { run, status, exitCode = null, durationMs 
 }
 
 function ensureNewlineTerminated(file) {
+  let fd = null;
   try {
-    const size = fs.statSync(file).size;
-    if (size === 0) return;
-    const fd = fs.openSync(file, 'r');
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.isSymbolicLink() || st.size === 0) return;
+    const nofollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | nofollow);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size === 0) return;
     const tail = Buffer.alloc(1);
-    fs.readSync(fd, tail, 0, 1, size - 1);
+    fs.readSync(fd, tail, 0, 1, stat.size - 1);
     fs.closeSync(fd);
+    fd = null;
     if (tail.toString() !== '\n') fs.appendFileSync(file, '\n', 'utf8');
   } catch {
-    /* nothing to terminate */
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* already closed */ }
+    }
   }
 }
 
 /** Note that entries were removed, and why. See the module doc on pruning. */
-export function recordPrune(workspace, { removed, reason, ts = new Date().toISOString() }) {
-  return append(workspace, { schema: RUN_SCHEMA, type: 'journal.pruned', ts, removed, reason });
+export function recordPrune(workspace, { removed, reason, ts = new Date().toISOString(), flags = {} }) {
+  return append(workspace, { schema: RUN_SCHEMA, type: 'journal.pruned', ts, removed, reason }, flags);
 }
 
 /** Every raw journal record, in write order. A malformed line is skipped rather
  * than fatal — a torn final write from a crash must not make the whole history
  * unreadable, which is the failure the journal exists to survive. */
-export function readJournal(workspace) {
-  const file = runsPath(workspace);
-  if (!fs.existsSync(file)) return [];
-  return fs
-    .readFileSync(file, 'utf8')
+export function readJournal(workspace, { home } = {}) {
+  const file = runsPath(workspace, { home });
+  const raw = readFileNoFollow(file, { root: checkoutRuntimeDir(workspace, { home }) });
+  if (raw === null) return [];
+  return raw
     .split('\n')
     .filter(Boolean)
     .map((line) => {
@@ -244,5 +253,5 @@ export function sortRuns(runs) {
 }
 
 export function readRuns(workspace, filters = {}, options = {}) {
-  return sortRuns(queryRuns(foldRuns(readJournal(workspace), options), filters));
+  return sortRuns(queryRuns(foldRuns(readJournal(workspace, { home: options.home }), options), filters));
 }

@@ -105,9 +105,9 @@ test('lookup skill sonar returns the Copilot home file when the workspace has a 
 test('plan-new refuses a personal skill path and names ae resources create', () => {
   const home = tempDir('corpus-plan-home-');
   const workspace = tempDir('corpus-plan-ws-');
-  fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
   fs.writeFileSync(
-    path.join(workspace, '.github', 'harness', 'checks.yaml'),
+    path.join(workspace, '.ae-project', 'checks.yaml'),
     'version: 1\nchecks:\n  unit-tests:\n    command: [node, -e, process.exit(0)]\n',
   );
   const result = run([

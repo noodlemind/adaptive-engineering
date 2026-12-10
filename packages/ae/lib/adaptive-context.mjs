@@ -6,7 +6,7 @@ import { resourceCandidates } from './resource-candidates.mjs';
 import { readSession } from './session.mjs';
 import { currentSkillActivation } from './skill-provenance.mjs';
 import { loadPlan } from './plan-parse.mjs';
-import { planRecordRoot } from './domain-context.mjs';
+import { planRecordRoot, planHome } from './plan-authority.mjs';
 import { recordHash, readReviewRecord, nativeReviewPacketBinding } from './review.mjs';
 import { reviewHash } from './review-preparation.mjs';
 import { validateReviewObservation } from './native-specialist-observation.mjs';
@@ -98,9 +98,10 @@ function reviewedAgentUses(options, session) {
     const plan = loadPlan(options.workspace, session.activePlan, { home: options.home });
     if (!plan || options.plan && plan.path !== (options.plan.path || options.plan)) return [];
     const recordRoot = planRecordRoot(options.workspace, plan);
-    const pointer = readReviewRecord(recordRoot, `.harness/reviews/latest/${recordHash(plan.path)}.json`);
+    const home = planHome(options.workspace, plan, options.home);
+    const pointer = readReviewRecord(recordRoot, `reviews/latest/${recordHash(plan.path)}.json`, { home });
     if (!/^[a-f0-9]{64}$/.test(pointer?.id || '')) return [];
-    const record = readReviewRecord(recordRoot, `.harness/reviews/records/${pointer.id}.json`);
+    const record = readReviewRecord(recordRoot, `reviews/records/${pointer.id}.json`, { home });
     if (record?.version !== 2 || record.id !== pointer.id || record.plan !== plan.path || !record.adaptive?.independentReview || !Array.isArray(record.results)) return [];
     const { id, recordedAt, ...value } = record;
     if (reviewHash(value) !== id) return [];
@@ -126,7 +127,7 @@ function reviewedAgentUses(options, session) {
 
 /** Preserve actual loaded resource versions without accepting authored provenance fields. */
 export function loadedResourceUses({ workspace, copilotHome, home, skillsHome, host, plan } = {}) {
-  const session = readSession(workspace);
+  const session = readSession(workspace, { home });
   if (!session?.sessionId) return [];
   const options = capabilityOptions({ workspace, copilotHome, home, skillsHome, host });
   const agents = reviewedAgentUses({ ...options, plan }, session);

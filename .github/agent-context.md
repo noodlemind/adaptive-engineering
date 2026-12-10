@@ -14,7 +14,12 @@ Source paths below describe the shared corpus and legacy Copilot hydration. `ae 
 - `packages/ae/corpus/knowledge/` — team-wide solutions and manifest (hydrated to `~/.copilot/knowledge/`), primitive creation, domain workflows, README maintenance, quick Q&A, and utilities
 - `packages/ae/corpus/instructions/` — 5 scoped instructions (harness-global, TypeScript, Python, Java, PostgreSQL); Spring Boot and AWS SDK guidance live as on-demand skill references under `~/.copilot/skills/java/` and `~/.copilot/skills/aws/`
 - `packages/ae/corpus/skills/code-review/references/checks/` — bundled review checks discovered by `/code-review`
-- `.github/checks/` — optional product-specific review check examples
+- `.ae-project/` and `.github/checks/` — product policy/checks/routing (`.ae-project/` replaces legacy `.github/harness/`) and optional product review check examples
+- `~/.ae/checkouts/<checkout-id>/` — externalized checkout runtime state (`session.json`, `decisions/`) keeping product checkouts free of `.harness/` clutter; per-project trust lives under `~/.ae/trust-index/`
+- `packages/ae/lib/structural/sqlite-store.mjs` — `node:sqlite` WAL local structural index under `~/.ae/index/`
+- `packages/ae/lib/hosts/host-profiles.mjs` — realtime dynamic host compiler for `claude-code`, `codex`, `cursor`, `terminal`, and `copilot`
+- `packages/ae/lib/workspace-port.mjs` & `packages/ae/lib/blink-client.mjs` — unified Blink v0.11.0 CLI & `--batch` integration (never MCP) when `blink.home` is configured
+- `packages/ae/lib/secret-store.mjs` & `packages/ae/lib/api-connections.mjs` (`ae api`) — OS keychain / env / 1Password credential lookup and Blink-backed non-secret API profiles/notes (`api-integration` skill, read-only `api-integrator` specialist)
 - `~/.ae/projects/<repo-id>/plans/` — new plans; existing `docs/plans/` and `.harness/plans/` remain readable legacy locations
 - `packages/ae/corpus/knowledge/solutions/` — team-wide compounded learnings (hydrated to `~/.copilot/knowledge/`); product repos write new private episodes to `~/.ae/projects/<repo-id>/docs/solutions/`; committed `docs/solutions/` remains readable
 - `docs/brainstorms/` — brainstorm documents from `/brainstorming` skill

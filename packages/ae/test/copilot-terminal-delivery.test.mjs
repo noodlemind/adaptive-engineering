@@ -12,7 +12,7 @@ function fixture(t) {
   const workspace = path.join(root, 'product');
   const home = path.join(root, 'state');
   const copilotHome = path.join(root, 'copilot');
-  const policy = path.join(workspace, '.github', 'harness');
+  const policy = path.join(workspace, '.ae-project');
   const env = { ...process.env, AE_HOME: home, HARNESS_HOME: home, COPILOT_HOME: copilotHome };
   let timestamp = Date.now();
   fs.mkdirSync(policy, { recursive: true });

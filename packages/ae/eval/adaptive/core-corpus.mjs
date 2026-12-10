@@ -13,7 +13,7 @@ export const CORE_CORPUS_MANIFEST = Object.freeze({
   skills: Object.freeze(['engineer', 'ensure-plan', 'create-primitive', 'ensure-capability', 'code-review', 'document-review', 'recall', 'compound-learnings', 'consolidate', 'index-memory', 'auto-compound', 'auto-skill-draft', 'setup-models', 'architect', 'plan-issue', 'caffeinated', 'capture-issue', 'codebase-context']),
   agents: Object.freeze(['engineer', 'decision-agent']),
   instructions: Object.freeze(['harness-global']),
-  shared: Object.freeze(['skills/references', 'skills/codebase-context/references/diagrams.md', 'skills/codebase-context/references/flow-models.md', 'hooks', 'hosts', 'knowledge', 'copilot-instructions.md']),
+  shared: Object.freeze(['skills/references', 'hooks', 'hosts', 'knowledge', 'copilot-instructions.md']),
   bootstrapSkills: Object.freeze(['engineer', 'ensure-plan', 'create-primitive', 'ensure-capability']),
   optionalSkillDependencies: Object.freeze(['code-review', 'document-review', 'recall', 'compound-learnings', 'consolidate', 'index-memory', 'auto-compound', 'auto-skill-draft', 'setup-models', 'architect', 'plan-issue', 'caffeinated', 'capture-issue', 'codebase-context']),
   reason: 'Engineer activation, plan operations, primitive creation, review, recall and compounding retain their complete references. Domain judgment is supplied by consented external or acquired resources.',

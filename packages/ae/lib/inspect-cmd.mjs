@@ -4,12 +4,12 @@
  */
 import path from 'node:path';
 import { parseFlags } from './flags.mjs';
+import { positionalsOf } from './positionals.mjs';
 import { resolveCopilotHome } from './paths.mjs';
 import { isProjectTrusted } from './trust.mjs';
 import { CONFIG_KEYS, CONFIG_SCHEMA, resolveConfig } from './config.mjs';
 import { createStyle, keyWidthFor, EXIT } from './style.mjs';
 import { redactedJson } from './redact.mjs';
-import { modelStatus } from './model-cmd.mjs';
 
 const ui = createStyle({ argv: process.argv.slice(2) });
 
@@ -21,13 +21,7 @@ function usageError(message, hint) {
 
 function context(argv) {
   const flags = parseFlags(argv);
-  const positionals = [];
-  for (const a of argv) {
-    if (a === '--') break;
-    if (a.startsWith('--')) continue;
-    positionals.push(a);
-    if (positionals.length === 2) break;
-  }
+  const positionals = positionalsOf(argv, { limit: 2 });
   return {
     flags,
     verb: positionals[0] || 'config',
@@ -46,15 +40,9 @@ export async function inspectResultOf(argv, ctx = {}) {
 
   const projectTrusted = isProjectTrusted({ workspace, copilotHome });
   const resolved = resolveConfig({ copilotHome, workspace, projectTrusted });
-  let model = null;
-  try {
-    model = modelStatus({ workspace, copilotHome });
-  } catch {
-    model = null;
-  }
 
   if (verb === 'config') {
-    const keys = key ? [key] : ['agent.enabled', 'agent.providers', 'agent.model', 'exec.bash_enabled', 'exec.timeout_seconds'];
+    const keys = key ? [key] : ['exec.bash_enabled', 'exec.timeout_seconds', 'exec.network', 'checks.env_allowlist'];
     const settings = [];
     for (const k of keys) {
       if (!(k in CONFIG_SCHEMA) && !Object.hasOwn(resolved.values, k)) {
@@ -78,11 +66,6 @@ export async function inspectResultOf(argv, ctx = {}) {
       workspace,
       files: resolved.files,
       settings,
-      model: model ? {
-        agentEnabled: model.agentEnabled,
-        provider: model.provider,
-        model: model.model,
-      } : null,
     };
   }
 
@@ -92,7 +75,6 @@ export async function inspectResultOf(argv, ctx = {}) {
       verb: 'permissions',
       workspace,
       projectTrusted,
-      agentEnabled: model?.agentEnabled === true,
       bashEnabled: resolved.values['exec.bash_enabled'] !== false,
       network: resolved.values['exec.network'] ?? null,
       timeoutSeconds: resolved.values['exec.timeout_seconds'] ?? null,
@@ -115,8 +97,7 @@ export async function inspectResultOf(argv, ctx = {}) {
     schema: 1,
     verb: 'tools',
     bashEnabled: resolved.values['exec.bash_enabled'] !== false,
-    agentEnabled: model?.agentEnabled === true,
-    keys: CONFIG_KEYS.filter((k) => k.startsWith('exec.') || k.startsWith('agent.')),
+    keys: CONFIG_KEYS.filter((k) => k.startsWith('exec.')),
   };
 }
 
@@ -128,7 +109,7 @@ export async function cmdInspect(argv, ctx = {}) {
     return;
   }
   if (result.verb === 'config') {
-    const keyWidth = keyWidthFor(['inspect', ...result.settings.map((s) => s.key), 'file', 'model']);
+    const keyWidth = keyWidthFor(['inspect', ...result.settings.map((s) => s.key), 'file']);
     console.log(ui.line({ key: 'inspect', value: 'config', note: result.workspace, keyWidth }));
     for (const s of result.settings) {
       const val = Array.isArray(s.value) ? (s.value.length ? s.value.join(',') : '(empty)') : String(s.value);
@@ -140,21 +121,12 @@ export async function cmdInspect(argv, ctx = {}) {
         keyWidth,
       }));
     }
-    if (result.model) {
-      console.log(ui.line({
-        key: 'model',
-        value: result.model.model || '(none)',
-        note: result.model.agentEnabled ? `agent on · ${result.model.provider || ''}` : 'agent off',
-        keyWidth,
-      }));
-    }
     return;
   }
   if (result.verb === 'permissions') {
-    const keyWidth = keyWidthFor(['inspect', 'trusted', 'agent', 'bash', 'network', 'timeout']);
+    const keyWidth = keyWidthFor(['inspect', 'trusted', 'bash', 'network', 'timeout']);
     console.log(ui.line({ key: 'inspect', value: 'permissions', keyWidth }));
     console.log(ui.line({ state: result.projectTrusted ? 'ok' : 'warn', key: 'trusted', value: String(result.projectTrusted), keyWidth }));
-    console.log(ui.line({ key: 'agent', value: result.agentEnabled ? 'on' : 'off', keyWidth }));
     console.log(ui.line({ key: 'bash', value: result.bashEnabled ? 'allowed' : 'denied', keyWidth }));
     if (result.network != null) console.log(ui.line({ key: 'network', value: String(result.network), keyWidth }));
     if (result.timeoutSeconds != null) console.log(ui.line({ key: 'timeout', value: `${result.timeoutSeconds}s`, keyWidth }));
@@ -168,10 +140,9 @@ export async function cmdInspect(argv, ctx = {}) {
     console.log(ui.line({ key: 'trusted', value: String(result.projectTrusted), keyWidth }));
     return;
   }
-  const keyWidth = keyWidthFor(['inspect', 'bash', 'agent']);
+  const keyWidth = keyWidthFor(['inspect', 'bash']);
   console.log(ui.line({ key: 'inspect', value: 'tools', keyWidth }));
   console.log(ui.line({ key: 'bash', value: result.bashEnabled ? 'on' : 'off', keyWidth }));
-  console.log(ui.line({ key: 'agent', value: result.agentEnabled ? 'on' : 'off', keyWidth }));
 }
 
 export function inspectExitFor() {

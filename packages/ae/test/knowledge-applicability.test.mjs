@@ -11,6 +11,7 @@ import { ensureStore, listLearnings, parseLearningFrontmatter, repoId, serialize
 import { explainLearnings, rankLearnings, retrievalExclusion } from '../lib/knowledge/retrieve.mjs';
 import { listingView, whyView } from '../lib/knowledge/listing.mjs';
 import { buildPromotionOps, PROMOTE_OPS_REL } from '../lib/knowledge/promote.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { applicabilityBytes, hasSourceIdentityBindings, learningApplicability } from '../lib/knowledge/applicability.mjs';
 
 const hash = text => crypto.createHash('sha256').update(text).digest('hex');
@@ -203,7 +204,7 @@ test('branch promotion preserves the source binding instead of blessing newer im
   c.put(binding.path, 'export const retry = 4;\n');
   const emitted = buildPromotionOps({ workspace: c.workspace, home: c.home, all: true });
   assert.equal(emitted.pass, true, emitted.blockedReason);
-  const promoted = applyOps({ workspace: c.workspace, home: c.home, opsPath: path.join(c.workspace, PROMOTE_OPS_REL) });
+  const promoted = applyOps({ workspace: c.workspace, home: c.home, opsPath: path.join(checkoutRuntimeDir(c.workspace, { home: c.home }), PROMOTE_OPS_REL) });
   assert.equal(promoted.exitCode, 0, JSON.stringify(promoted));
   const golden = listLearnings(c.dir).find(row => row.id === 'runtime/branch');
   assert.deepEqual(golden.fm.source_bindings, [binding]);

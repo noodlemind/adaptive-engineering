@@ -349,6 +349,7 @@ export function prepareTask({ series, index, runRoot, carried = {}, extraFiles =
   git(['remote', 'add', 'origin', origin]);
   ensureHarnessDir(workspace, false);
   const control = path.join(workspace, '.harness');
+  fs.mkdirSync(control, { recursive: true });
   fs.writeFileSync(path.join(control, 'context-verify.mjs'), publicVerifierSource(task.publicChecks), { mode: 0o444 });
   const checkerHash = hash(fs.readFileSync(checker));
   const checkText = JSON.stringify({ checks: scoredChecks(task) });
@@ -637,7 +638,7 @@ function provenanceFor({ catalog, protocol, arms, repeats, model, host, series }
     checkerTimeoutMs: protocol.checkerTimeoutMs, repeats, arms, series: series.map(item => item.id), origin: protocol.origin, carryForward: protocol.carryForward,
   };
   provenance.configHash = hash(JSON.stringify(provenance));
-  provenance.sourceHash = hash(execFileSync('git', ['ls-files', '-z', 'packages/ae/lib', 'packages/ae/bin', 'packages/ae/corpus', 'packages/ae/eval/context', 'packages/ae/eval/memory'], { cwd: repoRoot }).toString().split('\0').filter(Boolean).map(file => `${file}:${hash(fs.readFileSync(path.resolve(repoRoot, file)))}`).join('\n'));
+  provenance.sourceHash = hash(execFileSync('git', ['ls-files', '-z', 'packages/ae/lib', 'packages/ae/bin', 'packages/ae/corpus', 'packages/ae/eval/context', 'packages/ae/eval/memory'], { cwd: repoRoot }).toString().split('\0').filter(file => file && fs.existsSync(path.resolve(repoRoot, file))).map(file => `${file}:${hash(fs.readFileSync(path.resolve(repoRoot, file)))}`).join('\n'));
   provenance.batch = hash(`${provenance.configHash}:${provenance.sourceHash}:${randomBytes(8).toString('hex')}`);
   return provenance;
 }

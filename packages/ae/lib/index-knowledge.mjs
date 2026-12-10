@@ -1,4 +1,6 @@
-import { planRecordRoot } from './domain-context.mjs';
+import { planRecordRoot } from './plan-authority.mjs';
+import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../corpus/hooks/lib/product-diff.mjs';
 import fs from 'fs';
 import path from 'path';
 import { runBuildPostingsIndex } from './postings-index.mjs';
@@ -123,7 +125,20 @@ export function runIndexKnowledge(options) {
   return withKnowledgeIndexLock(options, rebuild => rebuild());
 }
 
+function resolveHeadSha(workspace) {
+  if (!workspace) return null;
+  const r = spawnGitSync(['-C', workspace, 'rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+    env: gitMetadataEnvironment(),
+    timeout: 10_000,
+  });
+  return r.status === 0 ? r.stdout.trim() || null : null;
+}
+
 function rebuildKnowledgeIndex({ knowledgeRoot, workspace, copilotHome, flags, log, home, plan = null }) {
+  const resolvedHome = home ?? flags?.harnessHome ?? flags?.home;
+  const headSha = flags?.headSha !== undefined ? flags.headSha : resolveHeadSha(workspace);
+  const buildFlags = { ...(flags || {}), headSha };
   const roots = [];
   const manifestRoot = knowledgeRoot || (copilotHome ? path.join(copilotHome, 'knowledge') : null);
   if (manifestRoot) {
@@ -133,7 +148,7 @@ function rebuildKnowledgeIndex({ knowledgeRoot, workspace, copilotHome, flags, l
       base: manifestRoot,
     });
   }
-  for (const scanned of solutionsScanRoots(workspace, { home: home ?? flags?.home })) {
+  for (const scanned of solutionsScanRoots(workspace, { home: resolvedHome })) {
     roots.push({
       dir: scanned.dir,
       scope: scanned.kind === 'user' ? 'product-user' : 'product',
@@ -198,12 +213,12 @@ function rebuildKnowledgeIndex({ knowledgeRoot, workspace, copilotHome, flags, l
   const projectManifest = projectManifestContent(repoId(workspace), today, manifestEntries);
   if (flags.dryRun) {
     log(`would write ${manifestPath} (${entries.length} entries)`);
-    const indexDir = selectedIndexDir || resolveIndexDir(copilotHome || '', workspace, home);
-    runBuildPostingsIndex({ entries, indexDir, manifestUpdated: today, manifestContent: corpus, projectManifest, flags });
+    const indexDir = selectedIndexDir || resolveIndexDir(copilotHome || '', workspace, resolvedHome);
+    runBuildPostingsIndex({ entries, indexDir, manifestUpdated: today, manifestContent: corpus, projectManifest, flags: buildFlags });
     log(`would write ${indexDir} (${entries.length} postings)`);
     return { entries: entries.length, manifestPath, indexDir };
   }
-  const indexDir = selectedIndexDir || resolveIndexDir(copilotHome || '', workspace, home);
+  const indexDir = selectedIndexDir || resolveIndexDir(copilotHome || '', workspace, resolvedHome);
   const previous = fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath) : null;
   const before = [PROJECT_MANIFEST_FILE, 'postings.json', 'meta.json'].map(name => {
     const full = path.join(indexDir, name);
@@ -223,7 +238,7 @@ function rebuildKnowledgeIndex({ knowledgeRoot, workspace, copilotHome, flags, l
       manifestUpdated: today,
       manifestContent: corpus,
       projectManifest,
-      flags,
+      flags: buildFlags,
     });
   } catch (error) {
     if (previous === null) fs.rmSync(manifestPath, { force: true });

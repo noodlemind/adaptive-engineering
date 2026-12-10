@@ -12,7 +12,7 @@ export function readOrientSlice({ workspace, copilotHome, flags = {}, query = ''
         ...facts.session, lastQuery: q, lastOrientReadAt: new Date().toISOString(), files: facts.namedFiles, lastContextFiles: facts.namedFiles,
         ...(facts.active ? { activePlan: facts.active.path } : {}),
         contextSnapshot: record ? { version: 2, state: record.coverage.sourceState, sourceState: record.sourceState, plan: record.task.plan, contractDigest: record.task.contractDigest, policyDigest: record.policyDigest, evidence: record.evidence, evidenceOmitted: record.coverage.evidenceOmitted } : null,
-      });
+      }, false, { home: flags.harnessHome || flags.home });
     } catch {
       process.stderr.write('repeat check was not armed\n');
     }

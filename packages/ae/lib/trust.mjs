@@ -12,13 +12,15 @@ import { withPlanUpdateLock } from './plan-update.mjs';
 
 import { resolveProjectAuthority } from './project-authority.mjs';
 
-export const TRUST_SCHEMA_VERSION = 1;
+export const TRUST_SCHEMA_VERSION = 2;
+export const TRUST_INDEX_DIR = 'trust-index';
+export const USER_GRANTS_FILE = 'user-grants.yaml';
 
 export const PINNED_FILES = Object.freeze([
-  path.join('.github', 'harness', 'config.yaml'),
-  path.join('.github', 'harness', 'policy.yaml'),
-  path.join('.github', 'harness', 'checks.yaml'),
-  path.join('.github', 'harness', 'routing.yaml'),
+  path.join('.ae-project', 'config.yaml'),
+  path.join('.ae-project', 'policy.yaml'),
+  path.join('.ae-project', 'checks.yaml'),
+  path.join('.ae-project', 'routing.yaml'),
 ]);
 
 /** Pins hashed before routing.yaml joined the list. */
@@ -38,14 +40,24 @@ function trustRoot({ home, copilotHome } = {}) {
   return harnessGlobalHome();
 }
 
-/** User-scope approval file. A string argument is a copilot or fixture home. */
-export function trustStorePath(homeOrCopilot) {
-  if (typeof homeOrCopilot === 'string') return path.join(trustRoot({ copilotHome: homeOrCopilot }), 'trust.yaml');
-  return path.join(trustRoot(homeOrCopilot || {}), 'trust.yaml');
+/** Directory holding per-project approval files (<home>/trust-index/<project-id>.yaml). */
+export function trustIndexDir(homeOrCopilot) {
+  if (typeof homeOrCopilot === 'string') return path.join(trustRoot({ copilotHome: homeOrCopilot }), TRUST_INDEX_DIR);
+  return path.join(trustRoot(homeOrCopilot || {}), TRUST_INDEX_DIR);
 }
 
-export function legacyTrustStorePath(copilotHome) {
-  return path.join(path.resolve(copilotHome || resolveCopilotHome(undefined)), 'harness', 'trust.yaml');
+/** User-scope standing grant file (<home>/user-grants.yaml). */
+export function userGrantsPath(homeOrCopilot) {
+  if (typeof homeOrCopilot === 'string') return path.join(trustRoot({ copilotHome: homeOrCopilot }), USER_GRANTS_FILE);
+  return path.join(trustRoot(homeOrCopilot || {}), USER_GRANTS_FILE);
+}
+
+/** Per-project approval file when workspace is supplied, otherwise trust-index dir. */
+export function trustStorePath(homeOrCopilot, workspace) {
+  const dir = trustIndexDir(homeOrCopilot);
+  const ws = workspace ?? (homeOrCopilot && typeof homeOrCopilot === 'object' ? homeOrCopilot.workspace : undefined);
+  if (!ws) return dir;
+  return path.join(dir, `${projectIdentity(ws).id}.yaml`);
 }
 
 export function projectIdentity(workspace) {
@@ -103,60 +115,58 @@ export function digestMatchesApproval(recordDigest, workspace, options) {
   return snapshotMatchesApproval(recordDigest, policySnapshot(workspace, PINNED_FILES, options));
 }
 
-function parseStoreFile(file, root) {
-  try {
-    if (!assertNoSymlinkAncestors(root, path.relative(root, file))) throw new Error('unsafe trust store');
-    const doc = YAML.parse(readFileNoFollow(file, { root, maxBytes: 1024 * 1024 }) || 'null', { maxAliasCount: 50 });
-    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-      return { version: TRUST_SCHEMA_VERSION, projects: {}, unreadable: true };
-    }
-    const projects = doc.projects;
-    if (projects === undefined || projects === null || typeof projects !== 'object' || Array.isArray(projects)) {
-      return { version: TRUST_SCHEMA_VERSION, projects: {}, unreadable: true };
-    }
-    if ((doc.version !== undefined && doc.version !== TRUST_SCHEMA_VERSION) || Object.values(projects).some(record => !record || typeof record !== 'object' || Array.isArray(record)
-      || !['trusted', 'revoked', 'conflict'].includes(record.status) || record.status === 'trusted' && typeof record.digest !== 'string')) {
-      return { version: TRUST_SCHEMA_VERSION, projects: {}, unreadable: true };
-    }
-    return { version: doc.version || TRUST_SCHEMA_VERSION, projects };
-  } catch {
-    return { version: TRUST_SCHEMA_VERSION, projects: {}, unreadable: true };
-  }
+function projectTrustRel(identity) {
+  return path.join(TRUST_INDEX_DIR, `${identity.id}.yaml`);
 }
 
-function withTrustStoreLock(options, action) {
-  const root = trustRoot(options);
-  if (!assertNoSymlinkAncestors(root, 'trust.yaml')) throw Object.assign(new Error('trust store path is unsafe or symlinked'), { code: 'E_TARGET', exit: 1 });
-  fs.mkdirSync(root, { recursive: true });
-  return withPlanUpdateLock(path.join(root, 'trust.yaml'), action);
+function validProjectRecordDoc(doc, identity) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+  if (doc.version !== TRUST_SCHEMA_VERSION || doc.scope !== 'project' || doc.id !== identity.id) return false;
+  if (typeof doc.project !== 'string' || !approvalMatches(doc.project, identity)) return false;
+  if (!['trusted', 'revoked', 'conflict'].includes(doc.status)) return false;
+  if (doc.status === 'trusted' && (typeof doc.digest !== 'string' || !doc.digest)) return false;
+  return true;
 }
 
-function readStore({ copilotHome, home } = {}, { locked = false, migrate = true } = {}) {
-  const file = trustStorePath({ copilotHome, home });
-  try {
-    const root = trustRoot({ copilotHome, home });
-    if (!assertNoSymlinkAncestors(root, 'trust.yaml')) throw new Error('unsafe trust store');
-    if (fs.lstatSync(file, { throwIfNoEntry: false })) return parseStoreFile(file, root);
-    const legacyRoot = path.resolve(copilotHome || resolveCopilotHome(undefined));
-    const legacy = legacyTrustStorePath(legacyRoot);
-    if (path.resolve(legacy) === path.resolve(file)) return { version: TRUST_SCHEMA_VERSION, projects: {} };
-    if (!assertNoSymlinkAncestors(legacyRoot, path.relative(legacyRoot, legacy))) throw new Error('unsafe legacy trust store');
-    if (!fs.lstatSync(legacy, { throwIfNoEntry: false })) return { version: TRUST_SCHEMA_VERSION, projects: {} };
-    if (!locked && migrate) return withTrustStoreLock({ copilotHome, home }, () => readStore({ copilotHome, home }, { locked: true }));
-    const parsed = parseStoreFile(legacy, legacyRoot);
-    if (parsed.unreadable || !migrate) return parsed;
-    writeStore({ copilotHome, home }, parsed);
-    return parsed;
-  } catch {
-    return { version: TRUST_SCHEMA_VERSION, projects: {}, unreadable: true };
-  }
-}
-
-function writeStore({ copilotHome, home } = {}, store) {
+function readProjectRecord({ copilotHome, home } = {}, identity) {
   const root = trustRoot({ home, copilotHome });
-  const written = writeFileContained(root, 'trust.yaml', YAML.stringify(store));
+  const rel = projectTrustRel(identity);
+  const file = path.join(root, rel);
+  try {
+    if (!assertNoSymlinkAncestors(root, rel)) return { record: null, unreadable: true };
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return { record: null, unreadable: false };
+    const doc = YAML.parse(readFileNoFollow(file, { root, maxBytes: 1024 * 1024 }) || 'null', { maxAliasCount: 50 });
+    if (!validProjectRecordDoc(doc, identity)) return { record: null, unreadable: true };
+    return { record: doc, unreadable: false };
+  } catch {
+    return { record: null, unreadable: true };
+  }
+}
+
+function withProjectTrustLock(options, identity, action) {
+  const root = trustRoot(options);
+  const rel = projectTrustRel(identity);
+  if (!assertNoSymlinkAncestors(root, rel)) {
+    throw Object.assign(new Error('trust store path is unsafe or symlinked'), { code: 'E_TARGET', exit: 1 });
+  }
+  fs.mkdirSync(path.join(root, TRUST_INDEX_DIR), { recursive: true });
+  return withPlanUpdateLock(path.join(root, rel), action);
+}
+
+function writeProjectRecord({ copilotHome, home } = {}, identity, record) {
+  const root = trustRoot({ home, copilotHome });
+  const rel = projectTrustRel(identity);
+  const payload = {
+    version: TRUST_SCHEMA_VERSION,
+    scope: 'project',
+    id: identity.id,
+    project: identity.root,
+    ...record,
+  };
+  const written = writeFileContained(root, rel, YAML.stringify(payload));
   if (!written) {
-    throw Object.assign(new Error(`could not write the trust store at ${path.join(root, 'trust.yaml')}`), {
+    throw Object.assign(new Error(`could not write the trust store at ${path.join(root, rel)}`), {
       code: 'E_TARGET',
       exit: 1,
       hint: 'the path is not writable, or an ancestor is a symlink out of the home directory',
@@ -165,8 +175,8 @@ function writeStore({ copilotHome, home } = {}, store) {
   return written;
 }
 
-function approvalState(record, snapshot, store) {
-  if (store.unreadable) return { state: 'untrusted', cause: 'store-unreadable', reason: 'the trust store could not be read, so nothing is trusted' };
+function approvalState(record, snapshot, unreadable) {
+  if (unreadable) return { state: 'untrusted', cause: 'store-unreadable', reason: 'the trust store could not be read, so nothing is trusted' };
   if (record?.status === 'conflict') return { state: 'untrusted', cause: 'own-conflict', reason: 'conflicting approvals for this project require inspection' };
   if (snapshot === null) return { state: 'untrusted', cause: 'authority-unavailable', reason: 'a pinned policy source is unreadable, unsafe, nonregular or larger than 1 MiB' };
   if (record?.status === 'revoked') return { state: 'revoked', cause: 'own-revoked', reason: 'trust was explicitly revoked' };
@@ -226,7 +236,7 @@ function recoveryFor({ trusted, cause, reason, authority, pinned, binding, prima
   if (cause === 'authority-unavailable') {
     return { owner: 'engineer', kind: 'inspect-authority', message: `Inspect the selected project authority. ${authority.error || reason}.`, inspect, command: null };
   }
-  if (binding.store !== path.join(binding.home, 'trust.yaml')) {
+  if (binding.store !== path.join(binding.home, TRUST_INDEX_DIR, `${projectIdentity(binding.workspace).id}.yaml`)) {
     return { owner: 'engineer', kind: 'select-binding', message: `Reconcile the selected authority home ${binding.home} and trust store ${binding.store} before requesting approval. Selecting --ae-home would change this invocation's trust store.`, inspect: [...inspect, binding.store], command: null };
   }
   if (primary) {
@@ -257,51 +267,40 @@ function approvalMatches(root, identity) {
   return path.isAbsolute(root) && assertNoSymlinkAncestors(anchor, path.relative(anchor, root)) && projectIdentity(root).root === identity.root;
 }
 
-function projectApproval(store, identity) {
-  const matches = Object.entries(store.projects).filter(([root]) => approvalMatches(root, identity));
-  if (matches.length > 1) return { status: 'conflict' };
-  return matches[0]?.[1] ?? null;
-}
-
-function setProjectApproval(store, identity, record) {
-  for (const root of Object.keys(store.projects)) {
-    if (approvalMatches(root, identity)) delete store.projects[root];
-  }
-  store.projects[identity.root] = record;
-}
-
-export function trustStatus({ workspace, copilotHome, home, skillsHome, readOnly = false }) {
+export function trustStatus({ workspace, copilotHome, home, skillsHome }) {
   const identity = projectIdentity(workspace);
-  const binding = { workspace: identity.root, home: path.resolve(home || harnessGlobalHome()), copilotHome: resolveCopilotHome(copilotHome), store: trustStorePath({ copilotHome, home }) };
+  const binding = { workspace: identity.root, home: path.resolve(home || harnessGlobalHome()), copilotHome: resolveCopilotHome(copilotHome), store: trustStorePath({ copilotHome, home }, identity.root) };
   const authorityOptions = { home: binding.home };
-  const store = readStore({ copilotHome, home }, { migrate: !readOnly });
-  const record = projectApproval(store, identity);
+  const ownEntry = readProjectRecord({ copilotHome, home }, identity);
+  const record = ownEntry.record;
   const snapshot = policySnapshot(workspace, PINNED_FILES, authorityOptions);
   const digest = snapshot?.digest ?? null;
   const authority = authorityFor(workspace, authorityOptions);
-  const own = approvalState(record, snapshot, store);
+  const own = approvalState(record, snapshot, ownEntry.unreadable);
   let { state, reason, cause } = own;
   let inherited = false;
   let inheritedFrom = null;
   let primary = null;
   let approvedAt = record?.approvedAt ?? null;
   let approvedDigest = record?.digest ?? null;
-  const ownDecides = store.unreadable || digest === null || record?.status === 'revoked' || record?.status === 'conflict' || own.state === 'trusted';
+  const ownDecides = ownEntry.unreadable || digest === null || record?.status === 'revoked' || record?.status === 'conflict' || own.state === 'trusted';
   if (!ownDecides) {
     const primaryWorkspace = aeWorktreePrimary(workspace);
     if (primaryWorkspace) {
       const primaryIdentity = projectIdentity(primaryWorkspace);
-      const primaryRecord = projectApproval(store, primaryIdentity);
+      const primaryEntry = readProjectRecord({ copilotHome, home }, primaryIdentity);
+      const primaryRecord = primaryEntry.record;
       const primarySnapshot = policySnapshot(primaryWorkspace, PINNED_FILES, authorityOptions);
       const primaryDigest = primarySnapshot?.digest ?? null;
-      const primaryState = approvalState(primaryRecord, primarySnapshot, store);
+      const primaryState = approvalState(primaryRecord, primarySnapshot, primaryEntry.unreadable);
       const primaryAuthority = authorityFor(primaryWorkspace, authorityOptions);
       const primaryPinned = primaryAuthority.mode === 'unavailable' ? PINNED_FILES.map(rel => path.join(primaryIdentity.root, rel)) : PINNED_FILES.map(rel => path.join(primaryAuthority.directory, path.basename(rel)));
+      const primaryBinding = { ...binding, workspace: primaryIdentity.root, store: trustStorePath({ copilotHome, home }, primaryIdentity.root) };
       primary = {
         project: primaryIdentity.root, state: primaryState.state, digest: primaryDigest, approvedDigest: primaryRecord?.digest ?? null,
         authority: primaryAuthority, pinned: primaryPinned,
         ...(primaryDigest === null ? { differs: [], missingInChild: [] } : comparePolicyFiles(workspace, primaryWorkspace, authorityOptions)),
-        recovery: recoveryFor({ trusted: primaryState.state === 'trusted', ...primaryState, authority: primaryAuthority, pinned: primaryPinned, binding: { ...binding, workspace: primaryIdentity.root }, primary: null, skillsHome }),
+        recovery: recoveryFor({ trusted: primaryState.state === 'trusted', ...primaryState, authority: primaryAuthority, pinned: primaryPinned, binding: primaryBinding, primary: null, skillsHome }),
       };
       inheritedFrom = primaryIdentity.root;
       if (primaryState.state === 'trusted' && digest === primaryDigest) {
@@ -341,7 +340,7 @@ export function trustStatus({ workspace, copilotHome, home, skillsHome, readOnly
     store: binding.store,
     binding,
     // Explicitly selecting the AE home would change a legacy split approval store.
-    statusCommand: binding.store === path.join(binding.home, 'trust.yaml') ? boundTrustCommand('status', binding, skillsHome) : null,
+    statusCommand: binding.store === path.join(binding.home, TRUST_INDEX_DIR, `${identity.id}.yaml`) ? boundTrustCommand('status', binding, skillsHome) : null,
     cause,
     primary,
     recovery: recoveryFor({ trusted, cause, reason, authority, pinned, binding, primary, digest, skillsHome }),
@@ -354,39 +353,35 @@ export function isProjectTrusted({ workspace, copilotHome, home }) {
 }
 
 export function approveProject({ workspace, copilotHome, home, now = new Date().toISOString() }) {
-  return withTrustStoreLock({ copilotHome, home }, () => {
-    const identity = projectIdentity(workspace);
-    const store = readStore({ copilotHome, home }, { locked: true, migrate: false });
-    if (store.unreadable) {
+  const identity = projectIdentity(workspace);
+  return withProjectTrustLock({ copilotHome, home }, identity, () => {
+    const existing = readProjectRecord({ copilotHome, home }, identity);
+    if (existing.unreadable) {
       throw Object.assign(new Error('refusing to write over an unreadable trust store'), {
         code: 'E_TARGET',
         exit: 1,
-        hint: `inspect ${trustStorePath({ copilotHome, home })} by hand — overwriting it would silently discard every approval it holds`,
+        hint: `inspect ${trustStorePath({ copilotHome, home }, identity.root)} by hand — overwriting it would silently discard its current state`,
       });
     }
     const digest = policyDigest(workspace, PINNED_FILES, { home: home || harnessGlobalHome() });
     if (!digest) throw Object.assign(new Error('refusing to approve unreadable, unsafe, nonregular or oversized pinned policy sources'), { code: 'E_TARGET', exit: 1, hint: 'inspect the pinned files and restore bounded regular sources inside the project before approving' });
-    store.version = TRUST_SCHEMA_VERSION;
-    setProjectApproval(store, identity, { status: 'trusted', approvedAt: now, digest });
-    writeStore({ copilotHome, home }, store);
+    writeProjectRecord({ copilotHome, home }, identity, { status: 'trusted', approvedAt: now, digest });
     return trustStatus({ workspace, copilotHome, home });
   });
 }
 
 export function revokeProject({ workspace, copilotHome, home, now = new Date().toISOString() }) {
-  return withTrustStoreLock({ copilotHome, home }, () => {
-    const identity = projectIdentity(workspace);
-    const store = readStore({ copilotHome, home }, { locked: true, migrate: false });
-    if (store.unreadable) {
+  const identity = projectIdentity(workspace);
+  return withProjectTrustLock({ copilotHome, home }, identity, () => {
+    const existing = readProjectRecord({ copilotHome, home }, identity);
+    if (existing.unreadable) {
       throw Object.assign(new Error('refusing to write over an unreadable trust store'), {
         code: 'E_TARGET',
         exit: 1,
-        hint: `inspect ${trustStorePath({ copilotHome, home })} by hand`,
+        hint: `inspect ${trustStorePath({ copilotHome, home }, identity.root)} by hand`,
       });
     }
-    store.version = TRUST_SCHEMA_VERSION;
-    setProjectApproval(store, identity, { status: 'revoked', revokedAt: now });
-    writeStore({ copilotHome, home }, store);
+    writeProjectRecord({ copilotHome, home }, identity, { status: 'revoked', revokedAt: now });
     return trustStatus({ workspace, copilotHome, home });
   });
 }

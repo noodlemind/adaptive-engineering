@@ -12,7 +12,7 @@ function fixture(t, { approved = true } = {}) {
   const workspace = path.join(root, 'product');
   const home = path.join(root, 'state');
   const copilotHome = path.join(root, 'copilot');
-  const policy = path.join(workspace, '.github', 'harness');
+  const policy = path.join(workspace, '.ae-project');
   const cwd = workspace;
   fs.mkdirSync(policy, { recursive: true });
   fs.writeFileSync(path.join(policy, 'policy.yaml'), 'version: 1\nenforcement: enforce\n');

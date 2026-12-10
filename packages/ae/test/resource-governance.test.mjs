@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { getCorpusRoot } from '../lib/assets.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { validatePrimitiveContent } from '../lib/resource-validation.mjs';
 import { reviewHash } from '../lib/review-preparation.mjs';
 
@@ -69,12 +70,12 @@ test('unfilled scaffolds and absent resource roots cannot pass validation', t =>
 });
 
 test('recurrence separates exact claims, replay and related titles; proposal evidence stays current', t => {
-  const f = fixture(t), rel = '.harness/reviews/records';
-  fs.mkdirSync(path.join(f.workspace, rel), { recursive: true });
+  const f = fixture(t), rt = checkoutRuntimeDir(f.workspace), rel = 'reviews/records';
+  fs.mkdirSync(path.join(rt, rel), { recursive: true });
   for (const [record, sequence] of [[0, 1], [1, 1], [2, 2]]) {
     const value = { version: 2, scope: { productDigest: sequence }, findings: [{ id: 'one-claim', file: 'src/example.js', title: 'Missing guard' }], residual_risks: [`Observation ${record}`] };
     const id = reviewHash(value);
-    fs.writeFileSync(path.join(f.workspace, rel, `${id}.json`), JSON.stringify({ ...value, id, recordedAt: '2026-10-09' }));
+    fs.writeFileSync(path.join(rt, rel, `${id}.json`), JSON.stringify({ ...value, id, recordedAt: '2026-10-09' }));
   }
   const result = f.cli('candidates');
   assert.equal(result.status, 0, result.stderr + result.stdout);
@@ -85,7 +86,7 @@ test('recurrence separates exact claims, replay and related titles; proposal evi
   assert.equal(packet.activated, false);
   const proposal = { schema: 1, operation: 'claim-gap', type: 'skill', name: 'focused-review', rationale: 'Repeated judgment miss.', text: skill, candidatePacket: packet.id, candidate: packet.candidates[0].id };
   assert.equal(f.cli('propose', '--file', f.input(proposal)).status, 0);
-  fs.appendFileSync(path.join(f.workspace, packet.candidates[0].evidence[0].path), ' ');
+  fs.appendFileSync(path.join(rt, packet.candidates[0].evidence[0].path), ' ');
   assert.notEqual(f.cli('propose', '--file', f.input(proposal)).status, 0);
   assert.equal(fs.existsSync(f.copilot), false);
 });
@@ -101,9 +102,10 @@ test('permission declarations cannot name absent agents or unsupported host tool
 test('damaged proposal receipts cannot be overwritten or used as approval', t => {
   const f = fixture(t), proposal = { schema: 1, operation: 'damaged-gap', type: 'skill', name: 'focused-review', rationale: 'Judgment gap.', text: skill };
   const value = JSON.parse(f.cli('propose', '--file', f.input(proposal)).stdout);
-  fs.writeFileSync(path.join(f.workspace, value.proposalPath), '{broken');
+  const proposalFile = path.join(checkoutRuntimeDir(f.workspace), value.proposalPath);
+  fs.writeFileSync(proposalFile, '{broken');
   assert.notEqual(f.cli('propose', '--file', f.input(proposal)).status, 0);
-  assert.equal(fs.readFileSync(path.join(f.workspace, value.proposalPath), 'utf8'), '{broken');
+  assert.equal(fs.readFileSync(proposalFile, 'utf8'), '{broken');
 });
 
 test('registry drift is diagnosed and shipped inventory uses the same validator', t => {
@@ -181,7 +183,7 @@ test('global tag evidence is selectable and changed global bytes reject dormant 
 });
 
 test('all candidate result lists fit the response bound and preserve full packet retrieval', t => {
-  const f = fixture(t), dir = path.join(f.workspace, '.github/harness');
+  const f = fixture(t), dir = path.join(f.workspace, '.ae-project');
   fs.mkdirSync(dir, { recursive: true });
   const checks = Array.from({ length: 700 }, (_, i) => `  check-${i}-${'x'.repeat(120)}: {command: [node, test.js]}`).join('\n');
   fs.writeFileSync(path.join(dir, 'checks.yaml'), `version: 1\nchecks:\n${checks}\n`);
@@ -190,7 +192,7 @@ test('all candidate result lists fit the response bound and preserve full packet
   assert.ok(Buffer.byteLength(r.stdout) <= 65536);
   const value = JSON.parse(r.stdout);
   assert.ok(value.omitted.existingChecks > 0);
-  const full = JSON.parse(fs.readFileSync(path.join(f.workspace, value.packetPath)));
+  const full = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(f.workspace), value.packetPath)));
   assert.equal(full.existingChecks.length, 700);
 });
 

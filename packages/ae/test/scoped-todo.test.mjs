@@ -10,7 +10,7 @@ import YAML from 'yaml';
 import { runScopedTodo } from '../lib/scoped-todo.mjs';
 import { bindPlaybook, validatePlaybookBinding } from '../lib/playbook-binding.mjs';
 import { planUpdateLockDir } from '../lib/plan-update.mjs';
-import { projectStoreDir } from '../lib/project-layout.mjs';
+import { projectStoreDir, checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { runTodo, todoResultOf } from '../lib/todo-cmd.mjs';
 
 const cli = fileURLToPath(new URL('../bin/ae.mjs', import.meta.url));
@@ -67,8 +67,9 @@ test('scoped list creates no storage and sync preserves completed work on replay
 
 test('two plans keep distinct worklists and legacy todos survive scoped commands', t => {
   const f = fixture(t);
-  runTodo({ workspace: f.workspace, verb: 'add', text: 'unrelated legacy work' });
-  const legacy = fs.readFileSync(path.join(f.workspace, '.harness/todo.json'), 'utf8');
+  runTodo({ workspace: f.workspace, verb: 'add', text: 'unrelated legacy work', home: f.home });
+  const todoFile = path.join(checkoutRuntimeDir(f.workspace, { home: f.home }), 'todo.json');
+  const legacy = fs.readFileSync(todoFile, 'utf8');
   const first = runScopedTodo({ ...f, verb: 'sync' });
   runScopedTodo({ ...f, verb: 'complete', id: first.items[0].id });
   const other = { fm: { ...f.plan.fm, plan_id: randomUUID() } };
@@ -76,7 +77,7 @@ test('two plans keep distinct worklists and legacy todos survive scoped commands
   assert.equal(second.performedCount, 0);
   assert.equal(second.pendingCount, 2);
   assert.equal(runScopedTodo({ ...f, verb: 'list' }).performedCount, 1);
-  assert.equal(fs.readFileSync(path.join(f.workspace, '.harness/todo.json'), 'utf8'), legacy);
+  assert.equal(fs.readFileSync(todoFile, 'utf8'), legacy);
   assert.equal(runScopedTodo({ ...f, verb: 'clear' }).status, 'failed');
   assert.equal(runScopedTodo({ ...f, verb: 'add' }).status, 'failed');
 });

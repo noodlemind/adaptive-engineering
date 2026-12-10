@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -29,7 +30,7 @@ test('init-repo writes a session codebase map with no timestamps', () => {
   const res = run(['init-repo', '--workspace', ws, '--copilot-home', tempDir('cbmap-h-')]);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(fs.existsSync(path.join(ws, 'docs', 'codebase-map.md')), false);
-  const map = fs.readFileSync(path.join(ws, '.harness', 'codebase-map.md'), 'utf8');
+  const map = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: harnessHome }), 'codebase-map.md'), 'utf8');
   assert.match(map, /^# Codebase Map/);
   assert.match(map, /orders\.mjs/);
   assert.match(map, /format\.mjs/);
@@ -40,7 +41,7 @@ test('index refreshes the codebase map but --status never touches it', () => {
   const ws = gitWorkspace();
   const home = tempDir('cbmap-idx-h-');
   assert.equal(run(['init-repo', '--workspace', ws, '--copilot-home', home]).status, 0);
-  const mapPath = path.join(ws, '.harness', 'codebase-map.md');
+  const mapPath = path.join(checkoutRuntimeDir(ws, { home: harnessHome }), 'codebase-map.md');
 
   fs.writeFileSync(path.join(ws, 'billing.mjs'), 'export function charge() {}\n');
   git(ws, ['add', '-A']);

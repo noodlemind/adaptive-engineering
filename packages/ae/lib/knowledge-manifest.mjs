@@ -67,7 +67,7 @@ export function selectProjectManifest({ workspace, copilotHome, home, shared }) 
     ...shared,
     entries,
     path: shared.path || snapshot?.path || null,
-    updated: shared.updated || snapshot?.updated || null,
+    updated: snapshot?.updated || shared.updated || null,
     sha256: manifestFingerprint(manifestCorpusContent(entries)),
     ...(snapshot ? { projectSnapshot: snapshot.path } : {}),
     ...(omitted ? { warnings: [`${omitted} private knowledge row(s) omitted because the shared manifest is foreign or lacks repository identity; run ae index in this repository`] } : {}),

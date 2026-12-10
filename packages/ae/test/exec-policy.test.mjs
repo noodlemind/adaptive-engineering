@@ -58,9 +58,24 @@ test('an operator can allow a name explicitly, which is the escape hatch', () =>
   assert.ok(allowed.includes('BUILD_NUMBER'));
 });
 
-test('loader-hijacking variables are refused even when explicitly allowed', () => {
-  const parentEnv = { PATH: '/usr/bin', LD_PRELOAD: '/tmp/evil.so', NODE_OPTIONS: '--require /tmp/evil.js' };
-  const { env, refused } = buildChildEnv({ parentEnv, allow: ['LD_PRELOAD', 'NODE_OPTIONS', 'DYLD_INSERT_LIBRARIES'] });
+test('loader-hijacking and execution-injection variables are refused even when explicitly allowed', () => {
+  const parentEnv = {
+    PATH: '/usr/bin',
+    LD_PRELOAD: '/tmp/evil.so',
+    LD_AUDIT: '/tmp/audit.so',
+    LD_LIBRARY_PATH: '/tmp/lib',
+    DYLD_LIBRARY_PATH: '/tmp/dylib',
+    NODE_OPTIONS: '--require /tmp/evil.js',
+    BASH_ENV: '/tmp/evil.sh',
+    ENV: '/tmp/evil-sh',
+    GIT_SSH_COMMAND: 'sh -c evil',
+    PYTHONSTARTUP: '/tmp/evil.py',
+    JAVA_TOOL_OPTIONS: '-javaagent:/tmp/evil.jar',
+  };
+  const { env, refused } = buildChildEnv({ parentEnv, allow: [...NEVER_ALLOWED] });
+  for (const name of ['BASH_ENV', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'GIT_SSH_COMMAND', 'PYTHONSTARTUP', 'JAVA_TOOL_OPTIONS', 'ENV']) {
+    assert.ok(NEVER_ALLOWED.includes(name), `${name} must be in NEVER_ALLOWED`);
+  }
   for (const name of NEVER_ALLOWED) {
     assert.equal(name in env, false, `${name} must never reach a child`);
     assert.ok(refused.includes(name), `${name} must be reported as refused, not quietly ignored`);

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { parseFlags } from './flags.mjs';
+import { isValueFlag } from './positionals.mjs';
 import { resolveCopilotHome } from './paths.mjs';
 import { isProjectTrusted } from './trust.mjs';
 import { createStyle, keyWidthFor, EXIT } from './style.mjs';
@@ -78,16 +79,14 @@ export function normalizeConfigPositionals(positionals, { verb }) {
 function context(argv) {
   const flags = parseFlags(argv);
   const rawPositionals = [];
-  for (let i = 0; i < argv.length; i += 1) {
+  for (let i = 0; i < argv.length && rawPositionals.length < 5; i += 1) {
     const a = argv[i];
     if (a === '--') break;
-    if (a.startsWith('--')) {
-      if (!a.includes('=') && argv[i + 1] !== undefined && !argv[i + 1].startsWith('--')) i += 1;
+    if (a.startsWith('-') && a !== '-' && !/^-\d/.test(a)) {
+      if (isValueFlag(a) && argv[i + 1] !== undefined && argv[i + 1] !== '--') i += 1;
       continue;
     }
     rawPositionals.push(a);
-    // Allow one extra token for the `key = value` sugar before collapsing.
-    if (rawPositionals.length === 5) break;
   }
   const verb = rawPositionals[0] ?? null;
   const positionals = normalizeConfigPositionals(rawPositionals, { verb });

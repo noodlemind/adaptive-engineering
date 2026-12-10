@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
+import { acquireFileLock, releaseFileLock } from './file-lock.mjs';
 import { harnessGlobalHome } from './paths.mjs';
 import * as review from './review.mjs';
 import { normalizeCapabilityTools } from './capability-catalog.mjs';
@@ -88,6 +89,11 @@ function authority(value) {
     agents: Array.isArray(policy.agents) ? policy.agents : [], readRoots: Array.isArray(policy.readRoots) ? policy.readRoots.filter(root => typeof root === 'string' && path.isAbsolute(root)) : [], memory: policy.memory === true, types: Array.isArray(policy.types) ? policy.types : [...TYPES], budgets };
 }
 
+const canonicalRoot = value => {
+  const resolved = path.resolve(value);
+  try { return fs.realpathSync.native(resolved); } catch { return resolved; }
+};
+
 function locations(options) {
   const workspace = fs.realpathSync.native(path.resolve(options.workspace || process.cwd()));
   const home = path.resolve(options.home || harnessGlobalHome());
@@ -95,7 +101,7 @@ function locations(options) {
   if (!assertNoSymlinkAncestors(path.parse(home).root, path.relative(path.parse(home).root, home))) throw fail('decision state home is redirected or unsafe');
   const relative = path.join('decisions', `${hash(workspace)}.json`);
   if (!assertNoSymlinkAncestors(home, relative)) throw fail('decision store is unsafe or symlinked');
-  return { home, workspace, relative, file: path.join(home, relative), now: options.now ?? Date.now() };
+  return { home, workspace, relative, file: path.join(home, relative), now: options.now ?? Date.now(), lockWaitMs: options.lockWaitMs, lockStaleMs: options.lockStaleMs };
 }
 
 function readState(loc) {
@@ -135,9 +141,22 @@ function mutate(loc, callback, { sweep = false } = {}) {
   if (!assertNoSymlinkAncestors(loc.home, 'decisions')) throw fail('decision store directory is unsafe or redirected');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = `${loc.file}.lock`;
-  if (!assertNoSymlinkAncestors(loc.home, path.relative(loc.home, lock))) throw fail('decision lock is unsafe');
-  try { fs.mkdirSync(lock, { mode: 0o700 }); }
-  catch (error) { if (error.code === 'EEXIST') throw fail('decision state is busy; retry without resetting its budget'); throw error; }
+  const recovery = `${lock}.recovery`;
+  if (!assertNoSymlinkAncestors(loc.home, path.relative(loc.home, lock)) || !assertNoSymlinkAncestors(loc.home, path.relative(loc.home, recovery))) throw fail('decision lock is unsafe');
+  let handle;
+  try {
+    handle = acquireFileLock(lock, {
+      ...(loc.lockWaitMs !== undefined ? { waitMs: loc.lockWaitMs } : {}),
+      ...(loc.lockStaleMs !== undefined ? { staleMs: loc.lockStaleMs } : {}),
+    });
+  } catch (error) {
+    if (error.code === 'E_USAGE') {
+      if (/unsafe/i.test(error.message)) throw fail('decision lock is unsafe');
+      if (/busy|locked/i.test(error.message)) throw fail('decision state is busy; retry without resetting its budget');
+      throw fail(error.message);
+    }
+    throw error;
+  }
   try {
     const state = readState(loc), result = callback(state);
     // Readiness-index health is derived on read (decisionStatus), so nothing about it is stored here;
@@ -153,7 +172,7 @@ function mutate(loc, callback, { sweep = false } = {}) {
     }
     if (!writeFileContained(loc.home, loc.relative, `${bytes}\n`, { mode: 0o600 })) throw fail('decision state publication refused');
     return result;
-  } finally { fs.rmdirSync(lock); }
+  } finally { releaseFileLock(handle, { ...(loc.lockWaitMs !== undefined ? { waitMs: loc.lockWaitMs } : {}) }); }
 }
 
 function sourcesNow(workspace, sources = []) {
@@ -265,7 +284,7 @@ function currentRequest(options, packet, policy) {
     if (packet.planBinding && stable(acceptedPlan(options, packet, options.workspace)) !== stable(packet.planBinding)) return { current: false, reason: 'Accepted task scope or plan contract changed after the decision request' };
     if (stable(sourcesNow(options.workspace, packet.sources.map(source => source.path))) !== stable(packet.sources)) return { current: false, reason: 'Bound source bytes changed after the decision request' };
     if (packet.type === 'memory' && stable(memoryTargetNow(packet.memory)) !== stable(packet.memoryTarget)) return { current: false, reason: 'Exact memory destination changed after the decision request' };
-    if (packet.type === 'readiness' && stable(readinessNow(options, packet).binding) !== stable(packet.readiness.binding)) return { current: false, reason: 'Readiness proof, review or tour changed after the decision request' };
+    if (packet.type === 'readiness' && stable(readinessNow(options, packet).binding) !== stable(packet.readiness.binding)) return { current: false, reason: 'Readiness proof or review changed after the decision request' };
     return { current: true, reason: 'Exact action, source versions and standing consent are current' };
   } catch (error) { return { current: false, reason: error.message }; }
 }
@@ -343,15 +362,33 @@ function parseJudgment(value) {
   return bounded(value, 'native judgment', 32768);
 }
 
+function parseJsonObjectText(raw) {
+  if (raw.length > 65536) throw fail('native decision output exceeds its bound');
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/^```(?:json|JSON)?(?:[ \t]*\r?\n|\s+)([\s\S]*?)\s*```$/);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const parsed = JSON.parse(candidate);
+  if (!object(parsed)) throw fail('native decision output must contain one complete JSON judgment');
+  return parsed;
+}
+
 function outputObject(value) {
-  if (typeof value === 'string') {
-    if (value.length > 65536) throw fail('native decision output exceeds its bound');
-    return JSON.parse(value);
-  }
+  if (typeof value === 'string') return parseJsonObjectText(value);
   if (object(value)) {
     const texts = ['textResultForLlm', 'text_result_for_llm'].filter(key => typeof value[key] === 'string').map(key => value[key]);
     if (typeof value.content === 'string') texts.push(value.content);
-    if (Array.isArray(value.content) && value.content.length === 1 && value.content[0]?.type === 'text') texts.push(value.content[0].text);
+    if (Array.isArray(value.content)) {
+      const contentTexts = value.content.filter(item => item?.type === 'text' && typeof item.text === 'string').map(item => item.text);
+      if (value.content.length === 1 && contentTexts.length === 1) texts.push(contentTexts[0]);
+      else if (contentTexts.length > 1) {
+        const jsonBlocks = [];
+        for (const block of contentTexts) {
+          try { parseJsonObjectText(block); jsonBlocks.push(block); } catch { /* ignore non-JSON metadata blocks such as agentId */ }
+        }
+        if (!jsonBlocks.length) throw fail('native decision output must contain one complete JSON judgment');
+        texts.push(...jsonBlocks);
+      }
+    }
     if (texts.length) {
       const parsed = texts.map(outputObject);
       if (parsed.some(item => stable(item) !== stable(parsed[0]))) throw fail('native decision result aliases conflict');
@@ -391,7 +428,7 @@ export function observeDecisionInvocation(options) {
     const raw = outputObject(results[0]);
     if (results.some(result => stable(outputObject(result)) !== stable(raw))) return { observed: false };
     const loc = locations(options), now = options.now ?? Date.now();
-    if (payload.cwd && fs.realpathSync.native(payload.cwd) !== loc.workspace) return { observed: false };
+    if (payload.cwd && !within(loc.workspace, fs.realpathSync.native(payload.cwd))) return { observed: false };
     if (tool === 'spawn_agent') {
       if (role !== 'decision-agent' || typeof normalized.toolInput.message !== 'string') return { observed: false };
       const supplied = outputObject(normalized.toolInput.message), result = raw, request = observableRequest(loc, readState(loc), supplied.requestId, now);
@@ -722,18 +759,26 @@ export function guardDecisionTool(options) {
     // Native read/dispatch controls remain available so the judge can inspect a
     // request and Engineer can obtain a verdict without recursive authorization.
     if (NATIVE_LOCAL_INSPECTION.has(nativeTool) && LOCAL_INSPECTION.has(normalized.toolName) && !normalized.mutation && !normalized.terminalEffects.hasOpaque && !TERMINAL_TOOLS.has(normalized.toolName)) {
-      const readRoots = [normalized.workspace, ...policy.readRoots];
-      if (normalized.targets.every(target => readRoots.some(root => {
-        const absolute = path.resolve(normalized.workspace, target), relative = path.relative(path.resolve(root), absolute);
-        return within(path.resolve(root), absolute) && Boolean(assertNoSymlinkAncestors(root, relative));
-      }))) return { continue: true };
+      const rootPairs = [normalized.workspace, ...policy.readRoots].map(root => ({ raw: path.resolve(root), canonical: canonicalRoot(root) }));
+      const workspaceCanonical = rootPairs[0].canonical;
+      if (normalized.targets.every(target => {
+        const targetText = String(target);
+        const candidates = [path.resolve(normalized.workspace, targetText), path.resolve(workspaceCanonical, targetText)];
+        return rootPairs.some(({ raw, canonical }) => candidates.some(candidate => {
+          const base = within(raw, candidate) ? raw : within(canonical, candidate) ? canonical : null;
+          if (!base) return false;
+          const relative = path.relative(base, candidate);
+          return Boolean(assertNoSymlinkAncestors(canonical, relative));
+        }));
+      })) return { continue: true };
     }
     if (normalized.command && !normalized.terminalEffects.ambiguous) {
       const invocations = normalized.terminalEffects.invocations;
       const control = invocations.length === 1 ? harnessControlCommand(invocations[0], normalized.workspace) : null;
       // Exact bounded writers perform the final content-bound acquisition check
       // after reading stdin, where the pre-tool hook cannot inspect those bytes.
-      const isResourceCreate = control === 'resources' && invocations[0]?.[2] === 'resources' && invocations[0]?.[3] === 'create';
+      const resourceIdx = invocations[0]?.indexOf('resources') ?? -1;
+      const isResourceCreate = control === 'resources' && resourceIdx > 0 && invocations[0]?.[resourceIdx + 1] === 'create';
       if (control && isResourceCreate) return { continue: true, mediation: 'bounded-writer-acquisition-receipt' };
       if (control) return { continue: true };
     }

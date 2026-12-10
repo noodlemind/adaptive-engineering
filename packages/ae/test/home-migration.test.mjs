@@ -13,7 +13,7 @@ const entries = {
   'projects/repo/docs/solutions/lesson.md': 'private lesson\n',
   'knowledge/repo/consolidated.jsonl': '{"lesson":"saved"}\n',
   'index/repo/structural/snapshot.json': '{"version":1}\n',
-  'trust.yaml': 'version: 1\n',
+  'trust-index/0123456789abcdef.yaml': 'version: 2\n',
 };
 
 function fixture(t) {
@@ -58,7 +58,7 @@ test('home migration refuses a populated destination without changing either tre
   const result = f.run();
   assert.notEqual(result.status, 0);
   assert.equal(fs.readFileSync(path.join(f.target, 'mine'), 'utf8'), 'keep');
-  assert.equal(fs.readFileSync(path.join(f.source, 'trust.yaml'), 'utf8'), entries['trust.yaml']);
+  assert.equal(fs.readFileSync(path.join(f.source, 'trust-index/0123456789abcdef.yaml'), 'utf8'), entries['trust-index/0123456789abcdef.yaml']);
 });
 
 test('home migration rejects symlinks and overlapping roots', { skip: process.platform === 'win32' ? 'symlink creation needs Windows privilege' : false }, t => {
@@ -78,7 +78,7 @@ test('home migration keeps the original and destination unpublished when copying
   finally { fs.copyFileSync = copy; }
   assert.equal(fs.existsSync(f.target), false);
   assert.equal(fs.readdirSync(f.root).some(name => name.startsWith('.ae-migrate-')), false);
-  assert.equal(fs.readFileSync(path.join(f.source, 'trust.yaml'), 'utf8'), entries['trust.yaml']);
+  assert.equal(fs.readFileSync(path.join(f.source, 'trust-index/0123456789abcdef.yaml'), 'utf8'), entries['trust-index/0123456789abcdef.yaml']);
 });
 
 test('home migration refuses active locks and a later divergent source', t => {
@@ -88,9 +88,9 @@ test('home migration refuses active locks and a later divergent source', t => {
   assert.equal(fs.existsSync(f.target), false);
   fs.rmdirSync(path.join(f.source, '.lock'));
   assert.equal(f.run().status, 0);
-  fs.writeFileSync(path.join(f.source, 'trust.yaml'), 'changed source');
+  fs.writeFileSync(path.join(f.source, 'trust-index/0123456789abcdef.yaml'), 'changed source');
   assert.notEqual(f.run().status, 0);
-  assert.equal(fs.readFileSync(path.join(f.target, 'trust.yaml'), 'utf8'), entries['trust.yaml']);
+  assert.equal(fs.readFileSync(path.join(f.target, 'trust-index/0123456789abcdef.yaml'), 'utf8'), entries['trust-index/0123456789abcdef.yaml']);
 });
 
 for (const relative of ['projects/repo/plans/.accepted.md.lock', 'projects/repo/.snapshot-lock']) {
@@ -103,6 +103,6 @@ for (const relative of ['projects/repo/plans/.accepted.md.lock', 'projects/repo/
       assert.match(result.stderr, /possible active writer/);
       assert.equal(fs.existsSync(f.target), false);
     }
-    assert.equal(fs.readFileSync(path.join(f.source, 'trust.yaml'), 'utf8'), entries['trust.yaml']);
+    assert.equal(fs.readFileSync(path.join(f.source, 'trust-index/0123456789abcdef.yaml'), 'utf8'), entries['trust-index/0123456789abcdef.yaml']);
   });
 }

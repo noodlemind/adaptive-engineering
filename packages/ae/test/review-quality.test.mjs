@@ -304,4 +304,12 @@ test('impact reports partial dependents with the traversal bound that cut them',
   assert.equal(core.depthLimitReached, true);
   assert.equal(core.complete, false, 'a depth-bounded list is never complete');
   assert.match(core.reason, /beyond depth 2/);
+
+  const conflicting = impactDependents({
+    seeds: [
+      { dependents: [{ file: 'src/shared.mjs', sha256: 'a'.repeat(64) }] },
+      { dependents: [{ file: 'src/shared.mjs', sha256: 'b'.repeat(64) }] },
+    ],
+  });
+  assert.equal(conflicting.length, 2, 'conflicting sha256 hashes for the same dependent across seeds must both be retained');
 });

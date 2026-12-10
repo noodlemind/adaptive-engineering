@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { buildStructuralIndex, readStructuralIndexIfCurrent, structuralIndexDir } from '../lib/repo-map/structural-index.mjs';
 import { lexicalV2 } from '../lib/repo-map/treesitter-extractor.mjs';
@@ -114,7 +115,9 @@ test('a source edit during extraction prevents publication', async (t) => {
 test('a missing index table cannot be reported current', async (t) => {
   const f = fixture(t);
   await f.build();
-  fs.unlinkSync(path.join(structuralIndexDir(f.workspace, { home: f.home }), 'symbols.json'));
+  const db = new DatabaseSync(path.join(structuralIndexDir(f.workspace, { home: f.home }), 'structural.sqlite'));
+  db.exec("UPDATE generations SET symbols_json = ''");
+  db.close();
   assert.equal(readStructuralIndexIfCurrent(f.workspace, { home: f.home }), null);
   assert.equal(readStructuralIndex(f.workspace, { home: f.home, requireCurrent: true }).present, false);
 });

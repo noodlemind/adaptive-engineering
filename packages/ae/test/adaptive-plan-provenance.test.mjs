@@ -24,7 +24,7 @@ test('plan skill provenance uses the selected state home when source consent is 
   const expect = createHash('sha256').update(fs.readFileSync(path.join(workspace, planPath))).digest('hex');
   const now = new Date().toISOString();
   writeSession(workspace, { sessionId: 'actual-session', sessionStartedAt: now, activatedSkills: { 'enterprise-orders': { complete: true, sessionId: 'actual-session', activatedAt: now,
-    source: { version: 1, path: source, sha256: createHash('sha256').update(text).digest('hex') } } } });
+    source: { version: 1, path: source, sha256: createHash('sha256').update(text).digest('hex') } } } }, false, { home });
   const input = { version: 1, id: 'add-enterprise-source', action: 'amend', expect, rationale: 'Record the source read in this session.', changes: { skillsUsed: ['enterprise-orders'] } };
   assert.doesNotThrow(() => updatePlanDecision({ ...options, planPath, input, dryRun: true }));
   const prior = discoveryPolicy(options);

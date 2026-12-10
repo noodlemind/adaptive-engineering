@@ -2,8 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { nativeAgentAsset, nativeInstructionAsset } from './native-resource.mjs';
+import {
+  HOST_COMPILER_VERSION,
+  RUNTIME_HOSTS,
+  getHostProfile,
+  computeCorpusDigest,
+  detectHostEnvironment,
+} from './host-profiles.mjs';
 
-const HOSTS = new Set(['claude-code', 'codex', 'cursor', 'terminal']);
+const HOSTS = new Set(RUNTIME_HOSTS);
 
 function sourceFiles(directory) {
   if (!fs.existsSync(directory)) return [];
@@ -90,6 +97,7 @@ export function projectHostCorpus({ packageRoot, host, configHome, skillsHome, h
       add(asset.root, asset.path, asset.content);
     }
   }
+  const canonicalInputs = [];
   for (const file of roleSources) {
     const name = path.basename(file, '.agent.md');
     const doc = splitDocument(fs.readFileSync(file, 'utf8'));
@@ -103,18 +111,46 @@ export function projectHostCorpus({ packageRoot, host, configHome, skillsHome, h
       ? `Read \`${skills}/engineer/references/ae-instructions.md\` with the host read tool; apply matching conventions.`
       : 'Use the prepared packet and context supplied by the caller. Report missing inputs; do not acquire file-read or execution authority.';
     body = `${canExecute ? `${cliBinding}\n` : ''}${context}\n\n${translate(body)}`;
+    const canonicalAsset = nativeAgentAsset({ host, name, metadata: doc.metadata, body });
+    canonicalInputs.push(canonicalAsset);
     const asset = nativeAgentAsset({ host, name, metadata: doc.metadata, body, extraDelegates: name === 'engineer' ? personalAgents : [] });
     add(asset.root, asset.path, asset.content);
   }
-  const limitations = ['Generated assets establish configuration, not live host activation or enforcement.', 'Model selection remains host-owned; required missing tools or independent review must be reported.'];
-  if (host === 'claude-code') limitations.push('Claude subagent mode does not preserve the main-thread Agent role allowlist; run Engineer as the main agent when that bound delegation authority is required.');
-  if (host === 'codex') limitations.push('Codex agents inherit parent permissions; read-only role prose does not establish role-specific tool isolation.');
-  if (host === 'cursor') limitations.push('Cursor stop follow-up has a loop limit and does not establish hard completion blocking.');
-  if (host === 'terminal') limitations.push('Terminal integration is manual; role files and explicit CLI gate/verify do not install native hooks or isolated agents.');
+  const profile = getHostProfile(host);
   if (host === 'terminal') add('config', 'ae-start.md', `# Start AE in this host\n\n${cliBinding}\nRead \`${skills}/engineer/SKILL.md\` with the host read tool, then follow its shared Engineer contract. Native role isolation and lifecycle hooks are unavailable in this manual integration.\n`);
+  const sortedFiles = files.sort((a, b) => `${a.root}/${a.path}`.localeCompare(`${b.root}/${b.path}`));
+  // Digest canonical corpus inputs (excluding dynamic personalAgents) so personal roles don't falsely mark host assets stale.
+  const rolePaths = new Set(canonicalInputs.map((item) => `${item.root}/${item.path}`));
+  const canonicalEntries = [
+    ...sortedFiles.filter((item) => !rolePaths.has(`${item.root}/${item.path}`)),
+    ...canonicalInputs,
+  ];
+  const corpusDigest = computeCorpusDigest(canonicalEntries, { host });
   return {
-    files: files.sort((a, b) => `${a.root}/${a.path}`.localeCompare(`${b.root}/${b.path}`)),
-    capabilities: { nativeSkills: host !== 'terminal', nativeAgents: host !== 'terminal', nativeHooks: host !== 'terminal', roleToolIsolation: host === 'claude-code', stopBlocking: ['claude-code', 'codex'].includes(host), personalSkillCreation: true, personalRoleCreation: true, personalInstructionCreation: true, nativeScopedInstructions: ['claude-code', 'cursor'].includes(host) },
-    limitations,
+    files: sortedFiles,
+    capabilities: { ...profile.capabilities },
+    limitations: [...profile.limitations],
+    compilerVersion: HOST_COMPILER_VERSION,
+    corpusDigest,
+    profile: {
+      id: profile.id,
+      format: profile.format,
+      agentExt: profile.agentExt,
+      instructionDir: profile.instructionDir,
+      instructionExt: profile.instructionExt,
+      hookFile: profile.hookFile,
+    },
   };
+}
+
+/** Realtime dynamic host compilation + read-only environment metadata. */
+export function compileHostCorpus(options = {}) {
+  const projected = projectHostCorpus(options);
+  const detected = detectHostEnvironment({
+    host: options.host,
+    configHome: options.configHome,
+    skillsHome: options.skillsHome,
+    probe: Boolean(options.probe),
+  });
+  return { ...projected, detected };
 }

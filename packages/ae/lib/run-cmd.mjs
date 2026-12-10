@@ -6,6 +6,8 @@ import { redactedJson } from './redact.mjs';
 import fs from 'node:fs';
 import { eventPath } from './events.mjs';
 import { RUN_STATUSES, readRuns, readJournal, foldRuns } from './run-journal.mjs';
+import { readFileNoFollow } from './fs-safe.mjs';
+import { checkoutRuntimeDir } from './project-layout.mjs';
 import { inertLine } from './knowledge/store.mjs';
 
 const ui = createStyle({ argv: process.argv.slice(2) });
@@ -72,10 +74,11 @@ export function resolveRunId(runs, id) {
 
 /** The events belonging to one run. The run id is on every event the invocation
  * produced, so this is a filter rather than a reconstruction. */
-function eventsForRun(workspace, runId) {
-    const file = eventPath(workspace);
-  if (!fs.existsSync(file)) return [];
-  return fs.readFileSync(file, 'utf8')
+function eventsForRun(workspace, runId, { home } = {}) {
+  const file = eventPath(workspace, { home });
+  const raw = readFileNoFollow(file, { root: checkoutRuntimeDir(workspace, { home }) });
+  if (raw === null) return [];
+  return raw
     .split('\n')
     .filter(Boolean)
     .map((line) => { try { return JSON.parse(line); } catch { return null; } })
@@ -91,6 +94,33 @@ const STATUS_STATE = {
   cancelled: 'warn',
   'timed-out': 'error',
 };
+
+const SIDE_EFFECT_ORDER = { read: 0, mutate: 1, execute: 2 };
+
+function effectiveSideEffect(entry, argv = []) {
+  if (!entry) return 'execute';
+  const invokedVerb = positionalsOf(argv)[0];
+  const verbEntry = entry.verbs?.find((v) => v.verb === invokedVerb);
+  if (verbEntry?.sideEffect) return verbEntry.sideEffect;
+  if (invokedVerb) return entry.sideEffect ?? 'execute';
+
+  const flagMap = new Map((entry.args?.flags || []).map((f) => [f.name, f]));
+  let highest = null;
+  for (const token of argv) {
+    if (token === '--') break;
+    if (typeof token !== 'string' || !token.startsWith('--')) continue;
+    const eq = token.indexOf('=');
+    const name = eq === -1 ? token : token.slice(0, eq);
+    const def = flagMap.get(name);
+    if (!def) continue;
+    const effect = def.sideEffect ?? entry.sideEffect ?? 'execute';
+    if (!highest || SIDE_EFFECT_ORDER[effect] > SIDE_EFFECT_ORDER[highest]) {
+      highest = effect;
+    }
+  }
+  if (highest && highest !== 'read') return highest;
+  return entry.bareSideEffect ?? entry.sideEffect ?? 'execute';
+}
 
 export function resumePlanFor(run, { sideEffect = 'execute' } = {}) {
   if (!run) return { resumable: false, reason: 'no such run' };
@@ -133,7 +163,8 @@ export function runRequireArgs(rest) {
 }
 
 export async function runResultOf(argv, ctx = {}) {
-  const { verb, id, workspace, filters } = context(argv);
+  const { flags, verb, id, workspace, filters } = context(argv);
+  const home = flags.harnessHome || flags.home;
   if (!RUN_VERBS.includes(verb)) {
     throw usageError(`unknown run verb: ${verb}`, `one of ${RUN_VERBS.join(', ')}`);
   }
@@ -146,7 +177,7 @@ export async function runResultOf(argv, ctx = {}) {
     if (!Number.isFinite(at)) throw usageError(`${name} is not a date: ${JSON.stringify(value)}`);
   }
 
-  const all = readRuns(workspace, verb === 'list' ? filters : {});
+  const all = readRuns(workspace, verb === 'list' ? filters : {}, { home });
 
   if (verb === 'list') {
     const rawLimit = readValueFlag(argv, '--limit');
@@ -167,11 +198,11 @@ export async function runResultOf(argv, ctx = {}) {
   const run = resolveRunId(all, id);
 
   if (verb === 'show') {
-    return { schema: 1, verb, run, events: eventsForRun(workspace, run.run) };
+    return { schema: 1, verb, run, events: eventsForRun(workspace, run.run, { home }) };
   }
 
   if (verb === 'tree') {
-    const events = eventsForRun(workspace, run.run);
+    const events = eventsForRun(workspace, run.run, { home });
     return {
       schema: 1,
       verb,
@@ -183,11 +214,7 @@ export async function runResultOf(argv, ctx = {}) {
 
     const { getCommand: lookup } = await import('./registry.mjs');
   const entry = run.command ? lookup(run.command) : null;
-    const invokedVerb = positionalsOf(run.argv || [])[0];
-  const verbEntry = entry?.verbs?.find((v) => v.verb === invokedVerb);
-  const sideEffect = verbEntry?.sideEffect
-    ?? (invokedVerb ? entry?.sideEffect : entry?.bareSideEffect ?? entry?.sideEffect)
-    ?? 'execute';
+  const sideEffect = effectiveSideEffect(entry, run.argv || []);
   const plan = resumePlanFor(run, { sideEffect });
   return { schema: 1, verb, run, status: plan.resumable ? 'ok' : 'blocked', resume: plan };
 }

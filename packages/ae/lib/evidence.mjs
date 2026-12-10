@@ -1,12 +1,10 @@
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import fs from 'node:fs';
 import { gitMetadataEnvironment } from '../corpus/hooks/lib/product-diff.mjs';
-import { planRecordRoot, planHome, planTrustHome } from './domain-context.mjs';
-import { domainAuthorityBinding } from './domain-bindings.mjs';
-import { domainExecutionBinding, domainStatus } from './domain-delivery.mjs';
+import { planHome, planRecordRoot, planTrustHome } from './plan-authority.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ensureHarnessDir } from './session.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, stripRuntimePrefix } from './project-layout.mjs';
 import { collectChangedFiles } from './plan-scope.mjs';
 import { assertNoSymlinkAncestors, writeFileContained, readFileNoFollow } from './fs-safe.mjs';
 import { createRedactor } from './redact.mjs';
@@ -20,53 +18,51 @@ import { loadNamedChecks } from './checks.mjs';
 import { cachedGitObservation } from './git-observation-cache.mjs';
 import { validatePlaybookBinding } from './playbook-binding.mjs';
 import { validateCheckArtifacts } from './check-artifacts.mjs';
-import { experimentProof } from './experiment-authority.mjs';
 
 export const EVIDENCE_VERSION = 5;
-export const DOMAIN_EVIDENCE_VERSION = 6;
-export const EXPERIMENT_EVIDENCE_VERSION = 7;
 export { planContractText } from './work-contract.mjs';
 
 function evidenceRel(planPath) {
-  if (!planPath) return '.harness/evidence/unresolved-plan.json';
+  if (!planPath) return 'evidence/unresolved-plan.json';
   const normalized = String(planPath).replace(/\\/g, '/');
   const base = path.basename(normalized, '.md').replace(/[^a-zA-Z0-9._-]+/g, '-');
   const digest = createHash('sha256').update(normalized).digest('hex').slice(0, 12);
   const slug = `${base}-${digest}`;
-  return `.harness/evidence/${slug}.json`;
+  return `evidence/${slug}.json`;
 }
 
 function legacyEvidenceRel(planPath) {
   const slug = planPath ? path.basename(planPath, '.md') : 'unresolved-plan';
-  return `.harness/evidence/${slug}.json`;
+  return `evidence/${slug}.json`;
 }
 
-export function writeEvidence(workspace, result, dryRun = false) {
-  // Same reason as every other writer under .harness — see harnessDirEscapes.
-  if (ensureHarnessDir(workspace, dryRun) === null) return null;
+export function writeEvidence(workspace, result, dryRun = false, { home } = {}) {
+  const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun });
+  if (runtimeDir === null) return null;
   const rel = evidenceRel(result.plan);
   if (!dryRun) {
     const redactor = createRedactor();
     const payload = {
       ...redactor.redactValue(result),
-      version: result.binding?.contractVersion >= 4 ? EXPERIMENT_EVIDENCE_VERSION : result.binding?.contractVersion >= 3 ? DOMAIN_EVIDENCE_VERSION : EVIDENCE_VERSION,
+      version: EVIDENCE_VERSION,
       verifiedAt: new Date().toISOString(),
       evidencePath: rel,
     };
     const observation = digest(JSON.stringify(payload));
-    const history = `.harness/evidence/history/${observation}.json`;
+    const history = `evidence/history/${observation}.json`;
     const content = `${JSON.stringify(payload, null, 2)}\n`;
-    if (!writeFileContained(workspace, history, content) || !writeFileContained(workspace, rel, content)) throw new Error('Could not publish verification evidence; retry after repairing the evidence store');
+    if (!writeFileContained(runtimeDir, history, content) || !writeFileContained(runtimeDir, rel, content)) throw new Error('Could not publish verification evidence; retry after repairing the evidence store');
   }
   return rel;
 }
 
-export function readEvidence(workspace, planPath) {
+export function readEvidence(workspace, planPath, { home } = {}) {
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
   for (const rel of [evidenceRel(planPath), legacyEvidenceRel(planPath)]) {
-    const full = path.join(workspace, rel);
+    const full = path.join(runtimeDir, stripRuntimePrefix(rel));
     if (!fs.existsSync(full)) continue;
     try {
-      return JSON.parse(readFileNoFollow(full, { root: workspace, maxBytes: 1024 * 1024 }) || 'null');
+      return JSON.parse(readFileNoFollow(full, { root: runtimeDir, maxBytes: 1024 * 1024 }) || 'null');
     } catch {
       continue;
     }
@@ -167,9 +163,7 @@ export function proofPolicyDigest(workspace, copilotHome = resolveCopilotHome(),
 
 export function createEvidenceBinding({ workspace, plan, base = null, changedFiles = [], copilotHome }) {
   return {
-    contractVersion: Number(plan.fm?.plan_schema) >= 4 ? 4 : Number(plan.fm?.plan_schema) >= 3 ? 3 : plan.fm?.intent_source_policy === 'content-v1' ? 2 : 1,
-    ...(plan.fm?.domain_binding ? { domainAuthority: domainAuthorityBinding(workspace, plan, { home: planHome(workspace, plan) }), domainExecution: domainExecutionBinding({ workspace, plan, copilotHome, home: planHome(workspace, plan) }) } : {}),
-    ...(plan.fm?.experiment ? { experiment: experimentProof({ workspace, plan, copilotHome, home: planHome(workspace, plan) }) } : {}),
+    contractVersion: plan.fm?.intent_source_policy === 'content-v1' ? 2 : 1,
     ...(plan.fm?.intent_source_policy === 'content-v1' ? { intentSources: intentSourceBindings(plan, workspace) } : {}),
     executionPhase: String(plan.phase ?? 0),
     policyDigest: proofPolicyDigest(workspace, copilotHome, planTrustHome(workspace, plan)),
@@ -180,14 +174,15 @@ export function createEvidenceBinding({ workspace, plan, base = null, changedFil
   };
 }
 
-export function validateEvidence({ workspace, plan, evidence, maxAgeHours = 24, copilotHome }) {
+export function validateEvidence({ workspace, plan, evidence, maxAgeHours = 24, copilotHome, home: fallbackHome }) {
   if (!evidence) return { pass: false, message: 'No ae verify evidence artifact for this plan' };
   if (evidence.outcome !== 'passed') {
     return { pass: false, message: `Latest ae verify outcome is ${evidence.outcome || 'unknown'}` };
   }
-  const expectedVersion = Number(plan.fm?.plan_schema) >= 4 ? 4 : Number(plan.fm?.plan_schema) >= 3 ? 3 : plan.fm?.intent_source_policy === 'content-v1' ? 2 : 1;
+  const expectedVersion = plan.fm?.intent_source_policy === 'content-v1' ? 2 : 1;
   const recordRoot = planRecordRoot(workspace, plan);
-  if (!(expectedVersion >= 4 ? [EXPERIMENT_EVIDENCE_VERSION] : expectedVersion >= 3 ? [DOMAIN_EVIDENCE_VERSION] : [4, EVIDENCE_VERSION]).includes(evidence.version) || !validBinding(evidence.binding) || evidence.binding.contractVersion !== expectedVersion) {
+  const home = planHome(workspace, plan, fallbackHome);
+  if (![4, EVIDENCE_VERSION].includes(evidence.version) || !validBinding(evidence.binding) || evidence.binding.contractVersion !== expectedVersion) {
     return { pass: false, message: 'Verification evidence is not bound to the current plan and workspace' };
   }
   const intent = plan.fm?.intent_source_policy !== undefined ? intentSourcesCheck(plan, workspace) : null;
@@ -206,26 +201,9 @@ export function validateEvidence({ workspace, plan, evidence, maxAgeHours = 24, 
   if (configured.error) return { pass: false, message: configured.error };
   for (const id of required) {
     if (!configured.checks[id]) return { pass: false, message: 'Required named check is missing' };
-    if (configured.checks[id].artifacts !== undefined && ![EVIDENCE_VERSION, DOMAIN_EVIDENCE_VERSION, EXPERIMENT_EVIDENCE_VERSION].includes(evidence.version)) return { pass: false, message: 'Required artifact integrity needs current verification evidence' };
-    const artifacts = validateCheckArtifacts(recordRoot, configured.checks[id], evidence.checks.find(check => check.id === id));
+    if (configured.checks[id].artifacts !== undefined && evidence.version !== EVIDENCE_VERSION) return { pass: false, message: 'Required artifact integrity needs current verification evidence' };
+    const artifacts = validateCheckArtifacts(recordRoot, configured.checks[id], evidence.checks.find(check => check.id === id), { home });
     if (!artifacts.pass) return artifacts;
-  }
-  if (plan.fm.domain_binding) {
-    const authority = domainAuthorityBinding(workspace, plan, { home: planHome(workspace, plan) });
-    if (!authority.pass || JSON.stringify(authority) !== JSON.stringify(evidence.binding.domainAuthority)) return { pass: false, message: 'Domain shared authority changed after verification' };
-    const execution = domainExecutionBinding({ workspace, plan, copilotHome, home: planHome(workspace, plan) });
-    if (JSON.stringify(execution) !== JSON.stringify(evidence.binding.domainExecution)) return { pass: false, message: 'Domain participating revision tuple changed after verification' };
-  }
-  if (plan.fm.experiment) {
-    const proof = experimentProof({ workspace, plan, copilotHome, home: planHome(workspace, plan) });
-    if (!proof.pass || JSON.stringify(proof) !== JSON.stringify(evidence.binding.experiment) || !evidence.checks.some(check => check.id === 'experiment-target' && check.status === 'passed') || !evidence.checks.some(check => check.id === 'experiment-retention-stability' && check.status === 'passed')) return { pass: false, message: 'Experiment evidence lacks current retained target and artifact proof' };
-  }
-  if (plan.fm.domain_parent) {
-    const requiredJoint = plan.fm.domain_parent.joint_checks || [];
-    const passed = id => evidence.checks.some(check => check.id === id && check.status === 'passed');
-    if (!passed('domain-children') || !passed('domain-revision-stability') || requiredJoint.some(joint => !evidence.checks.some(check => check.id === `domain-joint:${joint.repo}:${joint.check}` && check.status === 'passed' && check.proof === 'behavior'))) return { pass: false, message: 'Parent evidence lacks executed current child and integrated behavioral proof' };
-    const status = domainStatus({ workspace, plan, copilotHome, home: planHome(workspace, plan), recordRoot });
-    if (!status.pass) return { pass: false, message: 'Parent integrated check receipts are missing, stale or failed' };
   }
   if (evidence.binding.executionPhase !== String(plan.phase ?? 0)) return { pass: false, message: 'Execution phase changed after verification' };
   if (gitHead(workspace) !== evidence.binding.head) {

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { parseFlags, hasFlag } from '../lib/flags.mjs';
 import { eventPath } from '../lib/events.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -141,7 +142,8 @@ test('CLI: `init-repo -- --dry-run` performs real writes (post-boundary --dry-ru
   const copilotHome = tempDir('flag-boundary-dryrun-home-');
   const res = runHarness(['init-repo', '--workspace', workspace, '--copilot-home', copilotHome, '--', '--dry-run']);
   assert.equal(res.status, 0, res.stderr);
-  assert.ok(fs.existsSync(path.join(workspace, '.harness')), 'init-repo must really initialize — post-boundary --dry-run is content');
+  assert.ok(fs.existsSync(checkoutRuntimeDir(workspace)), 'init-repo must really initialize — post-boundary --dry-run is content');
+  assert.equal(fs.existsSync(path.join(workspace, '.harness')), false);
 });
 
 // --- e2e: --workspace after `--` must not move the workspace --------------
@@ -152,8 +154,10 @@ test('CLI: `init-repo --workspace A -- --workspace B` initializes A, never B', (
   const copilotHome = tempDir('flag-boundary-wsab-home-');
   const res = runHarness(['init-repo', '--workspace', wsA, '--copilot-home', copilotHome, '--', '--workspace', wsB]);
   assert.equal(res.status, 0, res.stderr);
-  assert.ok(fs.existsSync(path.join(wsA, '.harness')), 'the pre-boundary workspace is the real one');
-  assert.equal(fs.existsSync(path.join(wsB, '.harness')), false, 'the post-boundary workspace token must be inert');
+  assert.ok(fs.existsSync(checkoutRuntimeDir(wsA)), 'the pre-boundary workspace is the real one');
+  assert.equal(fs.existsSync(checkoutRuntimeDir(wsB)), false, 'the post-boundary workspace token must be inert');
+  assert.equal(fs.existsSync(path.join(wsA, '.harness')), false);
+  assert.equal(fs.existsSync(path.join(wsB, '.harness')), false);
 });
 
 // --- e2e: bespoke argv.includes() sites (consolidate --rebuild) -----------

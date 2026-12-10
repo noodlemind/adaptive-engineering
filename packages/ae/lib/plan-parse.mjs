@@ -3,7 +3,7 @@ import path from 'path';
 import YAML from 'yaml';
 import { externalPlansDir, isPlanRel, planConversionPublished, planConversionPending, listPlanRels as listLayoutPlanRels, normalizePlanRel as normalizeLayoutPlanRel } from './project-layout.mjs';
 
-import { authorizeDomainPlan, authorizeProjectPlan, domainPlanPath, domainContextOf, withPlanAuthority, validateDomainContext, planHome } from './domain-context.mjs';
+import { authorizeProjectPlan, withPlanAuthority, planHome } from './plan-authority.mjs';
 import { assertNoSymlinkAncestors, readFileNoFollow, canonicalPath } from './fs-safe.mjs';
 
 const ACTIVE_STATUSES = new Set(['planned', 'in-progress', 'review']);
@@ -52,17 +52,8 @@ export function parsePlanFrontmatter(text) {
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
 }
 
-export function loadPlan(workspace, relPath, { home, domainContext } = {}) {
+export function loadPlan(workspace, relPath, { home } = {}) {
   try {
-    if (domainContext) {
-      validateDomainContext(domainContext, workspace);
-      const full = domainPlanPath(domainContext, relPath);
-      const text = readFileNoFollow(full, { root: domainContext.root, maxBytes: 1024 * 1024 });
-      if (text === null) return null;
-      const plan = planFromText(text, { path: full, fullPath: full });
-      if (!validExtension(plan)) return null;
-      return authorizeDomainPlan(domainContext, plan);
-    }
     const normalized = normalizePlanRel(workspace, relPath, { home });
     if (!normalized) return null;
     const full = canonicalPlanPath(workspace, normalized, { home });
@@ -86,7 +77,7 @@ export function planWithText(plan, text) {
 }
 
 export function reloadPlan(workspace, plan, { home } = {}) {
-  const loaded = loadPlan(workspace, plan.path, { home: home || planHome(workspace, plan), domainContext: domainContextOf(plan) });
+  const loaded = loadPlan(workspace, plan.path, { home: home || planHome(workspace, plan) });
   return loaded ? withPlanAuthority(plan, loaded) : null;
 }
 
@@ -127,21 +118,21 @@ export function normalizePlanRel(workspace, planPath, options = {}) {
   return normalizeLayoutPlanRel(workspace, planPath, options);
 }
 
-export function selectPlan(workspace, { planPath = null, session = null, requireUnique = false, home, domainContext } = {}) {
+export function selectPlan(workspace, { planPath = null, session = null, requireUnique = false, home } = {}) {
   if (planPath) {
-    const plan = loadPlan(workspace, planPath, { home, domainContext });
+    const plan = loadPlan(workspace, planPath, { home });
     return plan
       ? { plan, error: null }
       : { plan: null, error: `Plan not found under the project store, docs/plans/, or .harness/plans/: ${planPath}` };
   }
 
   if (session?.activePlan) {
-    const plan = loadPlan(workspace, session.activePlan, { home, domainContext });
+    const plan = loadPlan(workspace, session.activePlan, { home });
     if (isActivePlan(plan)) return { plan, error: null };
   }
 
   const candidates = listPlanRels(workspace, { home })
-    .map((rel) => loadPlan(workspace, rel, { home, domainContext }))
+    .map((rel) => loadPlan(workspace, rel, { home }))
     .filter(isActivePlan);
 
   if (candidates.length === 1) return { plan: candidates[0], error: null };

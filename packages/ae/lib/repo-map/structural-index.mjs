@@ -1,4 +1,5 @@
 import { spawnGitSync } from '../../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -26,7 +27,7 @@ const MAX_UNRESOLVED = 4_000;
 const MAX_DELTA_NAMES = 50;
 
 function git(workspace, args) {
-  const r = spawnGitSync(['-C', workspace, ...args], { encoding: 'utf8', timeout: 15_000 });
+  const r = spawnGitSync(['-C', workspace, ...args], { encoding: 'utf8', timeout: 15_000, env: gitMetadataEnvironment() });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
@@ -36,6 +37,10 @@ function sha256(text) {
 
 export function structuralIndexDir(workspace, options = {}) {
   return structuralDir(workspace, options);
+}
+
+export function readStructuralSnapshot(workspace, options = {}) {
+  return readSnapshot(structuralCacheDir(workspace, options), options);
 }
 
 export function readStructuralIndex(workspace, options = {}) {
@@ -52,15 +57,18 @@ export function readStructuralIndexIfCurrent(workspace, options = {}) {
 }
 
 export function structuralIndexIsCurrent(workspace, index) {
-  if (!index || index.unreadable.length || index.meta.sha !== git(workspace, ['rev-parse', 'HEAD'])) return false;
-  if (!structuralCurrentness(workspace, index.meta).current) return false;
-  const inventory = trackedSourceFiles(workspace);
-  if (inventory.unavailable || index.meta.inventoryHash && index.meta.inventoryHash !== inventory.inventoryHash) return false;
-  const hashes = readSourceHashes(workspace, inventory.files);
-  if (Object.keys(index.files).sort().join('\0') !== [...hashes].filter(([, hash]) => hash !== null).map(([rel]) => rel).sort().join('\0')) return false;
-  for (const [rel, row] of Object.entries(index.files)) {
-    const hash = hashes.get(rel);
-    if (!hash || !row || row.hash !== hash) return false;
+  if (!index?.meta || index.unreadable.length || index.meta.sha !== git(workspace, ['rev-parse', 'HEAD'])) return false;
+  const freshness = structuralCurrentness(workspace, index.meta);
+  if (!freshness.current) return false;
+  const entries = freshness.entries || {};
+  const readableSourceRels = (freshness.files || [])
+    .filter((rel) => entries[rel]?.state === 'readable' && entries[rel]?.hash)
+    .sort();
+  const indexedKeys = Object.keys(index.files).sort();
+  if (indexedKeys.join('\0') !== readableSourceRels.join('\0')) return false;
+  for (const rel of indexedKeys) {
+    const row = index.files[rel];
+    if (!row || row.hash !== entries[rel]?.hash) return false;
   }
   return true;
 }
@@ -344,7 +352,9 @@ export async function buildStructuralIndex({ workspace, home, extractor, since =
   const inventory = trackedSourceFiles(workspace);
   const { files: tracked, total } = inventory;
   const sourceSha = git(workspace, ['rev-parse', 'HEAD']);
-  const initialHashes = readSourceHashes(workspace, tracked);
+  const initialHashes = snapshot.valid && snapshot.entries
+    ? new Map(tracked.map((rel) => [rel, snapshot.entries[rel]?.hash ?? null]))
+    : readSourceHashes(workspace, tracked);
 
   let sinceIgnored = null;
   let appliedSince = null;
@@ -431,7 +441,9 @@ export async function buildStructuralIndex({ workspace, home, extractor, since =
 
   const finalInventory = trackedSourceFiles(workspace);
   const finalSnapshot = captureWorkingSources(workspace);
-  const finalHashes = readSourceHashes(workspace, tracked);
+  const finalHashes = finalSnapshot.valid && finalSnapshot.entries
+    ? new Map(tracked.map((rel) => [rel, finalSnapshot.entries[rel]?.hash ?? null]))
+    : readSourceHashes(workspace, tracked);
   const sourceChanged = inventory.unavailable || finalInventory.unavailable || inventory.inventoryHash !== finalInventory.inventoryHash || sourceSha !== git(workspace, ['rev-parse', 'HEAD']) || [...initialHashes].some(([rel, hash]) => hash !== finalHashes.get(rel)) || Object.entries(nextFiles).some(([rel, row]) => row.hash !== initialHashes.get(rel));
   const sourceStateChanged = snapshot.valid !== finalSnapshot.valid || snapshot.state && finalSnapshot.state && snapshot.state.digest !== finalSnapshot.state.digest;
   if (sourceChanged || !snapshot.valid || !finalSnapshot.valid || sourceStateChanged) {

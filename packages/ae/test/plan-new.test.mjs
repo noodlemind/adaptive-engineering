@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { buildPlanSkeleton } from '../lib/plan-new.mjs';
 import { tempDir } from './helpers/temp.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const binPath = path.resolve(import.meta.dirname, '..', 'bin', 'ae.mjs');
 const roots = [];
@@ -19,9 +20,9 @@ function workspace() {
   roots.push(root);
   const ws = path.join(root, 'product');
   fs.mkdirSync(path.join(ws, 'docs', 'plans'), { recursive: true });
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'policy.yaml'), 'version: 1\nenforcement: enforce\ngate_ttl_minutes: 30\nevidence_ttl_hours: 24\n');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(ws, '.ae-project', 'policy.yaml'), 'version: 1\nenforcement: enforce\ngate_ttl_minutes: 30\nevidence_ttl_hours: 24\n');
+  fs.writeFileSync(path.join(ws, '.ae-project', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
   const git = (a) => spawnSync('git', a, { cwd: ws, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } });
   git(['init', '-q']);
   git(['config', 'user.email', 'e@x.test']);
@@ -55,7 +56,7 @@ test('scaffolded feat plan passes validate-plan and the implement gate', () => {
   const gate = harness(ws, ['gate', '--phase', 'implement', '--plan', rel, '--json']);
   assert.equal(gate.status, 0, gate.stdout + gate.stderr);
   assert.equal(JSON.parse(gate.stdout).pass, true);
-  const session = JSON.parse(fs.readFileSync(path.join(ws, '.harness', 'session.json'), 'utf8'));
+  const session = JSON.parse(fs.readFileSync(sessionPath(ws, { home: aeHome(ws) }), 'utf8'));
   assert.match(session.gatedChecksDigest, /^[a-f0-9]{64}$/);
   assert.deepEqual(session.gatedCheckCommands, [{ name: 'unit-tests', argv: ['npm', 'test'] }]);
   fs.rmSync(ws, { recursive: true, force: true });
@@ -322,7 +323,7 @@ test('cmdPlanNew CLI writes the dated plan file', () => {
 
 test('cmdPlanNew requires a configured check and an explicit choice when several exist', () => {
   const ws = workspace();
-  const checksPath = path.join(ws, '.github', 'harness', 'checks.yaml');
+  const checksPath = path.join(ws, '.ae-project', 'checks.yaml');
   fs.writeFileSync(checksPath, 'version: 1\nchecks: {}\n');
   const none = harness(ws, ['plan-new', '--type', 'feat', '--slug', 'no-check', '--intent', 'Do work', '--date', '2026-07-21']);
   assert.equal(none.status, 1);

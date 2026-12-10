@@ -8,7 +8,7 @@ import { findEntryByDocid, resolveDocPath } from '../recall-rank.mjs';
 import { storeDir, listLearnings } from '../knowledge/store.mjs';
 import { collectEpisodes } from '../knowledge/consolidate.mjs';
 import { readStructuralIndex } from '../structural/shape.mjs';
-import { planReadDirs } from '../project-layout.mjs';
+import { checkoutRuntimeDir, planReadDirs } from '../project-layout.mjs';
 import { getCorpusRoot } from '../assets.mjs';
 import { projectAuthorityFile } from '../project-authority.mjs';
 import { assertSourceCurrent, parseSourceReference, sourceHash } from './source-evidence.mjs';
@@ -226,7 +226,7 @@ function skillEntity({ identifier, copilotHome }) {
 
 function checkEntity({ workspace, identifier, home }) {
   const source = projectAuthorityFile(workspace, 'checks.yaml', { home });
-  const rel = source.mode === 'shared' ? '.github/harness/checks.yaml' : source.path;
+  const rel = source.mode === 'shared' ? '.ae-project/checks.yaml' : source.path;
   const raw = readFileNoFollow(source.path, { root: source.root, maxBytes: 1024 * 1024 });
   if (raw === null) throw notFound({ kind: 'check', identifier, hint: `no ${rel} in this workspace` });
   // Deliberately a line scan rather than a YAML parse: lookup is a read-only
@@ -319,10 +319,11 @@ function episodeEntity({ workspace, copilotHome, identifier, home }) {
   };
 }
 
-function eventEntity({ workspace, identifier }) {
-  const rel = '.harness/events.jsonl';
-  const { raw } = readUnderWorkspace(workspace, rel);
-  if (raw === null) throw notFound({ kind: 'event', identifier, hint: `no ${rel} in this workspace` });
+function eventEntity({ workspace, identifier, home }) {
+  const rel = 'events.jsonl';
+  const runtimeDir = checkoutRuntimeDir(workspace, { home });
+  const raw = readFileNoFollow(path.join(runtimeDir, rel), { root: runtimeDir });
+  if (raw === null) throw notFound({ kind: 'event', identifier, hint: `no ${rel} for this checkout` });
   const rows = raw.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   // Events carry no id of their own until the Phase 4a journal, so they are
   // addressed by session id — the only stable handle that exists today. Stated

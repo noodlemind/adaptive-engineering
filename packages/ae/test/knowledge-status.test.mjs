@@ -9,6 +9,7 @@ import { ensureStore, storeDir } from '../lib/knowledge/store.mjs';
 import { knowledgeStatus } from '../lib/knowledge/status.mjs';
 import { branchKeyFor } from '../lib/git-context.mjs';
 import { publishFeedbackRecord, recordExposure } from '../lib/learning-feedback.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -162,7 +163,7 @@ test('CLI: ae knowledge status --json emits the report and a knowledge event', (
   assert.ok(body.drift, 'drift line present');
 
   const events = fs
-    .readFileSync(path.join(ws, '.harness', 'events.jsonl'), 'utf8')
+    .readFileSync(eventPath(ws, { home: harnessHome }), 'utf8')
     .trim()
     .split('\n')
     .map((l) => JSON.parse(l));

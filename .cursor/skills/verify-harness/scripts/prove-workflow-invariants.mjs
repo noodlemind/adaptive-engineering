@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runProcess } from '../../../../packages/ae/lib/runner.mjs';
+import { sessionPath } from '../../../../packages/ae/lib/session.mjs';
 import { GIT_ENV, parseFrontmatter } from './lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -73,8 +74,8 @@ async function fixture(runtimeRoot) {
   const spec = path.join(ws, 'docs/specs/value.md'), specBytes = '# Value contract\n\nThe exported value must be two.\n';
   write(spec, specBytes);
   const check = [process.execPath, '-e', "import('./src/example.js').then(m => { if (m.value !== 2) process.exit(1); })"];
-  write(path.join(ws, '.github/harness/checks.yaml'), `version: 1\nchecks:\n  behavior:\n    command: ${JSON.stringify(check)}\n    proof: behavior\n`);
-  write(path.join(ws, '.github/harness/policy.yaml'), 'version: 1\nenforcement: enforce\n');
+  write(path.join(ws, '.ae-project/checks.yaml'), `version: 1\nchecks:\n  behavior:\n    command: ${JSON.stringify(check)}\n    proof: behavior\n`);
+  write(path.join(ws, '.ae-project/policy.yaml'), 'version: 1\nenforcement: enforce\n');
   for (const args of [['init', '-q'], ['config', 'user.name', 'Invariant Fixture'], ['config', 'user.email', 'invariant@example.test'], ['add', '.'], ['commit', '-qm', 'fixture baseline']]) {
     const result = await run('fixture-git', null, ['git', ...args], { cwd: ws, env });
     assert.equal(result.exitCode, 0, result.stderr);
@@ -196,7 +197,7 @@ async function negativeControl() {
   const acceptedHash = parseFrontmatter(fs.readFileSync(plan, 'utf8')).intent_sources[0].sha256, currentHash = fileHash(f.spec);
   assert.notEqual(acceptedHash, currentHash, 'changed intent must remain changed');
   assert.equal(fileHash(plan), acceptedPlan, 'accepted plan must remain unchanged');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.ws, '.harness/session.json'))).gateStatus, 'pass');
+  assert.equal(JSON.parse(fs.readFileSync(sessionPath(f.ws, { home: f.home }))).gateStatus, 'pass');
   receipt.control = { baselineBlocked: true, unexpectedAllow: true, acceptedHash, currentHash };
   receipt.detected = true;
 }

@@ -13,7 +13,8 @@ The Copilot home defaults to `~/.copilot`. `--copilot-home` replaces it for one 
 5. **Enterprise capability** — Read `<copilot-home>/enterprise/capability-registry.enterprise.yaml` with the host read tool. Outside the enforce hook, `ae get --reference enterprise/capability-registry.enterprise.yaml --json` prints the same file. Fallback: `packages/ae/corpus/enterprise/`
 6. **Product active plans** — `~/.ae/projects/<repo-id>/plans/` (default); existing `.harness/plans/` and `docs/plans/` remain readable legacy locations
 7. **Repo-private solution episodes** — `~/.ae/projects/<repo-id>/docs/solutions/`; committed `docs/solutions/` remains readable
-8. **Product repo context** — `.harness/agent-context.md` (default) or committed `docs/agent-context.md`, plus `README.md`
+8. **Product repo context** — `.ae-project/` policy/checks and `.harness/agent-context.md` (or committed `docs/agent-context.md`), plus `README.md`; checkout session/runtime state lives externally in `~/.ae/checkouts/<checkout-id>/`
+9. **Centralized Blink workspace (optional, v0.11.0 CLI/`--batch`, never MCP)** — Configure via `ae config set blink.home <dir>` and `ae config set blink.mode fs|dual|blink`. Stores clean Markdown plans, sealed plan trails, learnings, and trust mirrors in isolated `project/<repo-id>` notebooks (`active` daily notebook stays untouched).
 
 ## Write targets
 

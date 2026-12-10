@@ -1,4 +1,5 @@
 import { spawnGitSync } from '../../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -18,7 +19,7 @@ const EXTRACTOR_REVISION = digest(JSON.stringify(['scan.mjs', 'facts.mjs', 'impo
 })));
 
 export function captureWorkingSources(workspace, { allowUnborn = false } = {}) {
-  const options = { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 * 1024 };
+  const options = { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 * 1024, env: gitMetadataEnvironment() };
   const listed = spawnGitSync(['-C', workspace, 'ls-files', '-z'], options);
   const head = spawnGitSync(['-C', workspace, 'rev-parse', 'HEAD'], options);
   if (listed.status !== 0 || head.status !== 0 && !allowUnborn) return { valid: false, reason: 'source state unavailable' };
@@ -60,5 +61,5 @@ export function structuralCurrentness(workspace, meta) {
   const snapshot = captureWorkingSources(workspace);
   if (!snapshot.valid) return { current: false, reason: snapshot.reason };
   const current = meta.sha === snapshot.head && meta.sourceState.digest === snapshot.state.digest;
-  return { current, reason: current ? null : 'source bytes, tracked paths, configuration or HEAD changed', sourceState: snapshot.state };
+  return { current, reason: current ? null : 'source bytes, tracked paths, configuration or HEAD changed', sourceState: snapshot.state, entries: snapshot.entries, files: snapshot.files };
 }

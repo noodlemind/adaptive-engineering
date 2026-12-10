@@ -173,13 +173,13 @@ test('plan-new in a fresh repo creates .harness/plans and validate-plan accepts 
   const ws = gitWs();
   const home = temp('proj-pn-cop-');
   const harnessHome = temp('proj-pn-hh-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
   fs.writeFileSync(
-    path.join(ws, '.github', 'harness', 'checks.yaml'),
+    path.join(ws, '.ae-project', 'checks.yaml'),
     'version: 1\nchecks:\n  unit-tests:\n    command: [node, -e, process.exit(0)]\n'
   );
   fs.writeFileSync(
-    path.join(ws, '.github', 'harness', 'policy.yaml'),
+    path.join(ws, '.ae-project', 'policy.yaml'),
     'version: 1\nenforcement: observe\ngate_ttl_minutes: 30\nevidence_ttl_hours: 24\n'
   );
   const created = run(
@@ -200,9 +200,9 @@ test('--harness-home overrides HARNESS_HOME for that command', () => {
   const home = temp('proj-flag-cop-');
   const envHome = temp('proj-flag-env-');
   const flagHome = temp('proj-flag-hh-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
   fs.writeFileSync(
-    path.join(ws, '.github', 'harness', 'checks.yaml'),
+    path.join(ws, '.ae-project', 'checks.yaml'),
     'version: 1\nchecks:\n  unit-tests:\n    command: [node, -e, process.exit(0)]\n'
   );
   const created = spawnSync(process.execPath, [

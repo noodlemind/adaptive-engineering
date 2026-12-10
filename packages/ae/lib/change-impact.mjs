@@ -146,7 +146,7 @@ export function buildChangeImpactContext({ workspace, copilotHome, home, query =
       try {
         const expected = candidate.sha256;
         const offset = Math.max(1, (candidate.range?.startLine || 1) - 2);
-        const row = runGet({ workspace, copilotHome, home,
+        const row = runGet({ workspace, copilotHome, home, workspaceOnly: true,
           flags: { path: expected ? `${file}@sha256:${expected}` : file, offset, lines: 16, maxBytes: 1800, contextVersion: 2 } });
         packet.sources.push({ location: file, excerpt: row.excerpt, sha256: row.sha256, evidence: row.evidence, context: row.context, truncated: row.truncated });
       } catch (error) {

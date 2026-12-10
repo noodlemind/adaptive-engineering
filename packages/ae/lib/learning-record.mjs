@@ -1,16 +1,14 @@
-import { planRecordRoot } from './domain-context.mjs';
 import { readReviewRecord, recordHash } from './review.mjs';
 import { readFileNoFollow } from './fs-safe.mjs';
 import path from 'node:path';
-import { solutionsWriteTarget } from './project-layout.mjs';
+import { checkoutRuntimeDir, solutionsWriteTarget } from './project-layout.mjs';
 
 export function publicationTarget({ workspace, copilotHome, home, scope = 'private', plan = null }) {
   if (scope === 'global') {
     if (!copilotHome) throw new Error('Global publication requires a Copilot home');
     return { base: path.join(copilotHome, 'knowledge'), dirRel: 'solutions' };
   }
-  if (plan?.fm?.domain_parent && scope === 'private') return { base: planRecordRoot(workspace, plan), dirRel: 'docs/solutions', kind: 'domain' };
-  if (scope === 'ship-set-proposal') return { base: workspace, dirRel: '.harness/proposals/learning/solutions' };
+  if (scope === 'ship-set-proposal') return { base: checkoutRuntimeDir(workspace, { home }), dirRel: 'proposals/learning/solutions' };
   return solutionsWriteTarget(workspace, { home });
 }
 
@@ -25,13 +23,13 @@ export function learningPublicationCurrent(workspace, record, options = {}) {
   return text !== null && record.result.publicationVersion === 1 && record.result.publishedPath === full && record.result.publishedHash === recordHash(text);
 }
 
-export const learningPointerRel = planPath => `.harness/learning/plan-${recordHash(planPath)}.json`;
+export const learningPointerRel = planPath => `learning/plan-${recordHash(planPath)}.json`;
 
 export function validateLearningDecision(workspace, proof, options = {}) {
-  const pointer = readReviewRecord(workspace, learningPointerRel(proof.plan));
+  const pointer = readReviewRecord(workspace, learningPointerRel(proof.plan), { home: options.home });
   const failure = message => ({ pass: false, message });
-  if (!pointer || pointer.version !== 1 || !/^[a-f0-9]{64}$/.test(pointer.operation || '') || pointer.record !== `.harness/learning/${pointer.operation}.json`) return failure('Record a publish or explicit no-learning decision for current proof before completion');
-  const record = readReviewRecord(workspace, pointer.record);
+  if (!pointer || pointer.version !== 1 || !/^[a-f0-9]{64}$/.test(pointer.operation || '') || pointer.record !== `learning/${pointer.operation}.json`) return failure('Record a publish or explicit no-learning decision for current proof before completion');
+  const record = readReviewRecord(workspace, pointer.record, { home: options.home });
   if (!record || record.version !== 1 || record.state !== 'done' || !record.result?.pass) return failure('Learning publication is pending, blocked, or unreadable; recover it before completion');
   if (!['publish', 'no-learning'].includes(record.decision?.decision) || typeof record.decision.rationale !== 'string' || !record.decision.rationale.trim() || record.operation !== pointer.operation || recordHash(record.decision.operation) !== pointer.operation || record.digest !== recordHash({ decision: record.decision, proof: proof.verificationIdentity, ...(record.destination ? { destination: record.destination } : {}) }) || JSON.stringify(record.proof) !== JSON.stringify(proof)) return failure('Learning decision is stale or invalid for current proof');
   if (record.decision.decision === 'publish') {

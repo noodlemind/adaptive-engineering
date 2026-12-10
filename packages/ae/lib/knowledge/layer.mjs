@@ -14,7 +14,7 @@ export function resolveWriteLayer({ workspace, home, layerOverride = null, log =
   // Orient-recorded branch is advisory: warn when write-time HEAD disagrees.
   let branchWarning = null;
   try {
-    const session = readSession(workspace);
+    const session = readSession(workspace, { home });
     const oriented = session?.gitBranch || null;
     const current = context.branch || (context.detached ? '(detached)' : null);
     if (oriented && current && oriented !== current) {

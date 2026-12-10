@@ -43,13 +43,13 @@ function commitAll(workspace, message) {
 }
 
 function writePolicy(workspace, yaml) {
-  const dir = path.join(workspace, '.github', 'harness');
+  const dir = path.join(workspace, '.ae-project');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'policy.yaml'), yaml, 'utf8');
 }
 
 function writeChecks(workspace, checks) {
-  const dir = path.join(workspace, '.github', 'harness');
+  const dir = path.join(workspace, '.ae-project');
   fs.mkdirSync(dir, { recursive: true });
   const body = Object.entries(checks)
     .map(([name, check]) => `  ${name}:\n    command: ${JSON.stringify(check.command)}`)
@@ -781,7 +781,7 @@ test('evidence payload records per-check severity and advisory failures', async 
   fs.writeFileSync(path.join(workspace, 'src', 'example.js'), 'export const other = 2;\n');
 
   const result = await withHome(home, () => runVerify({ workspace, flags: verifyFlags(plan) }));
-  const evidence = readEvidence(workspace, result.plan);
+  const evidence = readEvidence(workspace, result.plan, { home });
   assert.ok(evidence, 'evidence artifact must exist');
   assert.equal(evidence.outcome, 'passed');
   assert.ok(evidence.checks.every((check) => ['advisory', 'warn', 'enforce'].includes(check.severity)));

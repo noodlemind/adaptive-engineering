@@ -4,8 +4,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
 import { readSessionState } from '../corpus/hooks/lib/session-state.mjs';
 import { acquireFileLock, releaseFileLock } from './file-lock.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir } from './project-layout.mjs';
 
-const ROOT = '.harness/intent-observations';
+const ROOT = 'intent-observations';
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-f0-9]{32}\.[a-f0-9]{64}$/;
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -17,16 +18,17 @@ function canonicalPlan(root, planPath) {
   try { return fs.realpathSync.native(full); } catch { return full; }
 }
 
-function identity(workspace, sessionId) {
-  const root = fs.realpathSync.native(path.resolve(workspace));
-  const selected = sessionId ?? readSessionState(root)?.sessionId;
+function identity(workspace, sessionId, home) {
+  const workspaceRoot = fs.realpathSync.native(path.resolve(workspace));
+  const root = checkoutRuntimeDir(workspaceRoot, { home });
+  const selected = sessionId ?? readSessionState(workspaceRoot, { home })?.sessionId;
   if (selected === undefined || selected === null || selected === '') {
     const active = read(root, `${ROOT}/active-session.json`);
     if (active && (active.version !== 1 || !HASH.test(active.sessionHash || '') || Object.keys(active).some(key => !['version', 'sessionHash'].includes(key)))) fail('invalid active session binding');
-    return { root, sessionHash: active?.sessionHash || null };
+    return { root, workspaceRoot, sessionHash: active?.sessionHash || null };
   }
   if (!line(selected)) fail('invalid host session identity');
-  return { root, sessionHash: hash(selected), sessionId: selected };
+  return { root, workspaceRoot, sessionHash: hash(selected), sessionId: selected };
 }
 
 function read(root, relative) {
@@ -61,9 +63,9 @@ function current(root, sessionHash) {
   return value;
 }
 
-function receipt(root, observation, planPath, revision) {
+function receipt(root, workspaceRoot, observation, planPath, revision) {
   if (!planPath || !HASH.test(revision || '')) return null;
-  const plan = canonicalPlan(root, planPath);
+  const plan = canonicalPlan(workspaceRoot, planPath);
   const relative = `${ROOT}/accepted/${observation.id}/${hash(plan)}-${revision}.json`;
   const value = read(root, relative);
   if (value && (Object.keys(value).some(key => !['version', 'id', 'plan', 'revision', 'sessionHash', 'disposition', 'operationId'].includes(key))
@@ -112,9 +114,11 @@ function withObservationLock(root, sessionHash, work) {
   }
 }
 
-export function observeHostIntent({ workspace, sessionId, prompt, eventId, eventTimestamp, host }) {
-  const { root, sessionHash } = identity(workspace, sessionId);
+export function observeHostIntent({ workspace, home, sessionId, prompt, eventId, eventTimestamp, host }) {
+  const { workspaceRoot, sessionHash } = identity(workspace, sessionId, home);
   if (!sessionHash || !['claude-code', 'copilot'].includes(host)) fail('host event requires a supported host and session');
+  const root = ensureCheckoutRuntimeDir(workspaceRoot, { home });
+  if (!root) fail('unsafe observation path');
   return withObservationLock(root, sessionHash, transaction => {
     if (typeof prompt !== 'string' || Buffer.byteLength(prompt) > 1024 * 1024) fail('host prompt is invalid or oversized');
     if (eventId !== undefined && !(typeof eventId === 'string' && line(eventId) || Number.isSafeInteger(eventId) && eventId >= 0)) fail('invalid host event identity');
@@ -148,13 +152,13 @@ export function observeHostIntent({ workspace, sessionId, prompt, eventId, event
   });
 }
 
-export function inspectHostIntent({ workspace, sessionId, planPath, revision } = {}) {
-  const { root, sessionHash } = identity(workspace, sessionId);
+export function inspectHostIntent({ workspace, home, sessionId, planPath, revision } = {}) {
+  const { root, workspaceRoot, sessionHash } = identity(workspace, sessionId, home);
   const blocked = barrier(root, sessionHash);
   if (blocked) return { source: 'host-event', state: 'pending', error: blocked };
   const observation = current(root, sessionHash);
   if (!observation) return { source: 'unobserved', state: 'unavailable' };
-  const accepted = receipt(root, observation, planPath, revision);
+  const accepted = receipt(root, workspaceRoot, observation, planPath, revision);
   const latest = current(root, sessionHash);
   const interrupted = barrier(root, sessionHash);
   if (interrupted) return { source: 'host-event', state: 'pending', error: interrupted };
@@ -163,10 +167,11 @@ export function inspectHostIntent({ workspace, sessionId, planPath, revision } =
     ...(state === 'accepted' ? { plan: accepted.plan, revision: accepted.revision, disposition: accepted.disposition } : {}) };
 }
 
-export function armHostDelivery({ workspace, sessionId, lastEditAt, eventTimestamp }) {
+export function armHostDelivery({ workspace, home, sessionId, lastEditAt, eventTimestamp }) {
   if (!line(sessionId)) return false;
-  const { root, sessionHash } = identity(workspace, sessionId);
-  if (barrier(root, sessionHash)) return false;
+  const { workspaceRoot, sessionHash } = identity(workspace, sessionId, home);
+  const root = ensureCheckoutRuntimeDir(workspaceRoot, { home });
+  if (!root || barrier(root, sessionHash)) return false;
   const observation = current(root, sessionHash);
   if (observation?.host !== 'copilot') return false;
   if (eventTimestamp !== undefined && observation.timestamp !== undefined && eventTimestamp < observation.timestamp) return false;
@@ -186,9 +191,9 @@ function withDeliveryFileLock(root, relative, action) {
   finally { releaseFileLock(lock); }
 }
 
-export function hostDeliveryReceipt({ workspace, sessionId, lastEditAt, observationId, eventTimestamp }) {
+export function hostDeliveryReceipt({ workspace, home, sessionId, lastEditAt, observationId, eventTimestamp }) {
   if (!line(sessionId)) return null;
-  const { root, sessionHash } = identity(workspace, sessionId);
+  const { root, sessionHash } = identity(workspace, sessionId, home);
   if (barrier(root, sessionHash)) return null;
   const observation = current(root, sessionHash);
   if (observation?.host !== 'copilot' || observationId && observation.id !== observationId) return null;
@@ -211,23 +216,30 @@ export function hostDeliveryReceipt({ workspace, sessionId, lastEditAt, observat
     observationId: observation.id,
     claim,
     planPath: binding()?.path || null,
-    bindPlan(planPath, timestamp) {
+    bindPlan(planPath, timestamp = null) {
+      if (timestamp !== null && (!Number.isSafeInteger(timestamp) || timestamp < 0)) return false;
       return withDeliveryFileLock(root, bindingPath, () => {
         if (barrier(root, sessionHash) || current(root, sessionHash)?.id !== observation.id) return false;
         const prior = binding();
-        if (prior && (!Number.isSafeInteger(timestamp) || !Number.isSafeInteger(prior.timestamp) || timestamp <= prior.timestamp)) return false;
+        if (prior) {
+          const priorHasTs = Number.isSafeInteger(prior.timestamp);
+          const nextHasTs = timestamp !== null;
+          if (priorHasTs && (!nextHasTs || timestamp <= prior.timestamp)) return false;
+        }
         return Boolean(writeFileContained(root, bindingPath, JSON.stringify({ version: 2, path: planPath, timestamp }), { mode: 0o600 }));
       });
     },
   };
 }
 
-export function correlateHostDeliveryCall({ workspace, sessionId, lastEditAt, operation, phase, toolCallId, callSignature, eventTimestamp }) {
+export function correlateHostDeliveryCall({ workspace, home, sessionId, lastEditAt, operation, phase, toolCallId, callSignature, eventTimestamp }) {
   if (!line(sessionId) || !['orient', 'plan-new', 'plan-update'].includes(operation)) return null;
   const identified = toolCallId !== undefined && toolCallId !== null;
   const timestamped = Number.isSafeInteger(eventTimestamp) && eventTimestamp >= 0;
   if (identified ? !line(toolCallId) : !timestamped || typeof callSignature !== 'string' || !callSignature.length || Buffer.byteLength(callSignature) > 1024 * 1024) return null;
-  const { root, sessionHash } = identity(workspace, sessionId);
+  const { workspaceRoot, sessionHash } = identity(workspace, sessionId, home);
+  const root = phase === 'pre' ? ensureCheckoutRuntimeDir(workspaceRoot, { home }) : checkoutRuntimeDir(workspaceRoot, { home });
+  if (!root) return null;
   const key = hash(JSON.stringify([operation, identified ? 'id' : 'signature', identified ? toolCallId : callSignature]));
   const relative = `${ROOT}/delivery-calls/${sessionHash}/${key}.json`;
   return withDeliveryFileLock(root, relative, () => {
@@ -236,7 +248,7 @@ export function correlateHostDeliveryCall({ workspace, sessionId, lastEditAt, op
       || !Number.isSafeInteger(pending.count) || pending.count < 1 || typeof pending.ambiguous !== 'boolean'
       || pending.timestamp !== null && (!Number.isSafeInteger(pending.timestamp) || pending.timestamp < 0))) fail('invalid delivery call record');
     if (phase === 'pre') {
-      const active = hostDeliveryReceipt({ workspace, sessionId, lastEditAt, eventTimestamp });
+      const active = hostDeliveryReceipt({ workspace, home, sessionId, lastEditAt, eventTimestamp });
       if (!active) return null;
       // An uncompleted identical call makes host events without separate IDs ambiguous.
       // Wait for both results to drain instead of guessing their ordering.
@@ -254,7 +266,7 @@ export function correlateHostDeliveryCall({ workspace, sessionId, lastEditAt, op
   });
 }
 
-export function validateObservedIntent({ workspace, sessionId, input } = {}) {
+export function validateObservedIntent({ workspace, home, sessionId, input } = {}) {
   const value = input?.observedIntent;
   if (value === undefined) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['id', 'disposition', 'rationale'].includes(key))
@@ -262,7 +274,7 @@ export function validateObservedIntent({ workspace, sessionId, input } = {}) {
   if (input.action === 'complete') fail('complete cannot reconcile new host intent');
   if (value.disposition === 'amend' && input.action !== 'amend') fail('amend disposition requires an amendment');
   if (value.disposition === 'amend' && !Object.keys(input.changes || {}).length && !input.intentSources?.length && !input.intentSelection && !input.migrateIntent) fail('amend disposition requires authored amendment changes');
-  const { root, sessionHash } = identity(workspace, sessionId);
+  const { root, sessionHash } = identity(workspace, sessionId, home);
   if (barrier(root, sessionHash)) fail('host observation is incomplete; retry with a valid host event');
   const observation = current(root, sessionHash);
   if (!observation) fail('no host intent was observed for this session');
@@ -270,26 +282,27 @@ export function validateObservedIntent({ workspace, sessionId, input } = {}) {
   return observation;
 }
 
-export function publishObservedIntent({ workspace, sessionId, captured, input, planPath, beforeRevision, afterRevision, operationId } = {}) {
-  const { root, sessionHash } = identity(workspace, sessionId);
-  if (barrier(root, sessionHash)) return false;
+export function publishObservedIntent({ workspace, home, sessionId, captured, input, planPath, beforeRevision, afterRevision, operationId } = {}) {
+  const { workspaceRoot, sessionHash } = identity(workspace, sessionId, home);
+  const root = ensureCheckoutRuntimeDir(workspaceRoot, { home });
+  if (!root || barrier(root, sessionHash)) return false;
   const observation = current(root, sessionHash);
   if (!observation) return false;
   if (!HASH.test(afterRevision || '') || !line(planPath) || !line(operationId)) fail('invalid acceptance binding');
   let disposition;
   if (input?.observedIntent !== undefined) {
     if (!captured || observation.id !== captured.id || input.observedIntent.id !== observation.id) return false;
-    validateObservedIntent({ workspace: root, sessionId, input });
+    validateObservedIntent({ workspace: workspaceRoot, home, sessionId, input });
     disposition = input.observedIntent.disposition;
   } else {
-    const accepted = receipt(root, observation, planPath, beforeRevision);
+    const accepted = receipt(root, workspaceRoot, observation, planPath, beforeRevision);
     if (!accepted) return false;
     disposition = accepted.disposition;
   }
-  const plan = canonicalPlan(root, planPath);
+  const plan = canonicalPlan(workspaceRoot, planPath);
   const relative = `${ROOT}/accepted/${observation.id}/${hash(plan)}-${afterRevision}.json`;
   const value = { version: 1, id: observation.id, sessionHash, plan, revision: afterRevision, disposition, operationId };
-  const existing = receipt(root, observation, planPath, afterRevision);
+  const existing = receipt(root, workspaceRoot, observation, planPath, afterRevision);
   if (existing) {
     if (existing.id !== observation.id || existing.plan !== plan || existing.revision !== afterRevision || existing.sessionHash !== sessionHash) fail('conflicting acceptance binding');
   } else write(root, relative, value, { exclusive: true });

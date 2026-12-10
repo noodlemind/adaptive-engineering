@@ -167,3 +167,11 @@ test('input validation rejects unsupported kinds, unsafe selectors, and unbounde
   assert.throws(() => f.build({ files: ['a.mjs'], maxBytes: 128 }), /byte budget/);
   assert.throws(() => f.build({ questionKind: 'dependency-path', files: ['a.mjs'] }), /two/);
 });
+
+test('change-impact reads workspace files under skills/, agents/, or instructions/ from the workspace, never AE corpus', t => {
+  const f = fixture(t, { 'skills/engineer/SKILL.md': '# Product Skill Fixture\nlocal content\n' });
+  const packet = f.build({ files: ['skills/engineer/SKILL.md'], questionKind: 'lookup' });
+  assert.equal(packet.coverage.sourceState, 'validated');
+  assert.equal(packet.sources.length, 1);
+  assert.match(packet.sources[0].excerpt, /Product Skill Fixture/);
+});

@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { approveProject } from '../lib/trust.mjs';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { storeDir, ensureStore } from '../lib/knowledge/store.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { LEARNING_BYTE_CAP, consolidateCandidates } from '../lib/knowledge/consolidate.mjs';
 import { normalizeEvidenceLine, evidenceLineError, evidenceFingerprint, matchEvidence, evidencePrefixError, evidenceBytesError, compoundJournalArgv, readEvidenceFingerprint, EVIDENCE_LINE_CAP } from '../lib/knowledge/evidence-fingerprint.mjs';
 import { writeChecks, writeVersionedPlan, initGit } from './helpers/cli-fixtures.mjs';
-import { beforeDeliveryTool, runDeliveryCommand } from '../lib/agent-delivery.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
@@ -130,7 +130,7 @@ function verifiedFixture(t, { events = false } = {}) {
   fs.writeFileSync(path.join(ws, '.gitignore'), '.harness/\n');
   fs.writeFileSync(path.join(ws, 'package.json'), '{"type":"module"}\n');
   writeChecks(ws, { behavior: { command: [process.execPath, '-e', "import('./src/example.js').then(m => { if (m.value !== 2) process.exit(1); })"] } });
-  fs.writeFileSync(path.join(ws, '.github/harness/policy.yaml'), 'version: 1\nenforcement: enforce\n');
+  fs.writeFileSync(path.join(ws, '.ae-project/policy.yaml'), 'version: 1\nenforcement: enforce\n');
   initGit(ws);
   approveProject({ workspace: ws, copilotHome: copilot, home });
   const env = { ...process.env, HARNESS_HOME: home, COPILOT_HOME: copilot, HARNESS_NO_EVENTS: '1', HARNESS_BIN: path.join(root, 'bin/ae.mjs') };
@@ -159,7 +159,7 @@ test('a publish decision stores only the evidence fingerprint, and no copy of th
   assert.ok(episode.includes(`\nevidence_sha256: ${QUOTE_SHA}\nevidence_bytes: ${Buffer.byteLength(QUOTE)}\n`), episode);
   assert.ok(!episode.includes('evidence_quote'), 'no evidence_quote key is written');
   assert.ok(episode.endsWith('---\n\nThe example module must export the value two.\n'), 'the body is unchanged');
-  const record = JSON.parse(fs.readFileSync(path.join(f.ws, out.learningRecord), 'utf8'));
+  const record = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), out.learningRecord), 'utf8'));
   assert.equal(record.decision.evidence_quote, undefined, 'the stored decision holds the fingerprint, not the line');
   assert.equal(record.decision.evidence_sha256, QUOTE_SHA);
 
@@ -199,7 +199,8 @@ test('a publish decision refuses an oversize, multi-line, control-holding or no-
     assert.match(result.stdout + result.stderr, message);
     assert.ok(!(result.stdout + result.stderr).includes(MARKER), 'a refusal never echoes the line');
   }
-  assert.equal(fs.existsSync(path.join(f.ws, '.harness/learning')) && fs.readdirSync(path.join(f.ws, '.harness/learning')).some(name => name !== '.ready.json'), false, 'refused decisions leave no learning record');
+  const learningDir = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'learning');
+  assert.equal(fs.existsSync(learningDir) && fs.readdirSync(learningDir).some(name => name !== '.ready.json'), false, 'refused decisions leave no learning record');
   const flagged = f.cli(['compound', '--plan', f.plan, '--learning-decision', '-', '--evidence-quote', '-', '--json'], JSON.stringify(publish('quote-flag')));
   assert.equal(flagged.status, 2, 'the CLI flag beside a decision is a usage error');
   assert.match(flagged.stdout + flagged.stderr, /--evidence-quote cannot be combined with --learning-decision/);
@@ -213,7 +214,7 @@ test('a publish decision without evidence_quote keeps its stored bytes, digest a
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const out = JSON.parse(result.stdout);
   assert.equal(out.evidence, undefined);
-  const stored = JSON.parse(fs.readFileSync(path.join(f.ws, out.learningRecord), 'utf8'));
+  const stored = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), out.learningRecord), 'utf8'));
   assert.deepEqual(stored.decision, value, 'no evidence key is added to the stored decision');
   assert.equal(stored.digest, sha(JSON.stringify({ decision: value, proof: stored.proof.verificationIdentity, destination: stored.destination })));
   const episode = fs.readFileSync(out.publishedPath, 'utf8');
@@ -369,7 +370,7 @@ test('stray fragments of an unquoted line, flag-shaped or not, never reach the r
   // A file-based decision with no stray argument, and every other command, still name the flag.
   const typo = f.cli(['compound', '--plan', f.plan, '--learning-decision', 'decision.json', '--plna']);
   assert.match(typo.stdout + typo.stderr, /unknown flag: --plna/);
-  for (const args of [['domain', 'status', '--learning-decision', '-', '--bogusflag'], ['status', '--bogusflag'], ['agent', 'task', '--evidence-quote', '-', '--bogusflag']]) {
+  for (const args of [['plan-update', '--bogusflag'], ['status', '--bogusflag']]) {
     const run = f.cli(args);
     assert.match(run.stdout + run.stderr, /(?:unknown flag:|unsupported option) --(?:bogusflag|evidence-quote)/, `${args.join(' ')}: ${run.stdout}${run.stderr}`);
   }
@@ -464,22 +465,6 @@ test('a terminal on stdin is refused for --evidence-quote -, --learning-decision
   assert.throws(() => runEvidenceMatch({ workspace: dir, flags: { matchEvidence: QUOTE_SHA.slice(0, 12), checkOutput: '-' } }), refused);
 });
 
-test('under ae agent, a real child receives the piped decision through dispatchToolCall and stores only the fingerprint', async t => {
-  const { dispatchToolCall, DELIVER_PROFILE } = await import('../lib/agent-loop.mjs');
-  const f = verifiedFixture(t);
-  const outcome = await dispatchToolCall({ id: 'call', name: 'harness', input: { argv: ['compound', '--plan', f.plan], decision: publish('quote-agent-loop', { evidence_quote: QUOTE }) } },
-    { workspace: f.ws, copilotHome: f.copilot, harnessHome: f.home, profile: DELIVER_PROFILE, remainingSeconds: 60 });
-  assert.equal(outcome.dispatched, true, outcome.reason);
-  assert.equal(outcome.result.status, 'ok', JSON.stringify(outcome.result));
-  // The tool result shows a bounded excerpt, so the stored episode is checked on disk.
-  assert.match(JSON.stringify(outcome.result.output), /\\"pass\\":true/);
-  const episodes = filesHolding(f.dir, `evidence_sha256: ${QUOTE_SHA}`);
-  assert.equal(episodes.length, 1, 'the child received the decision on stdin and stored its fingerprint');
-  assert.ok(fs.readFileSync(episodes[0], 'utf8').includes(`evidence_bytes: ${Buffer.byteLength(QUOTE)}`));
-  assert.ok(!JSON.stringify(outcome).includes(MARKER), 'the tool result never carries the line');
-  assert.deepEqual(filesHolding(f.dir, MARKER), [], 'nothing is staged on disk');
-});
-
 test('normalisation and matching stay linear on long runs of C1 OSC bytes, and very long output lines are skipped', () => {
   const started = process.hrtime.bigint();
   assert.equal(normalizeEvidenceLine('\u009d'.repeat(1 << 20)).length, 1 << 20);
@@ -492,6 +477,7 @@ test('normalisation and matching stay linear on long runs of C1 OSC bytes, and v
 test('a decision carrying evidence_quote is refused from a file, and the dry run then publish flow works over stdin', t => {
   const f = verifiedFixture(t);
   const file = path.join(f.ws, '.harness', 'decision.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(publish('quote-file', { evidence_quote: QUOTE })));
   const fromFile = f.cli(['compound', '--plan', f.plan, '--learning-decision', file, '--json']);
   assert.equal(fromFile.status, 2, fromFile.stdout + fromFile.stderr);
@@ -525,7 +511,7 @@ test('a capture over stdin and a later match agree across BOM, NFD, OSC and CRLF
   assert.equal(JSON.parse(match.stdout).line, 2);
   const miss = f.cli(['compound', '--match-evidence', prefix, '--check-output', '-', '--json'], 'other output\n');
   assert.equal(miss.status, 1, miss.stdout + miss.stderr);
-  const runs = fs.readFileSync(path.join(f.ws, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const runs = fs.readFileSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'runs.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   const last = runs.filter(r => r.command === 'compound').at(-1);
   assert.equal(runs.filter(r => r.run === last.run).at(-1).status, 'succeeded', 'a mismatch is an answer, not a failed run');
   const events = walk(f.dir).filter(file => path.basename(file) === 'events.jsonl').flatMap(file => fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l)));
@@ -545,17 +531,7 @@ test('a capture over stdin and a later match agree across BOM, NFD, OSC and CRLF
   assert.deepEqual(filesHolding(f.dir, MARKER).filter(file => !file.endsWith('out.txt')), [], 'nothing but the test-written output holds the line');
 });
 
-test('under ae agent delivery, --check-output is confined to the workspace', () => {
-  const workspace = process.cwd();
-  const call = value => beforeDeliveryTool({ name: 'harness', input: { argv: ['compound', '--match-evidence', QUOTE_SHA.slice(0, 12), ...value, '--json'] } }, { workspace });
-  assert.equal(call(['--check-output', 'out.txt']).pass, true);
-  assert.equal(call(['--check-output', '..out.txt']).pass, true, 'a name starting with .. inside the workspace is kept');
-  assert.equal(call(['--check-output', 'sub/..x/out.txt']).pass, true);
-  // A delivered command's stdin carries only an inline decision, so - would read nothing.
-  for (const value of [['--check-output', '-'], ['--check-output=-'], ['--check-output', '/etc/passwd'], ['--check-output=../outside.txt'], ['--check-output', '..'], ['--check-output', '.']]) assert.equal(call(value).pass, false, value.join(' '));
-});
-
-test('only stdin carries an evidence decision: spoofed, relative and symlinked staged paths are refused, and delivery pipes it', async t => {
+test('only stdin carries an evidence decision: spoofed, relative and symlinked staged paths are refused', t => {
   const f = verifiedFixture(t);
   const value = publish('quote-spoof', { evidence_quote: QUOTE });
   const spoofDir = path.join(os.tmpdir(), `harness-agent-decision-${process.pid}`);
@@ -563,6 +539,7 @@ test('only stdin carries an evidence decision: spoofed, relative and symlinked s
   t.after(() => fs.rmSync(spoofDir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(spoofDir, 'decision.json'), JSON.stringify(value));
   const linked = path.join(f.ws, '.harness', 'harness-agent-decision-link');
+  fs.mkdirSync(path.dirname(linked), { recursive: true });
   fs.symlinkSync(spoofDir, linked);
   fs.mkdirSync(path.join(f.ws, '.harness', 'harness-agent-decision-rel'), { recursive: true });
   fs.writeFileSync(path.join(f.ws, '.harness', 'harness-agent-decision-rel', 'decision.json'), JSON.stringify(value));
@@ -574,15 +551,6 @@ test('only stdin carries an evidence decision: spoofed, relative and symlinked s
   fs.rmSync(path.join(f.ws, '.harness', 'harness-agent-decision-rel'), { recursive: true });
   fs.rmSync(linked);
   fs.rmSync(spoofDir, { recursive: true, force: true });
-  // Delivery hands the decision to the child's stdin; nothing is staged on disk.
-  let piped;
-  await runDeliveryCommand({ argv: ['compound', '--plan', f.plan, '--json'], decision: value }, async (argv, options = {}) => {
-    assert.equal(argv[argv.indexOf('--learning-decision') + 1], '-');
-    piped = f.cli(argv, options.input);
-    return { status: 'ok' };
-  });
-  assert.equal(piped.status, 0, piped.stdout + piped.stderr);
-  assert.deepEqual(JSON.parse(piped.stdout).evidence, { sha256_prefix: QUOTE_SHA.slice(0, 12), bytes: Buffer.byteLength(QUOTE) });
   assert.deepEqual(filesHolding(f.dir, MARKER), []);
 });
 
@@ -622,6 +590,6 @@ test('--derived-from beside a learning decision is refused before any learning r
   const both = f.cli(['compound', '--plan', f.plan, '--insight', '--learning-decision', '-', '--derived-from', ref, '--json'], JSON.stringify(publish('derived-both')));
   assert.equal(both.status, 2, both.stderr || both.stdout);
   assert.match(both.stdout + both.stderr, /--derived-from cannot be combined with --learning-decision/);
-  const learning = path.join(f.ws, '.harness/learning');
+  const learning = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'learning');
   assert.equal(fs.existsSync(learning) && fs.readdirSync(learning).some(name => name !== '.ready.json'), false, 'no pending learning record is written');
 });

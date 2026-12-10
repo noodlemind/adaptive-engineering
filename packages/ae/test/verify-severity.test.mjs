@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import { loadPolicy, NON_ADVISORY_CHECK_IDS } from '../lib/policy.mjs';
 import { collectAdvisoryFailures, runVerify, sanitizeCheckPayload } from '../lib/verify.mjs';
 import { readEvidence } from '../lib/evidence.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { STRUCTURAL_CHECK_ID } from '../lib/structural/expectations.mjs';
 import { approveProject } from '../lib/trust.mjs';
 import { buildStructuralIndex } from '../lib/repo-map/structural-index.mjs';
@@ -26,7 +27,7 @@ const CTRL_IN_JSON = '\\u0001'; // …and how JSON.stringify renders it if it su
 
 function policyWorkspace(yaml) {
   const ws = tempDir('vsh-ws-');
-  const full = path.join(ws, '.github', 'harness', 'policy.yaml');
+  const full = path.join(ws, '.ae-project', 'policy.yaml');
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, yaml, 'utf8');
   return ws;
@@ -45,7 +46,7 @@ function git(workspace, args) {
 }
 
 function writeConfig(workspace, name, body) {
-  const dir = path.join(workspace, '.github', 'harness');
+  const dir = path.join(workspace, '.ae-project');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, name), body, 'utf8');
 }
@@ -219,7 +220,7 @@ test('the advisory-by-default structural check stays downgradable, and v1 polici
     rules: { plan: 'warn', completion: 'warn', critical: 'enforce', destructive: 'enforce' },
         projectPolicyIgnored: false,
         projectPolicyError: null,
-    policyPath: path.join(v1, '.github', 'harness', 'policy.yaml'),
+    policyPath: path.join(v1, '.ae-project', 'policy.yaml'),
     gateTtlMinutes: 15,
     evidenceTtlHours: 24,
     exemptions: ['docs/**'],
@@ -273,7 +274,7 @@ test('a failed plan-required check cannot be downgraded to advisory — the run 
   ]);
 
   // And the artifact `ae gate`/`ae compound` trust agrees.
-  const evidence = readEvidence(workspace, plan);
+  const evidence = readEvidence(workspace, plan, { home });
   assert.equal(evidence.outcome, 'failed');
   assert.equal(evidence.checks.find((check) => check.id === 'team-lint').severity, 'enforce');
 });
@@ -448,7 +449,7 @@ test('hostile check text never reaches the on-disk evidence artifact or the --js
   assert.ok(!asJson.includes(CTRL_IN_JSON), 'verify --json carries no raw control characters');
   assert.match(asJson, /\[redacted:/, 'the redaction marker replaces it');
 
-  const onDisk = fs.readFileSync(path.join(workspace, result.evidencePath), 'utf8');
+  const onDisk = fs.readFileSync(path.join(checkoutRuntimeDir(workspace, { home }), result.evidencePath), 'utf8');
   assert.ok(!onDisk.includes(AWS_KEY), 'the evidence artifact carries no raw secret-shaped repo text');
   assert.ok(!onDisk.includes(CTRL_IN_JSON), 'the evidence artifact carries no raw control characters');
 });

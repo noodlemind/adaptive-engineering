@@ -13,6 +13,7 @@ import { DEFAULT_MAX_BYTES } from '../lib/fs-safe.mjs';
 import { ensureStore, listLearnings, serializeLearning } from '../lib/knowledge/store.mjs';
 import { spawnSync } from 'node:child_process';
 import { approveProject } from '../lib/trust.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { writeChecks, writeVersionedPlan, initGit } from './helpers/cli-fixtures.mjs';
 import { packageRoot } from './helpers/cli.mjs';
 import { withResumeVerification } from '../lib/orient.mjs';
@@ -366,7 +367,7 @@ function resumeFixture(t, { enforcement = 'enforce' } = {}) {
   fs.writeFileSync(path.join(ws, '.gitignore'), '.harness/\n');
   fs.writeFileSync(path.join(ws, 'package.json'), '{"type":"module"}\n');
   writeChecks(ws, { behavior: { command: [process.execPath, '-e', "import('./src/example.js').then(m => { if (m.value !== 2) process.exit(1); })"] } });
-  fs.writeFileSync(path.join(ws, '.github/harness/policy.yaml'), `version: 1\nenforcement: ${enforcement}\n`);
+  fs.writeFileSync(path.join(ws, '.ae-project/policy.yaml'), `version: 1\nenforcement: ${enforcement}\n`);
   initGit(ws);
   approveProject({ workspace: ws, copilotHome: copilot, home });
   const env = { ...process.env, HARNESS_HOME: home, COPILOT_HOME: copilot, HARNESS_NO_EVENTS: '1', HARNESS_BIN: path.join(packageRoot, 'bin/ae.mjs') };
@@ -378,10 +379,10 @@ function resumeFixture(t, { enforcement = 'enforce' } = {}) {
     const result = cli('orient', '--plan', plan, '--query', 'example value', '--json');
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const out = JSON.parse(result.stdout);
-    const pack = fs.readFileSync(path.join(ws, out.contextPack), 'utf8');
+    const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home }), out.contextPack), 'utf8');
     return { out, nextInPack: pack.slice(pack.indexOf('## Next tools')).split('\n')[1] };
   };
-  return { ws, plan, cli, source, orient };
+  return { ws, home, plan, cli, source, orient };
 }
 
 test('a resumed plan with current verification evidence keeps its next tools unchanged', t => {
@@ -418,9 +419,9 @@ test('a resumed plan with stale or failed verification evidence puts ae verify f
   assert.equal(failed.out.gateStatus, stale.out.gateStatus, 'the hint is advisory; the gate is unchanged');
 });
 
-function rewriteEvidence(ws, change) {
+function rewriteEvidence(ws, home, change) {
   const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
-  for (const file of walk(path.join(ws, '.harness')).filter(p => /evidence/.test(p) && p.endsWith('.json'))) {
+  for (const file of walk(checkoutRuntimeDir(ws, { home })).filter(p => /evidence/.test(p) && p.endsWith('.json'))) {
     const evidence = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (evidence.verifiedAt) fs.writeFileSync(file, JSON.stringify(change(evidence)));
   }
@@ -431,7 +432,7 @@ test('evidence that is only older than its TTL is reported as expired without re
   f.source('export const value = 2;\n');
   assert.equal(f.cli('verify', '--plan', f.plan, '--base', 'HEAD', '--json').status, 0);
   const current = f.orient().out.nextTools;
-  rewriteEvidence(f.ws, evidence => ({ ...evidence, verifiedAt: new Date(Date.now() - 48 * 3600e3).toISOString() }));
+  rewriteEvidence(f.ws, f.home, evidence => ({ ...evidence, verifiedAt: new Date(Date.now() - 48 * 3600e3).toISOString() }));
   const expired = f.orient();
   assert.equal(expired.out.resumeVerification.state, 'expired');
   assert.deepEqual(expired.out.nextTools, current, 'plain expiry is not presented as leftover breakage');

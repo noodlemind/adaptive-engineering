@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { tempDir } from './helpers/index.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const hooks = path.resolve(import.meta.dirname, '../corpus/hooks');
 
@@ -25,13 +26,15 @@ test('Stop accepts valid completion from an authority taking more than 2.5 secon
       console.log(JSON.stringify({ pass: true }));
     } else console.log(JSON.stringify({ pass: true, evidenceIdentity: '${identity}' }));
   `);
-  fs.mkdirSync(path.join(f.workspace, '.harness/evidence'), { recursive: true });
-  fs.mkdirSync(path.join(f.workspace, '.github/harness'), { recursive: true });
-  fs.writeFileSync(path.join(f.workspace, '.github/harness/policy.yaml'), 'version: 1\nenforcement: enforce\n');
-  fs.writeFileSync(path.join(f.workspace, '.harness/evidence/fixture.json'), JSON.stringify(evidence));
+  const evidenceDir = path.join(checkoutRuntimeDir(f.workspace), 'evidence');
+  fs.mkdirSync(evidenceDir, { recursive: true });
+  fs.mkdirSync(path.join(f.workspace, '.harness'), { recursive: true });
+  fs.mkdirSync(path.join(f.workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(f.workspace, '.ae-project/policy.yaml'), 'version: 1\nenforcement: enforce\n');
+  fs.writeFileSync(path.join(evidenceDir, 'fixture.json'), JSON.stringify(evidence));
   fs.writeFileSync(path.join(f.workspace, '.harness/session.json'), JSON.stringify({
     activePlan: evidence.plan, lastEditAt: evidence.verifiedAt,
-    lastEvidencePath: '.harness/evidence/fixture.json', lastVerifyAt: evidence.verifiedAt,
+    lastEvidencePath: 'evidence/fixture.json', lastVerifyAt: evidence.verifiedAt,
   }));
   const result = spawnSync(process.execPath, [path.join(hooks, 'require-verification.mjs')], {
     cwd: f.workspace, env: f.env, input: JSON.stringify({ cwd: f.workspace, hook_event_name: 'Stop' }),

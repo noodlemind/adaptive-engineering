@@ -22,7 +22,7 @@ function fixture(t) {
     return result.stdout.trim();
   };
   git('init', '-q', '-b', 'main');
-  fs.writeFileSync(path.join(workspace, '.gitignore'), '.github/harness/\n');
+  fs.writeFileSync(path.join(workspace, '.gitignore'), '.ae-project/\n');
   fs.writeFileSync(path.join(workspace, 'app.mjs'), 'export const value = 1;\n');
   git('add', '.'); git('commit', '-qm', 'baseline');
   const run = (cwd, args, input) => spawnSync(process.execPath, [bin, ...args, '--workspace', cwd, '--ae-home', home, '--copilot-home', copilotHome, '--json', '--no-events'], { cwd, env, input, encoding: 'utf8', timeout: 30000 });
@@ -56,7 +56,7 @@ test('linked initialization cannot hide primary shared authority behind new priv
     const f = fixture(t);
     f.ok(f.workspace, 'init-repo', '--shared');
     const child = f.ok(f.workspace, 'worktree', '--slug', 'fix').path;
-    assert.equal(fs.existsSync(path.join(child, '.github/harness')), false);
+    assert.equal(fs.existsSync(path.join(child, '.ae-project')), false);
     const legacy = path.join(child, 'docs/plans/pending.md');
     fs.mkdirSync(path.dirname(legacy), { recursive: true });
     fs.writeFileSync(legacy, '# Preserve pending legacy plan\n');
@@ -118,7 +118,7 @@ test('matching interrupted shared publication previews and recovers through the 
   const f = fixture(t);
   f.ok(f.workspace, 'init-repo');
   const local = resolveProjectAuthority(f.workspace, { home: f.home });
-  const shared = path.join(f.workspace, '.github/harness');
+  const shared = path.join(f.workspace, '.ae-project');
   fs.mkdirSync(shared, { recursive: true });
   fs.copyFileSync(local.files['checks.yaml'], path.join(shared, 'checks.yaml'));
   const before = { home: files(f.home), workspace: files(f.workspace) };
@@ -127,13 +127,13 @@ test('matching interrupted shared publication previews and recovers through the 
   const result = JSON.parse(preview.stdout);
   assert.equal(result.authority.mode, 'shared');
   assert.equal(result.promotion.dryRun, true);
-  assert.deepEqual(result.authority.files, ['policy.yaml', 'checks.yaml', 'routing.yaml'].map(name => `.github/harness/${name}`));
+  assert.deepEqual(result.authority.files, ['policy.yaml', 'checks.yaml', 'routing.yaml'].map(name => `.ae-project/${name}`));
   assert.deepEqual({ home: files(f.home), workspace: files(f.workspace) }, before);
   const recovered = f.ok(f.workspace, 'init-repo', '--shared');
   assert.equal(recovered.promotion.promoted, true);
   assert.equal(fs.existsSync(path.join(recovered.promotion.backup, 'checks.yaml')), true);
   assert.equal(resolveProjectAuthority(f.workspace, { home: f.home }).mode, 'shared');
-  assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
 });
 
 test('shared promotion previews defer check readiness until publication without inventing check repairs', async t => {
@@ -145,7 +145,7 @@ test('shared promotion previews defer check readiness until publication without 
       const marker = path.join(f.workspace, 'check-ran.txt');
       const checks = state === 'empty' ? {} : { 'unit-tests': { command: state === 'invalid' ? [] : [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'unexpected execution')`] } };
       fs.writeFileSync(local.files['checks.yaml'], JSON.stringify({ version: 1, checks }));
-      const shared = path.join(f.workspace, '.github/harness');
+      const shared = path.join(f.workspace, '.ae-project');
       fs.mkdirSync(shared, { recursive: true });
       for (const name of publication === 'partial' ? ['checks.yaml'] : ['checks.yaml', 'policy.yaml', 'routing.yaml']) {
         fs.copyFileSync(local.files[name], path.join(shared, name));
@@ -168,7 +168,7 @@ test('shared promotion previews defer check readiness until publication without 
       assert.equal(applied.checkReadiness.ready, state === 'ready');
       assert.equal(Boolean(applied.prerequisites?.some(entry => entry.id === 'named-checks')), state !== 'ready');
       assert.equal(fs.existsSync(marker), false);
-      assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+      assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
     });
   }
 });
@@ -191,7 +191,7 @@ test('conflicting shared publication still refuses preview and recovery without 
     const f = fixture(t);
     f.ok(f.workspace, 'init-repo');
     const local = resolveProjectAuthority(f.workspace, { home: f.home });
-    const shared = path.join(f.workspace, '.github/harness');
+    const shared = path.join(f.workspace, '.ae-project');
     fs.mkdirSync(shared, { recursive: true });
     fs.copyFileSync(local.files['checks.yaml'], path.join(shared, 'checks.yaml'));
     fs.writeFileSync(path.join(shared, name), name === 'checks.yaml' ? 'version: 1\nchecks: {}\n# conflicting source\n' : 'version: 1\nenforcement: warn\n');
@@ -213,7 +213,7 @@ test('ordinary linked private setup still shares its existing primary authority'
   const result = f.ok(child, 'init-repo');
   assert.equal(result.authority.mode, 'local');
   assert.equal(result.authority.directory, local.directory);
-  assert.equal(fs.existsSync(path.join(child, '.github/harness')), false);
+  assert.equal(fs.existsSync(path.join(child, '.ae-project')), false);
 });
 
 test('an independent nested repository keeps its own authority boundary', t => {
@@ -233,23 +233,22 @@ test('an independent nested repository keeps its own authority boundary', t => {
 test('a linked branch keeps its own explicit shared policy instead of copying the primary policy', t => {
   const f = fixture(t);
   f.ok(f.workspace, 'init-repo', '--shared');
-  f.git('add', '-f', '.github/harness'); f.git('commit', '-qm', 'shared authority');
+  f.git('add', '-f', '.ae-project'); f.git('commit', '-qm', 'shared authority');
   const child = f.ok(f.workspace, 'worktree', '--slug', 'release-policy').path;
-  const primaryPolicy = fs.readFileSync(path.join(f.workspace, '.github/harness/policy.yaml'), 'utf8');
-  const policy = path.join(child, '.github/harness/policy.yaml'), branchPolicy = 'version: 1\nenforcement: warn\n';
+  const primaryPolicy = fs.readFileSync(path.join(f.workspace, '.ae-project/policy.yaml'), 'utf8');
+  const policy = path.join(child, '.ae-project/policy.yaml'), branchPolicy = 'version: 1\nenforcement: warn\n';
   fs.writeFileSync(policy, branchPolicy);
   const result = f.ok(child, 'init-repo');
   assert.equal(result.authority.mode, 'shared');
   assert.equal(fs.readFileSync(policy, 'utf8'), branchPolicy);
-  assert.equal(fs.readFileSync(path.join(f.workspace, '.github/harness/policy.yaml'), 'utf8'), primaryPolicy);
-  assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.equal(fs.readFileSync(path.join(f.workspace, '.ae-project/policy.yaml'), 'utf8'), primaryPolicy);
+  assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
 });
 
 test('shared preview refuses a redirected empty directory without a private source', t => {
   const f = fixture(t), outside = path.join(path.dirname(f.workspace), 'outside');
   fs.mkdirSync(outside);
-  fs.mkdirSync(path.join(f.workspace, '.github'));
-  const shared = path.join(f.workspace, '.github/harness');
+  const shared = path.join(f.workspace, '.ae-project');
   fs.symlinkSync(outside, shared, process.platform === 'win32' ? 'junction' : 'dir');
   const result = f.cli(f.workspace, 'init-repo', '--shared', '--dry-run');
   assert.notEqual(result.status, 0, 'preview must preserve shared-directory validation without private authority');

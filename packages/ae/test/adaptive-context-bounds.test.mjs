@@ -7,6 +7,7 @@ import { configureDiscovery, discoverCapabilities } from '../lib/capability-cata
 import { adaptationContext, capabilityContext } from '../lib/adaptive-context.mjs';
 import { resourceCandidates } from '../lib/resource-candidates.mjs';
 import { readOrientSlice } from '../lib/orient-read.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { reviewHash } from '../lib/review-preparation.mjs';
 import { initGit } from './helpers/cli-fixtures.mjs';
 
@@ -26,7 +27,7 @@ function fixture(t) {
   configureDiscovery({ ...options, input: { schema: 1, roots: [{ path: options.copilotHome, kind: 'config', included: true }], ongoing: false, grants: {} } });
   for (const revision of ['one', 'two']) {
     const value = { version: 2, scope: { revision }, findings: Array.from({ length: 6 }, (_, index) => ({ id: `payments-${index}`, file: 'index.js', title: `Enterprise payments repeated defect ${index}. ${'Exact transaction context. '.repeat(50)}` })) };
-    const id = reviewHash(value), file = path.join(options.workspace, '.harness/reviews/records', `${id}.json`);
+    const id = reviewHash(value), file = path.join(checkoutRuntimeDir(options.workspace, { home: options.home }), 'reviews/records', `${id}.json`);
     fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify({ ...value, id, recordedAt: '2026-11-06' }));
   }
   return options;

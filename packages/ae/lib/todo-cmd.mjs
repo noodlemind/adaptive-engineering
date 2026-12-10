@@ -10,7 +10,7 @@ import { createStyle, keyWidthFor, EXIT } from './style.mjs';
 import { redactedJson } from './redact.mjs';
 import { inertLine } from './knowledge/store.mjs';
 import { writeFileContained, readFileNoFollow } from './fs-safe.mjs';
-import { ensureHarnessDir } from './session.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir } from './project-layout.mjs';
 import { safeResolveUnderRoot } from './path-safe.mjs';
 import { runScopedTodo } from './scoped-todo.mjs';
 import { resolvePlanUpdateFile, withPlanUpdateLock } from './plan-update.mjs';
@@ -21,7 +21,7 @@ import { harnessGlobalHome, resolveCopilotHome } from './paths.mjs';
 const ui = createStyle({ argv: process.argv.slice(2) });
 
 export const TODO_SCHEMA = 1;
-export const TODO_REL = '.harness/todo.json';
+export const TODO_REL = 'todo.json';
 export const TODO_VERBS = Object.freeze(['list', 'add', 'complete', 'clear', 'sync']);
 
 function usageError(message, hint) {
@@ -32,14 +32,14 @@ function emptyStore() {
   return { schema: TODO_SCHEMA, items: [], updatedAt: null };
 }
 
-function resolveTodoPath(workspace) {
-  return safeResolveUnderRoot(path.resolve(workspace), TODO_REL);
+function resolveTodoPath(workspace, { home } = {}) {
+  return safeResolveUnderRoot(checkoutRuntimeDir(workspace, { home }), TODO_REL);
 }
 
-export function readTodoStore(workspace) {
-  const full = resolveTodoPath(workspace);
+export function readTodoStore(workspace, { home } = {}) {
+  const full = resolveTodoPath(workspace, { home });
   if (!full || !fs.existsSync(full)) return emptyStore();
-  const raw = readFileNoFollow(full, { root: path.resolve(workspace) });
+  const raw = readFileNoFollow(full, { root: checkoutRuntimeDir(workspace, { home }) });
   if (raw === null) return emptyStore();
   try {
     const parsed = JSON.parse(raw);
@@ -54,11 +54,12 @@ export function readTodoStore(workspace) {
   }
 }
 
-function writeTodoStore(workspace, store, { dryRun = false } = {}) {
-  if (ensureHarnessDir(workspace, dryRun) === null) {
+function writeTodoStore(workspace, store, { dryRun = false, home } = {}) {
+  const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun });
+  if (runtimeDir === null) {
     return {
       ok: false,
-      reason: '.harness is not a real directory',
+      reason: 'runtime state directory is not a real directory',
     };
   }
   const payload = {
@@ -67,7 +68,7 @@ function writeTodoStore(workspace, store, { dryRun = false } = {}) {
     updatedAt: new Date().toISOString(),
   };
   if (dryRun) return { ok: true, dryRun: true, store: payload };
-  if (writeFileContained(workspace, TODO_REL, `${JSON.stringify(payload, null, 2)}\n`) === null) {
+  if (writeFileContained(runtimeDir, TODO_REL, `${JSON.stringify(payload, null, 2)}\n`) === null) {
     return { ok: false, reason: 'could not write todo store' };
   }
   return { ok: true, dryRun: false, store: payload };
@@ -102,8 +103,8 @@ function stringFlag(argv, name) {
   return raw;
 }
 
-export function runTodo({ workspace, verb = 'list', text = null, id = null, dryRun = false } = {}) {
-  const store = readTodoStore(workspace);
+export function runTodo({ workspace, verb = 'list', text = null, id = null, dryRun = false, home } = {}) {
+  const store = readTodoStore(workspace, { home });
   const v = (verb || 'list').toLowerCase();
 
   if (v === 'list') {
@@ -145,7 +146,7 @@ export function runTodo({ workspace, verb = 'list', text = null, id = null, dryR
       createdAt: new Date().toISOString(),
     };
     const next = { ...store, items: [...store.items, item] };
-    const written = writeTodoStore(workspace, next, { dryRun });
+    const written = writeTodoStore(workspace, next, { dryRun, home });
     if (!written.ok) {
       return {
         schema: TODO_SCHEMA,
@@ -201,7 +202,7 @@ export function runTodo({ workspace, verb = 'list', text = null, id = null, dryR
     const items = store.items.map((i, n) => (
       n === idx ? { ...i, status: 'done', completedAt: new Date().toISOString() } : i
     ));
-    const written = writeTodoStore(workspace, { ...store, items }, { dryRun });
+    const written = writeTodoStore(workspace, { ...store, items }, { dryRun, home });
     if (!written.ok) {
       return {
         schema: TODO_SCHEMA,
@@ -228,7 +229,7 @@ export function runTodo({ workspace, verb = 'list', text = null, id = null, dryR
   }
 
   if (v === 'clear') {
-    const written = writeTodoStore(workspace, emptyStore(), { dryRun });
+    const written = writeTodoStore(workspace, emptyStore(), { dryRun, home });
     if (!written.ok) {
       return {
         schema: TODO_SCHEMA,
@@ -294,6 +295,7 @@ export function todoResultOf(argv, ctx = {}) {
     text,
     id,
     dryRun: flags.dryRun,
+    home: flags.harnessHome || flags.home,
   });
 }
 

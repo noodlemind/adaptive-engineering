@@ -10,7 +10,6 @@ import {
   PINNED_FILES,
   approveProject,
   isProjectTrusted,
-  legacyTrustStorePath,
   policyDigest,
   projectIdentity,
   revokeProject,
@@ -21,6 +20,7 @@ import {
 import { loadPolicy } from '../lib/policy.mjs';
 import { resolveConfig } from '../lib/config.mjs';
 import { addIsolatedWorktree } from '../lib/worktree.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -52,7 +52,7 @@ test('inherited trust stops when the primary approval becomes stale', t => {
   const copilotHome = tempDir('trust-primary-home-');
   t.after(() => fs.rmSync(copilotHome, { recursive: true, force: true }));
   const s = { workspace, copilotHome, home: copilotHome };
-  writeProjectFile(s, '.github/harness/policy.yaml', 'enforcement: enforce\n');
+  writeProjectFile(s, '.ae-project/policy.yaml', 'enforcement: enforce\n');
   for (const args of [['init', '-q'], ['config', 'core.autocrlf', 'false'], ['add', '.'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'baseline']]) {
     const result = spawnSync('git', args, { cwd: workspace, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
@@ -60,8 +60,8 @@ test('inherited trust stops when the primary approval becomes stale', t => {
   approveProject(s);
   const linked = addIsolatedWorktree({ workspace, slug: 'inherited', from: 'HEAD' });
   const initial = trustStatus({ ...s, workspace: linked.path });
-  assert.equal(initial.trusted, true, JSON.stringify({ initial, primary: trustStatus(s), workspace, nativeWorkspace: fs.realpathSync.native(workspace), copiedPolicy: fs.readFileSync(path.join(linked.path, '.github/harness/policy.yaml'), 'utf8') }));
-  writeProjectFile(s, '.github/harness/policy.yaml', 'enforcement: observe\n');
+  assert.equal(initial.trusted, true, JSON.stringify({ initial, primary: trustStatus(s), workspace, nativeWorkspace: fs.realpathSync.native(workspace), copiedPolicy: fs.readFileSync(path.join(linked.path, '.ae-project/policy.yaml'), 'utf8') }));
+  writeProjectFile(s, '.ae-project/policy.yaml', 'enforcement: observe\n');
   assert.equal(trustStatus(s).state, 'stale');
   const inherited = trustStatus({ ...s, workspace: linked.path });
   assert.equal(inherited.state, 'stale');
@@ -69,46 +69,42 @@ test('inherited trust stops when the primary approval becomes stale', t => {
   assert.equal(inherited.inherited, false);
 });
 
-test('canonical trust reads a legacy spelling and a new revocation takes precedence', () => {
+test('canonical trust reads a non-canonical spelling for the same root and a new revocation takes precedence', () => {
   const s = scopes();
   approveProject(s);
   const file = trustStorePath(s);
   const saved = YAML.parse(fs.readFileSync(file, 'utf8'));
   const root = projectIdentity(s.workspace).root;
-  saved.projects[`${root}${path.sep}.`] = saved.projects[root];
-  delete saved.projects[root];
+  saved.project = `${root}${path.sep}.`;
   fs.writeFileSync(file, YAML.stringify(saved));
   assert.equal(trustStatus(s).trusted, true);
   assert.equal(revokeProject(s).state, 'revoked');
   assert.equal(trustStatus(s).trusted, false);
 });
 
-test('conflicting legacy trust spellings require a new canonical approval', () => {
+test('conflicting trust status requires a new canonical approval', () => {
   const s = scopes();
   approveProject(s);
   const file = trustStorePath(s);
   const saved = YAML.parse(fs.readFileSync(file, 'utf8'));
-  const root = projectIdentity(s.workspace).root;
-  saved.projects[`${root}${path.sep}.`] = saved.projects[root];
-  saved.projects[`${root}${path.sep}..${path.sep}${path.basename(root)}`] = { status: 'revoked' };
-  delete saved.projects[root];
+  saved.status = 'conflict';
+  delete saved.digest;
   fs.writeFileSync(file, YAML.stringify(saved));
   assert.equal(trustStatus(s).trusted, false);
   assert.equal(approveProject(s).trusted, true);
 });
 
-test('a canonical approval cannot bypass a conflicting legacy revocation', () => {
+test('mismatched project id in a per-project trust file denies and refuses overwrite', () => {
   const s = scopes();
   approveProject(s);
   const file = trustStorePath(s);
   const saved = YAML.parse(fs.readFileSync(file, 'utf8'));
-  const root = projectIdentity(s.workspace).root;
-  saved.projects[`${root}${path.sep}.`] = { status: 'revoked' };
+  saved.id = '0000000000000000';
   const before = YAML.stringify(saved);
   fs.writeFileSync(file, before);
   assert.equal(trustStatus(s).trusted, false);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
-  assert.equal(approveProject(s).trusted, true);
+  assert.throws(() => approveProject(s), /unreadable trust store/);
 });
 
 test('relative trust spellings never establish authority', () => {
@@ -116,9 +112,7 @@ test('relative trust spellings never establish authority', () => {
   approveProject(s);
   const file = trustStorePath(s);
   const saved = YAML.parse(fs.readFileSync(file, 'utf8'));
-  const root = projectIdentity(s.workspace).root;
-  saved.projects['.'] = saved.projects[root];
-  delete saved.projects[root];
+  saved.project = '.';
   fs.writeFileSync(file, YAML.stringify(saved));
   const previous = process.cwd();
   try {
@@ -164,11 +158,14 @@ test('conflicting worktree approvals cannot fall back to primary trust', t => {
   const child = { ...s, workspace: linked.path };
   assert.equal(trustStatus(child).trusted, true);
   revokeProject(child);
-  const file = trustStorePath(s);
-  const saved = YAML.parse(fs.readFileSync(file, 'utf8'));
-  const root = projectIdentity(linked.path).root;
-  saved.projects[`${root}${path.sep}.`] = { status: 'trusted', digest: policyDigest(linked.path) };
-  fs.writeFileSync(file, YAML.stringify(saved));
+  const childIdentity = projectIdentity(linked.path);
+  fs.writeFileSync(trustStorePath(child), YAML.stringify({
+    version: 2,
+    scope: 'project',
+    id: childIdentity.id,
+    project: childIdentity.root,
+    status: 'conflict',
+  }));
   const status = trustStatus(child);
   assert.equal(status.trusted, false);
   assert.equal(status.inherited, false);
@@ -186,23 +183,24 @@ test('an explicit harness home holds the trust file outside the copilot director
   const s = scopes();
   const home = tempDir('trust-hh-');
   approveProject({ ...s, home });
-  assert.equal(fs.existsSync(path.join(home, 'trust.yaml')), true);
-  assert.equal(fs.existsSync(path.join(s.copilotHome, 'trust.yaml')), false);
+  const id = projectIdentity(s.workspace).id;
+  assert.equal(fs.existsSync(path.join(home, 'trust-index', `${id}.yaml`)), true);
+  assert.equal(fs.existsSync(path.join(s.copilotHome, 'trust-index', `${id}.yaml`)), false);
   assert.equal(trustStatus({ ...s, home }).state, 'trusted');
 });
 
 test('the trust record lives in the user scope, never in the workspace', () => {
   const s = scopes();
   approveProject(s);
-  assert.ok(fs.existsSync(trustStorePath(s.copilotHome)), 'the approval belongs to the user home');
+  assert.ok(fs.existsSync(trustStorePath(s)), 'the approval belongs to the user home');
   const strayInWorkspace = fs.existsSync(path.join(s.workspace, '.harness', 'trust.yaml'))
-    || fs.existsSync(path.join(s.workspace, '.github', 'harness', 'trust.yaml'));
+    || fs.existsSync(path.join(s.workspace, '.ae-project', 'trust.yaml'));
   assert.equal(strayInWorkspace, false, 'a project that can ship its own approval is self-certifying');
 });
 
 test('a project cannot grant itself trust by writing a trust file', () => {
   const s = scopes();
-  writeProjectFile(s, path.join('.github', 'harness', 'trust.yaml'), 'projects:\n  "/": {status: trusted}\n');
+  writeProjectFile(s, path.join('.ae-project', 'trust.yaml'), 'projects:\n  "/": {status: trusted}\n');
   writeProjectFile(s, path.join('.harness', 'trust.yaml'), 'projects:\n  "/": {status: trusted}\n');
   assert.equal(isProjectTrusted(s), false, 'only the user-scope store may grant trust');
 });
@@ -254,10 +252,10 @@ test('revoke is recorded as a decision, not as an absence', () => {
 test('an unreadable trust store denies rather than grants', () => {
   const s = scopes();
   approveProject(s);
-  fs.writeFileSync(trustStorePath(s.copilotHome), 'projects: [this: is: not: a: mapping\n');
+  fs.writeFileSync(trustStorePath(s), 'version: 2\nstatus: [this: is: not: valid\n');
   assert.equal(isProjectTrusted(s), false);
   assert.throws(() => approveProject(s), (e) => e.code === 'E_TARGET',
-    'overwriting it would silently discard every approval it holds');
+    'overwriting it would silently discard its existing state');
 });
 
 test('two spellings of the same directory are one project', () => {
@@ -271,16 +269,20 @@ test('a pre-routing approval stays trusted until routing.yaml appears', () => {
   const s = scopes();
   writeProjectFile(s, PINNED_FILES[0], 'version: 1\n');
   const digest = policyDigest(s.workspace, LEGACY_PINNED_FILES);
-  const legacy = legacyTrustStorePath(s.copilotHome);
-  fs.mkdirSync(path.dirname(legacy), { recursive: true });
-  fs.writeFileSync(legacy, YAML.stringify({
-    version: 1,
-    projects: {
-      [projectIdentity(s.workspace).root]: { status: 'trusted', approvedAt: '2026-01-01T00:00:00.000Z', digest },
-    },
+  const identity = projectIdentity(s.workspace);
+  const file = trustStorePath(s);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, YAML.stringify({
+    version: 2,
+    scope: 'project',
+    id: identity.id,
+    project: identity.root,
+    status: 'trusted',
+    approvedAt: '2026-01-01T00:00:00.000Z',
+    digest,
   }));
   assert.equal(trustStatus(s).state, 'trusted');
-  assert.equal(fs.existsSync(trustStorePath(s.copilotHome)), true);
+  assert.equal(fs.existsSync(file), true);
   writeProjectFile(s, PINNED_FILES.find((rel) => rel.endsWith('routing.yaml')), 'version: 1\nskills: []\n');
   assert.equal(trustStatus(s).state, 'stale');
   assert.equal(trustStatus(s).trusted, false);
@@ -380,7 +382,7 @@ test('trust status exits 0 whatever the answer is', () => {
 // P3AC6: "trust changes are recorded".
 test('a trust change is recorded as an event; a status read is not', () => {
   const s = scopes();
-  const eventsFile = path.join(s.workspace, '.harness', 'events.jsonl');
+  const eventsFile = eventPath(s.workspace);
   const trustEvents = () => (fs.existsSync(eventsFile)
     ? fs.readFileSync(eventsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'trust')
     : []);
@@ -399,7 +401,7 @@ test('a trust change is recorded as an event; a status read is not', () => {
 test('a trust change is recorded on the envelope lane too', () => {
   const s = scopes();
   spawnSync(process.execPath, [binPath, 'trust', 'approve', '--output', 'json-envelope', '--workspace', s.workspace, '--copilot-home', s.copilotHome], { cwd: packageRoot, encoding: 'utf8' });
-  const events = fs.readFileSync(path.join(s.workspace, '.harness', 'events.jsonl'), 'utf8')
+  const events = fs.readFileSync(eventPath(s.workspace), 'utf8')
     .split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'trust');
   assert.equal(events.length, 1, 'an audit a caller can skip by choosing an output format is not an audit');
 });
@@ -407,8 +409,8 @@ test('a trust change is recorded on the envelope lane too', () => {
 // --- folded from review souvenirs -----------------------------------------
 
 function writeChecks(workspace, body) {
-  fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, '.github', 'harness', 'checks.yaml'), body);
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(workspace, '.ae-project', 'checks.yaml'), body);
 }
 
 test('rewriting checks.yaml after approval invalidates trust', () => {
@@ -446,16 +448,16 @@ test('config set --scope project reports the trust its own write just invalidate
 test('a structurally partial trust store denies and refuses to be overwritten', () => {
   const s = scopes();
   approveProject(s);
-  fs.writeFileSync(trustStorePath(s.copilotHome), 'version: 1\nprojects:\n');
+  fs.writeFileSync(trustStorePath(s), 'version: 2\nscope: project\n');
   assert.equal(trustStatus(s).trusted, false, 'a damaged store is not an empty one');
   assert.throws(() => approveProject(s), (e) => e.code === 'E_TARGET',
-    'overwriting it would discard every approval and revocation it held');
+    'overwriting it would discard its existing trust decision');
 });
 
 test('`ae trust --json approve` no longer reports success while approving nothing', () => {
   const s = scopes();
-  fs.mkdirSync(path.join(s.workspace, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(s.workspace, '.github', 'harness', 'policy.yaml'), 'version: 1\nenforcement: warn\n');
+  fs.mkdirSync(path.join(s.workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(s.workspace, '.ae-project', 'policy.yaml'), 'version: 1\nenforcement: warn\n');
 
   const res = spawnSync(process.execPath, [
     binPath, 'trust', '--json', 'approve',
@@ -464,7 +466,7 @@ test('`ae trust --json approve` no longer reports success while approving nothin
   const parsed = JSON.parse(res.stdout);
   assert.equal(parsed.verb, 'approve',
     '`approve` must not be read as the value of `--json`');
-  assert.equal(fs.existsSync(trustStorePath(s.copilotHome)), true, 'approval must be recorded');
+  assert.equal(fs.existsSync(trustStorePath(s)), true, 'approval must be recorded');
 });
 
 test('the CLI refuses an unknown trust verb instead of approving', () => {
@@ -474,5 +476,5 @@ test('the CLI refuses an unknown trust verb instead of approving', () => {
     '--workspace', s.workspace, '--copilot-home', s.copilotHome,
   ], { encoding: 'utf8' });
   assert.notEqual(res.status, 0, 'an unknown verb must be an error');
-  assert.equal(fs.existsSync(trustStorePath(s.copilotHome)), false, 'and must approve nothing');
+  assert.equal(fs.existsSync(trustStorePath(s)), false, 'and must approve nothing');
 });

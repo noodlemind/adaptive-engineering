@@ -5,9 +5,9 @@ import path from 'node:path';
 import { projectStoreDir } from './project-layout.mjs';
 import { linkedPrimaryCheckout } from './knowledge/store.mjs';
 import { harnessGlobalHome } from './paths.mjs';
-import { selectProjectAuthority, PROJECT_AUTHORITY_FILES, assertExternalStateHome } from '../corpus/hooks/lib/project-authority.mjs';
+import { selectProjectAuthority, PROJECT_AUTHORITY_FILES, SHARED_AUTHORITY_REL, assertExternalStateHome } from '../corpus/hooks/lib/project-authority.mjs';
 
-export { PROJECT_AUTHORITY_FILES, assertExternalStateHome };
+export { PROJECT_AUTHORITY_FILES, SHARED_AUTHORITY_REL, assertExternalStateHome };
 
 export function resolveProjectAuthority(workspace, { home = harnessGlobalHome(), mode } = {}) {
   const root = path.resolve(workspace);
@@ -39,7 +39,7 @@ export function resolveProjectAuthority(workspace, { home = harnessGlobalHome(),
 export function projectAuthorityFile(workspace, name, options) {
   if (!PROJECT_AUTHORITY_FILES.includes(name)) throw new Error(`Unknown project authority source: ${name}`);
   const authority = resolveProjectAuthority(workspace, options);
-  return { ...authority, path: authority.files[name], relative: path.relative(authority.root, authority.files[name]), display: authority.mode === 'shared' ? `.github/harness/${name}` : authority.files[name] };
+  return { ...authority, path: authority.files[name], relative: path.relative(authority.root, authority.files[name]), display: authority.mode === 'shared' ? `${SHARED_AUTHORITY_REL}/${name}` : authority.files[name] };
 }
 
 
@@ -49,7 +49,7 @@ export function promoteProjectAuthority(workspace, { home = harnessGlobalHome(),
   assertExternalStateHome(workspace, home);
   const project = projectStoreDir(workspace, { home });
   assertExternalStateHome(workspace, home, project);
-  const local = path.join(project, 'authority'), shared = path.join(workspace, '.github', 'harness');
+  const local = path.join(project, 'authority'), shared = path.join(workspace, SHARED_AUTHORITY_REL);
   const fail = message => { throw Object.assign(new Error(`Project authority promotion: ${message}`), { code: 'E_PROJECT_AUTHORITY', exit: 1 }); };
   const safeDirectory = (root, full) => {
     if (!assertNoSymlinkAncestors(root, path.relative(root, full))) fail(`unsafe or symlinked directory: ${full}`);
@@ -83,7 +83,7 @@ export function promoteProjectAuthority(workspace, { home = harnessGlobalHome(),
     try {
       for (const [name, bytes] of sources) {
         if (published.has(name)) continue;
-        const full = writeFileContainedExclusive(workspace, path.join('.github', 'harness', name), bytes);
+        const full = writeFileContainedExclusive(workspace, path.join(SHARED_AUTHORITY_REL, name), bytes);
         if (!full) fail(`could not exclusively publish ${name}; existing files were preserved`);
         const stat = fs.lstatSync(full);
         created.push({ name, full, dev: stat.dev, ino: stat.ino });

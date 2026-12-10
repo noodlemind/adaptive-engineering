@@ -9,6 +9,7 @@ import { nativeHookConfig } from '../lib/hosts/native-hook.mjs';
 import { gitExecutable } from '../corpus/hooks/lib/git-executable.mjs';
 import { configureDiscovery, discoveryPolicy } from '../lib/capability-catalog.mjs';
 import { decisionPolicyFromDiscovery, prepareDecision, observeDecisionInvocation, recordDecision } from '../lib/decision-agent.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bridge = path.join(packageRoot, 'lib/hosts/native-hook.mjs');
@@ -268,7 +269,7 @@ test('post hooks never synthesize complete skill-read evidence from success or m
   for (const response of [undefined, {}, { success: true }, { truncated: true, content: '# Full procedure\nRead all lines.\n' }]) {
     const result = f.run('claude-code', 'post', { cwd: f.workspace, session_id: 'native', hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: skill }, tool_response: response });
     assert.equal(result.status, 0, result.stderr);
-    const session = path.join(f.workspace, '.harness/session.json');
+    const session = sessionPath(f.workspace, { home: f.home });
     assert.equal(fs.existsSync(session) ? JSON.parse(fs.readFileSync(session)).activatedSkills?.['create-primitive'] : undefined, undefined);
   }
 });
@@ -284,7 +285,7 @@ for (const host of ['claude-code', 'codex', 'cursor']) test(`${host} binds an ac
   };
   const result = f.run(host, 'post', payload);
   assert.equal(result.status, 0, result.stderr);
-  const session = JSON.parse(fs.readFileSync(path.join(f.workspace, '.harness/session.json'), 'utf8'));
+  const session = JSON.parse(fs.readFileSync(sessionPath(f.workspace, { home: f.home }), 'utf8'));
   const activation = session.activatedSkills['create-primitive'];
   assert.equal(activation.complete, true);
   assert.equal(activation.sessionId, 'split-root-native');
@@ -295,8 +296,9 @@ for (const host of ['claude-code', 'codex', 'cursor']) test(`${host} binds an ac
 
 test('Cursor stop is a bounded continuation hint, not a hard denial guarantee', t => {
   const f = fixture(t);
-  fs.mkdirSync(path.join(f.workspace, '.harness'));
-  fs.writeFileSync(path.join(f.workspace, '.harness/session.json'), JSON.stringify({ version: 1, lastEditAt: new Date().toISOString() }));
+  const sp = sessionPath(f.workspace, { home: f.home });
+  fs.mkdirSync(path.dirname(sp), { recursive: true });
+  fs.writeFileSync(sp, JSON.stringify({ version: 1, lastEditAt: new Date().toISOString() }));
   const result = f.run('cursor', 'stop', { cwd: f.workspace, status: 'completed', loop_count: 0 });
   const output = JSON.parse(result.stdout);
   assert.equal(typeof output.followup_message, 'string');

@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { applyOps } from '../lib/knowledge/apply.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -91,7 +92,7 @@ function learningIds(c, args) {
   const res = orient(c, args);
   assert.equal(res.status, 0, res.stderr || res.stdout);
   const out = JSON.parse(res.stdout);
-  const pack = fs.readFileSync(path.join(c.ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /Retrieved learnings/);
   assert.equal(pack.includes('Applied learnings'), false);
   return { ids: out.learnings.map((row) => row.id), learnings: out.learnings, pack };

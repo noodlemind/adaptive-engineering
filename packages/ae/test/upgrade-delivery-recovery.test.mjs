@@ -40,7 +40,7 @@ function fixture(t, { shared = true, populated = false } = {}) {
   fs.writeFileSync(path.join(workspace, 'src/value.mjs'), 'export const value = 1;\n');
   fs.writeFileSync(path.join(workspace, 'test/value.test.mjs'), "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { value } from '../src/value.mjs';\ntest('accepted value is observable', () => assert.equal(value, 2));\n");
   const checks = { 'value-behavior': { command: [process.execPath, '--test', 'test/value.test.mjs'], proof: 'behavior', timeout_seconds: 60 } };
-  const config = shared ? path.join(workspace, '.github/harness/checks.yaml') : path.join(projectStoreDir(workspace, { home }), 'authority/checks.yaml');
+  const config = shared ? path.join(workspace, '.ae-project/checks.yaml') : path.join(projectStoreDir(workspace, { home }), 'authority/checks.yaml');
   if (shared) {
     fs.mkdirSync(path.dirname(config), { recursive: true });
     fs.writeFileSync(config, `${JSON.stringify({ version: 1, checks: populated ? checks : {} }, null, 2)}\n`);
@@ -167,7 +167,7 @@ test('trusted empty shared setup recovers through upgrade, hooks and the complet
   assert.equal(agentApproval.permissionDecision, 'deny', 'configuration recovery must not admit agent approval of executable policy');
   assert.notEqual(f.raw(['checks', 'run', 'value-behavior']).status, 0);
   assert.equal(fs.readFileSync(path.join(f.workspace, 'src/value.mjs'), 'utf8'), 'export const value = 1;\n');
-  assert.match(f.git(['status', '--porcelain']), /\.github\/harness\/checks\.yaml/, 'prepared shared checks stay dirty for the same delivery plan');
+  assert.match(f.git(['status', '--porcelain']), /\.ae-project\/checks\.yaml/, 'prepared shared checks stay dirty for the same delivery plan');
   f.personApprovesFixturePolicy();
   const beforeChange = f.raw(['checks', 'run', 'value-behavior']);
   assert.notEqual(beforeChange.status, 0, `the real check must reject the unchanged behavior: ${beforeChange.stdout}\n${beforeChange.stderr}`);
@@ -178,10 +178,10 @@ test('trusted empty shared setup recovers through upgrade, hooks and the complet
     version: 1, format: 'full', slug: 'upgrade-recovery', status: 'planned', goal: 'Make the observable value equal two.',
     acceptance: ['The exported value is two and the existing behavioral assertion passes.'],
     constraints: ['Change only the exported product value and its exact named-check declaration.'],
-    scope: ['src/value.mjs', '.github/harness/checks.yaml'], check: 'value-behavior', skillsUsed: ['engineer'],
+    scope: ['src/value.mjs', '.ae-project/checks.yaml'], check: 'value-behavior', skillsUsed: ['engineer'],
   });
   f.cli(['orient', '--read', '--context-version', '2', '--plan', created.path, '--query', 'Make the observable value equal two.',
-    '--file', 'src/value.mjs', '--file', '.github/harness/checks.yaml']);
+    '--file', 'src/value.mjs', '--file', '.ae-project/checks.yaml']);
   const decide = (id, action, extra = {}) => {
     const revision = digest(fs.readFileSync(created.path));
     return f.control(['plan-update', '--plan', created.path, '--file', '-'], { version: 1, id, action, expect: revision, ...extra });
@@ -198,7 +198,7 @@ test('trusted empty shared setup recovers through upgrade, hooks and the complet
   const progress = decide('recovery-progress', 'progress', { progress: { criteria: ['AC1'], tasks: ['P1T1'] } });
   assert.equal(progress.status, 'ok');
   const packet = f.cli(['review', 'prepare', '--plan', created.path, '--base', 'HEAD']);
-  assert.deepEqual(packet.scope.changedFiles, ['.github/harness/checks.yaml', 'src/value.mjs']);
+  assert.deepEqual(packet.scope.changedFiles, ['.ae-project/checks.yaml', 'src/value.mjs']);
   const review = f.cli(['review', 'assemble', '--plan', created.path, '--packet', packet.id, '--file', '-'], {
     packet: packet.id,
     results: packet.required.map(reviewer => ({ ...scriptedFlowLedger(packet, reviewer), reviewer, status: 'completed', findings: [],
@@ -239,7 +239,7 @@ test('fresh private check recovery uses the selected external source and never c
   assert.equal(oriented.checkReadiness.source, f.config);
   assert.equal(f.configure().changed, true);
   assert.equal(f.cli(['trust', 'status']).trusted, false);
-  assert.equal(fs.existsSync(path.join(f.workspace, '.github')), false);
+  assert.equal(fs.existsSync(path.join(f.workspace, '.ae-project')), false);
   f.personApprovesFixturePolicy();
   assert.equal(f.cli(['trust', 'status']).trusted, true);
   assert.equal(f.approvals(), 1);

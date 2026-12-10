@@ -144,7 +144,7 @@ export async function resourcesResultOf(argv, ctx = {}) {
     const capability = { operation: request.operation, kind: target, name, tools: request.tools || [], agents: request.agents || [],
       textDigest: `sha256-${createHash('sha256').update(input.text).digest('hex')}`,
       ...(input.expectedDigest ? { expectedDigest: input.expectedDigest } : {}) };
-    const receipt = inspectCapabilityDecision({ ...adaptive, policy, sessionId: readSession(adaptive.workspace)?.sessionId,
+    const receipt = inspectCapabilityDecision({ ...adaptive, policy, sessionId: readSession(adaptive.workspace, { home: adaptive.home })?.sessionId,
       capability, consume: !flags.dryRun });
     return receipt.authorized ? { ...granted, decisionReceipt: receipt.receiptId } : { ...granted, allowed: false, reason: receipt.reason };
   };
