@@ -16,7 +16,8 @@ Source paths below describe the shared corpus and legacy Copilot hydration. `ae 
 - `packages/ae/corpus/skills/code-review/references/checks/` — bundled review checks discovered by `/code-review`
 - `.ae-project/` and `.github/checks/` — product policy/checks/routing (`.ae-project/` replaces legacy `.github/harness/`) and optional product review check examples
 - `~/.ae/checkouts/<checkout-id>/` — externalized checkout runtime state (`session.json`, `decisions/`) keeping product checkouts free of `.harness/` clutter; per-project trust lives under `~/.ae/trust-index/`
-- `packages/ae/lib/structural/sqlite-store.mjs` — `node:sqlite` WAL local structural index under `~/.ae/index/`
+- `packages/ae/lib/structural/sqlite-store.mjs` — `node:sqlite` WAL local structural index under `~/.ae/index/`, plus `packages/ae/lib/structural/factory-audit.mjs` (`ae graph audit`) and `packages/ae/lib/formal/` (`ae formal detect|status|audit|statechart`, `proof: formal` anti-cheat & `sync_commit` drift tracking)
+- `packages/ae/lib/repo-kb.mjs` (`ae kb`, `/onboard-repo`) — conversational repo onboarding, Blink/AE-home Repo KB persistence, and `ae orient` `repoDelta` commit/merge/formal-drift tracking
 - `packages/ae/lib/hosts/host-profiles.mjs` — realtime dynamic host compiler for `claude-code`, `codex`, `cursor`, `terminal`, and `copilot`
 - `packages/ae/lib/workspace-port.mjs` & `packages/ae/lib/blink-client.mjs` — unified Blink v0.11.0 CLI & `--batch` integration (never MCP) when `blink.home` is configured
 - `packages/ae/lib/secret-store.mjs` & `packages/ae/lib/api-connections.mjs` (`ae api`) — OS keychain / env / 1Password credential lookup and Blink-backed non-secret API profiles/notes (`api-integration` skill, read-only `api-integrator` specialist)

@@ -107,6 +107,7 @@ export function buildContextPack({
   verification = null,
   performance = null,
   flowModel = null,
+  repoDelta = null,
 }) {
   const deliveryContract = Boolean(trust || planGoal?.constraints?.length);
     const lines = [
@@ -213,6 +214,22 @@ export function buildContextPack({
     );
   }
 
+  if (repoDelta) {
+    lines.push('', '## Repo KB & delta');
+    if (!repoDelta.initialized) {
+      lines.push('- Repo KB uninitialized (`ae kb status --json`); run `/onboard-repo` for full onboarding.');
+    } else {
+      const syncShort = inertLine(String(repoDelta.syncCommit || '')).slice(0, 8) || 'unborn';
+      const deltaSummary = repoDelta.commitsSinceSync > 0
+        ? `${repoDelta.commitsSinceSync} commit(s) (${repoDelta.mergesSinceSync ?? 0} merges), ${repoDelta.totalChangedFiles} file(s) changed since ${syncShort}; run \`ae kb delta --json\``
+        : `in sync at ${syncShort}`;
+      lines.push(`- ${deltaSummary}`);
+      if (repoDelta.staleFormalChecks?.length) {
+        lines.push(`- Stale formal check(s): ${repoDelta.staleFormalChecks.map((c) => inertLine(c.id)).slice(0, 4).join(', ')}`);
+      }
+    }
+  }
+
   if (neighborhood) {
     const known = new Set((neighborhood.files || []).map(file => file.rel));
     const priority = [...(neighborhood.requested || []), ...known].filter(file => known.has(file));
@@ -300,7 +317,7 @@ function fitDeliveryPack(body, planPath) {
   }
   if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
   body = body.replace('# Harness Context Pack\n', `# Harness Context Pack\n\n${TRUNCATION_MARKER}\n`);
-  for (const heading of ['## Application flows', '### Memory Cards (excerpt)', '## Plan view (current phase)', '### Intent Contract (excerpt)', '## Recall (top matches)', '## Plans', '## Repo map (code orientation)']) {
+  for (const heading of ['## Application flows', '### Memory Cards (excerpt)', '## Plan view (current phase)', '### Intent Contract (excerpt)', '## Repo KB & delta', '## Recall (top matches)', '## Plans', '## Repo map (code orientation)']) {
     if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
     body = removeSection(body, heading);
   }

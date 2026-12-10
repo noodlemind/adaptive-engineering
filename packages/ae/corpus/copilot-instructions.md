@@ -14,7 +14,7 @@ Skills = workflows. Agents = isolated judgment. Instructions = file-pattern rule
 
 - Product **`~/.ae/projects/<repo-id>/plans/`** — new per-issue context packs (`status`, `plan_lock`, `phase`, `## Memory Cards`); existing **`.harness/plans/`** and **`docs/plans/`** remain readable legacy locations. Product runtime state lives under `~/.ae/checkouts/<checkout-id>/` (zero `.harness/` workspace residue), while repo policy lives under `.ae-project/` and per-project trust lives under `~/.ae/trust-index/`. Local structural index uses SQLite WAL under `~/.ae/index/`.
 - **Centralized Blink workspace (optional):** Configured via `ae config set blink.home <path>` (`blink.mode` = `fs|dual|blink`) through `WorkspacePort` using Blink v0.11.0 CLI and `--batch` NDJSON (never MCP) in isolated `project/<repo-id>` and `ae/integrations` (`ae api`) notebooks.
-- New repo-private episodes **`~/.ae/projects/<repo-id>/docs/solutions/`**; committed `docs/solutions/` remains readable.
+- New repo-private episodes **`~/.ae/projects/<repo-id>/docs/solutions/`** and delta-aware Repo KB (`ae kb` / `/onboard-repo`); committed `docs/solutions/` remains readable.
 - Team **`~/.copilot/knowledge/`** — hydrated cross-repo learnings.
 - Lookup order: `<copilot-home>/skills/references/knowledge-locations.md` (the home defaults to `~/.copilot`).
 

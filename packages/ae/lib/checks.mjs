@@ -15,6 +15,7 @@ import { artifactPathsProblem, allocateCheckArtifacts, captureCheckArtifacts, di
 import { checkoutRuntimeDir } from './project-layout.mjs';
 
 import { projectAuthorityFile } from './project-authority.mjs';
+import { scanFormalAntiCheat, validateFormalConfig } from './formal/anti-cheat.mjs';
 
 export const CHECKS_REL = '.ae-project/checks.yaml';
 
@@ -54,7 +55,7 @@ export function loadNamedChecks(workspace, options) {
 
 function declaredProof(config) {
   if (!config || !Object.hasOwn(config, 'proof')) return 'behavior';
-  if (config.proof === 'type-check' || config.proof === 'behavior') return config.proof;
+  if (config.proof === 'type-check' || config.proof === 'behavior' || config.proof === 'formal') return config.proof;
   return null;
 }
 
@@ -69,9 +70,11 @@ export function validateCommand(name, config) {
   if (!Number.isInteger(timeout) || timeout < CHECK_TIMEOUT_MIN_SECONDS || timeout > CHECK_TIMEOUT_MAX_SECONDS) {
     return `${name}.timeout_seconds must be an integer from ${CHECK_TIMEOUT_MIN_SECONDS} to ${CHECK_TIMEOUT_MAX_SECONDS}`;
   }
-  if (config.proof !== undefined && config.proof !== 'type-check' && config.proof !== 'behavior') {
-    return `${name}.proof must be type-check or behavior`;
+  if (config.proof !== undefined && config.proof !== 'type-check' && config.proof !== 'behavior' && config.proof !== 'formal') {
+    return `${name}.proof must be type-check, behavior, or formal`;
   }
+  const formalError = validateFormalConfig(name, config);
+  if (formalError) return formalError;
   const artifactProblem = artifactPathsProblem(config.artifacts);
   return artifactProblem ? `${name}.${artifactProblem}` : null;
 }
@@ -225,6 +228,25 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
   }
   if (execution.status === 'failed') {
     return finish(resultCheck(name, 'failed', `Exited with status ${execution.exitCode}`, { ...output, exitCode: execution.exitCode }));
+  }
+  if (proof === 'formal') {
+    const antiCheat = scanFormalAntiCheat({
+      workspace,
+      specPath: config.formal?.spec || null,
+      tool: config.formal?.tool || null,
+      stdout: execution.stdout,
+      stderr: execution.stderr,
+    });
+    const formalMeta = {
+      tool: config.formal?.tool || antiCheat.tool || null,
+      spec: config.formal?.spec || null,
+      syncCommit: config.formal?.sync_commit || null,
+      antiCheat,
+    };
+    if (!antiCheat.passed) {
+      return finish(resultCheck(name, 'failed', `Formal verification anti-cheat failed: ${antiCheat.findings.map((f) => f.message).join('; ')}`, { ...output, exitCode: 0, formal: formalMeta }));
+    }
+    return finish(resultCheck(name, 'passed', 'Named formal check passed', { ...output, exitCode: 0, formal: formalMeta }));
   }
   return finish(resultCheck(name, 'passed', 'Named check passed', { ...output, exitCode: 0 }));
 }

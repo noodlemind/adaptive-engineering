@@ -34,16 +34,24 @@ Replace `claude-code` with `codex`, `cursor` or `terminal`. For GitHub Copilot, 
 
 > **The hooks apply to every repository.** Setup installs hooks in your user-level host configuration. By default they deny edits that have no accepted plan, even in repositories where you have not run `ae init-repo`. While you are trying AE, start your host with `HARNESS_ENFORCEMENT=observe` to get advice instead of denials, or run `ae host remove --host <id>` when you finish. See [Hosts](hosts.md#hooks-apply-to-every-repository).
 
-## 3. Prepare a repository
+## 3. Onboard a repository
 
-In the product repository you want to work on:
+The easiest way to onboard a repository without memorizing CLI sequences is conversationally in your host:
+
+```text
+/onboard-repo
+```
+
+The Engineer runs `ae init-repo`, builds the structural and knowledge indexes (`ae index --structural`, `ae index`), audits boundaries (`ae graph audit`), traces end-to-end architecture/flows/state machines, prepares named checks, probes local formal verification tools (`ae formal detect`), presents the exact prepared commands for one single `ae trust approve`, and saves a delta-aware Repo KB (`ae kb sync`) backed by Blink or external AE state. On every future task, `ae orient` tracks commits and merges since that sync commit (`repoDelta`) and alerts the Engineer when formal specs or KB sections need refreshing.
+
+If you prefer manual terminal onboarding:
 
 ```bash
 cd ~/code/your-project
 ae init-repo
 ```
 
-`init-repo` creates a private project configuration under `~/.ae/projects/<repo-id>/` and a `.harness/` runtime folder that Git ignores locally. Nothing new needs committing. To share policy and checks with your team instead, use `ae init-repo --shared`, which writes `.ae-project/` for review. Run `ae trust approve` (or pass `--trust` to `init-repo`) after reviewing the initialized policy and checks.
+`init-repo` creates a private project configuration under `~/.ae/projects/<repo-id>/` and externalized runtime state under `~/.ae/checkouts/<checkout-id>/` without `.harness/` clutter in your repository. To share policy and checks with your team instead, use `ae init-repo --shared`, which writes `.ae-project/` for review. Run `ae trust approve` (or pass `--trust` to `init-repo`) after reviewing the initialized policy and checks.
 
 If you want starter spec and ADR templates for a repository with none yet, you can optionally run `ae prepare` to create `docs/specs/overview.md` and `docs/adr/0000-architecture.md`.
 

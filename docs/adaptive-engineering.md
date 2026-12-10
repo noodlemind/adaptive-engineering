@@ -303,9 +303,9 @@ The best coding-agent factories are built with deterministic code, reserving mod
 1. **Codebase shape** — Make illegal states unrepresentable with types and deep module boundaries, refactor repo-wide changes via AST codemods, and delete dead code and legacy APIs so agents never copy wrong patterns (`/architect`).
 2. **Static analysis** — Catch defects before anything runs via type checkers, linters, `ae graph audit` (checking `.ae-project/boundaries.yaml` import rules, Tarjan circular-dependency detection, and orphan modules/exports), and `resources validate`.
 3. **Testing** — Prefer integration, end-to-end, golden/snapshot, property-based/fuzz, differential, contract, and mutation tests over isolated mock-heavy unit tests (`ae verify`).
-4. **Formal methods** — Prove critical invariants across all inputs with TLA+, Z3/SMT, Lean/Coq, or design by contract when state-space complexity justifies it ([formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/formal-verification.md)).
+4. **Formal methods** — Prove critical invariants across all inputs with TLA+/Quint, Z3/SMT, Kani/CBMC, Lean/Coq, or design by contract when state-space complexity justifies it ([formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/formal-verification.md)), enforced via `proof: formal` checks (`ae formal detect`, `status`, `audit`, `statechart`) and continuous drift maintenance ([maintain-formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/maintain-formal-verification.md)).
 5. **Runtime** — Enforce assertions and invariants in execution, deterministic simulation testing (DST), record-and-replay, observability tracing, and feature flags/canaries.
-6. **The feedback loop** — Keep CI gates, hermetic builds, sandboxes, fast test loops, and evals immediately runnable by the Engineer.
+6. **The feedback loop** — Keep CI gates, hermetic builds, sandboxes, fast test loops, delta-aware Repo KB (`ae kb` / `/onboard-repo` surfacing `repoDelta` in `ae orient`), and evals immediately runnable by the Engineer.
 7. **Agent judgment** — Apply rules, skills, and multi-persona review **only** for intent, trade-offs, and semantics that Layers 1–6 cannot decide.
 
 ## What AE does not claim

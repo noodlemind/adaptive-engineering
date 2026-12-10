@@ -135,7 +135,7 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
   const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun: flags.dryRun });
   if (runtimeDir === null) throw Object.assign(new Error('orientation state directory or ignore file is unsafe or unavailable'), { code: 'E_ORIENT_WRITE', exit: 1 });
   const facts = collectOrientationFacts({ workspace, copilotHome, flags, query: q, files });
-  const { active, session, namedFiles, gate: gatePreview, routingLines, status, procedure, obligation } = facts;
+  const { active, session, namedFiles, gate: gatePreview, routingLines, status, procedure, obligation, repoDelta } = facts;
   const { planGoal, learnings, trust, checkReadiness, reviewCoverage, index, skills, instructions, contacts, neighborhood, verification, intentDiscovery, intentDetail } = facts.slice;
   const recall = rankRecall(q, {
     copilotHome,
@@ -212,6 +212,9 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
   if (status?.stale) nextTools.push('ae index  # knowledge index is behind HEAD');
   if (status?.structural?.unreadable?.length) nextTools.push('ae index --structural  # code index is unreadable');
   else if (!status?.structural?.indexed || status.structural.stale) nextTools.push('ae index --structural  # refresh current code facts');
+  if (repoDelta && !repoDelta.initialized && !active) nextTools.push('run /onboard-repo  # initialize repo checks, structural index, and Repo KB');
+  if (repoDelta?.staleFormalChecks?.length) nextTools.push('ae formal status --json  # formal verification checks are stale');
+  if (repoDelta?.initialized && repoDelta.commitsSinceSync > 0) nextTools.push('ae kb delta --json  # review commits/merges since last KB sync');
 
     let knowledgeDebt = null;
   try {
@@ -275,6 +278,7 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
     neighborhood,
     intentSources,
     worktree: isolation,
+    repoDelta,
   });
 
     const learningsBytes = learningsSectionBytes(packBody);
@@ -360,6 +364,7 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
     contacts,
     ...(facts.slice.capabilities ? { capabilities: facts.slice.capabilities, adaptation: facts.slice.adaptation } : {}),
     index,
+    repoDelta,
     ...(flags.contextVersion === 2 ? { context: buildContextRecord({ workspace, flags, query: q, facts }) } : {}),
   };
 }

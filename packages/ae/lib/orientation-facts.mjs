@@ -22,6 +22,7 @@ import { detectWorkspace, emptyLayout } from './workspace-layout.mjs';
 import { withGitIdentityCache } from './git-observation-cache.mjs';
 import { capabilityContext, adaptationContext } from './adaptive-context.mjs';
 import { planWorkflow } from './plan-decisions.mjs';
+import { repoKbDelta } from './repo-kb.mjs';
 
 function indexPlane(plane) {
   if (!plane?.indexed) return 'missing';
@@ -84,13 +85,14 @@ function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', 
       };
   const obligation = resolveObligation(workspace, active, q);
   let trust = trustStatus({ workspace, copilotHome, home });
+  const repoDelta = advisory('repo-delta', null, () => repoKbDelta({ workspace, home, copilotHome }));
   const checkReadiness = inspectCheckReadiness({ workspace, copilotHome, home });
   // Check preparation can change policy bytes, so defer the approval handoff until checks are ready.
   if (!checkReadiness.ready && trust.recovery?.afterInspection) trust = { ...trust, recovery: { ...trust.recovery, afterInspection: null } };
   const slice = {
     ...(capabilities ? { capabilities, adaptation } : {}),
     neighborhood,
-    graph: { commands: ['ae graph deps', 'ae graph dependents', 'ae graph path', 'ae graph explain', 'ae graph impact'], source: 'current-worktree', scope: 'git-tracked-source', semanticCompleteness: 'unverified', bounded: true, calls: 'approximate references only' },
+    graph: { commands: ['ae graph deps', 'ae graph dependents', 'ae graph path', 'ae graph explain', 'ae graph impact', 'ae graph audit'], source: 'current-worktree', scope: 'git-tracked-source', semanticCompleteness: 'unverified', bounded: true, calls: 'approximate references only' },
     intentSources: obligation.paths,
     intentDiscovery: obligation.metadata,
     intentDetail: flags.intentPage ? intentPage(workspace, active?.fm?.intent || q, { page: flags.intentPage, pageSize: flags.intentPageSize || 8 }) : null,
@@ -107,5 +109,5 @@ function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', 
     layout: advisory('layout', emptyLayout(), () => detectWorkspace(workspace, { home })),
   };
   if (flags.questionKind) slice.impactContext = buildChangeImpactContext({ workspace, copilotHome, home, query: q, files: flags.files || [], questionKind: flags.questionKind, graphPreparation });
-  return { slice, active, session, namedFiles, matches, gate, status, routingLines, failures, sourceSnapshot, query: q, procedure, obligation };
+  return { slice, repoDelta, active, session, namedFiles, matches, gate, status, routingLines, failures, sourceSnapshot, query: q, procedure, obligation };
 }

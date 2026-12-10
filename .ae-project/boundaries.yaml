@@ -13,6 +13,7 @@ entryPoints:
   - .cursor/skills/*/scripts/**
   - "**/index.*"
   - "scripts/**"
+  - "specs/formal/*.view.mjs"
 
 rules:
   - id: leaf-command-names

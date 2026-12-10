@@ -79,6 +79,8 @@ import { cmdGraph, graphResultOf, parseGraphArguments, GRAPH_OPERATIONS } from '
 import { prepareGraph } from './graph.mjs';
 import { cmdHost, hostResultOf, HOST_VERBS } from './hosts/command.mjs';
 import { cmdApi, apiResultOf, apiExitFor, API_VERBS } from './api-cmd.mjs';
+import { cmdFormal, formalResultOf, FORMAL_VERBS } from './formal-cmd.mjs';
+import { cmdKb, kbResultOf, KB_VERBS } from './kb-cmd.mjs';
 import { cmdMcp } from './hosts/mcp-server.mjs';
 import { REGISTRY, hasCommand } from './command-names.mjs';
 
@@ -1541,6 +1543,72 @@ registerCommand({
   handler: cmdApi,
   resultOf: apiResultOf,
   exitOf: apiExitFor,
+});
+
+registerCommand({
+  name: 'formal',
+  bareSideEffect: 'read',
+  summary: 'detect Layer-4 verifiers, inspect sync drift, audit specs, and emit TLA+ Mermaid statecharts',
+  group: 'workspace',
+  sideEffect: 'execute',
+  instrument: false,
+  capabilities: [],
+  outputModes: ['ledger', 'json'],
+  surfaces: ['cli', 'tui', 'agent'],
+  usage: '<detect|status|audit|statechart> [spec.tla] [--config <file>] [--view <module>] [--out <dir>]',
+  verbs: [
+    { verb: 'detect', summary: 'list locally installed formal verification toolchains without downloading', sideEffect: 'read' },
+    { verb: 'status', summary: 'check registered proof: formal checks for sync_commit..HEAD drift', sideEffect: 'read' },
+    { verb: 'audit', summary: 'run anti-cheat checks (sorry, Admitted, axiom, missing invariant) on a spec', sideEffect: 'read', positionals: ['spec'] },
+    { verb: 'statechart', summary: 'run local TLC on a TLA+ spec and emit a Mermaid statechart + shortest bug path', sideEffect: 'execute', positionals: ['spec'] },
+  ],
+  args: {
+    positionals: [
+      { name: 'verb', description: FORMAL_VERBS.join('|'), required: false, default: 'status' },
+      { name: 'spec', description: 'repo-relative spec file (.tla, .lean, .v, .smt2)', required: false, default: null },
+    ],
+    flags: [
+      { name: '--spec', type: 'string', valueName: 'path', description: 'repo-relative formal spec file', verbs: ['audit', 'statechart'] },
+      { name: '--config', type: 'string', valueName: 'path', description: 'TLC .cfg path (defaults to sibling .cfg)', verbs: ['statechart'] },
+      { name: '--view', type: 'string', valueName: 'module', description: 'JS view module projecting TLC states and actions', verbs: ['statechart'] },
+      { name: '--out', type: 'string', valueName: 'dir', description: 'workspace output directory for chart.mmd and report.json', verbs: ['statechart'] },
+      { name: '--max-states', type: 'number', valueName: 'n', description: 'Mermaid full-graph state cap (default 500)', verbs: ['statechart'] },
+      { name: '--tool', type: 'string', valueName: 'name', description: 'verifier kind override (tlc, quint, z3, lean, coq)', verbs: ['audit'] },
+    ],
+  },
+  handler: cmdFormal,
+  resultOf: formalResultOf,
+});
+
+registerCommand({
+  name: 'kb',
+  bareSideEffect: 'read',
+  summary: 'inspect and sync delta-aware repository knowledge base sections and sync watermarks',
+  group: 'knowledge',
+  sideEffect: 'mutate',
+  instrument: false,
+  capabilities: [],
+  outputModes: ['ledger', 'json'],
+  surfaces: ['cli', 'tui', 'agent'],
+  usage: '<status|delta|show|sync> [--section <name>] [--file -]',
+  verbs: [
+    { verb: 'status', summary: 'inspect Repo KB initialization, backend, sync commit, and stale formal checks', sideEffect: 'read' },
+    { verb: 'delta', summary: 'list commits, merges, and changed files since the last Repo KB sync', sideEffect: 'read' },
+    { verb: 'show', summary: 'read persisted Repo KB sections framed as untrusted data', sideEffect: 'read' },
+    { verb: 'sync', summary: 'persist secret-scanned Repo KB sections and advance the sync watermark', sideEffect: 'mutate' },
+  ],
+  args: {
+    positionals: [
+      { name: 'verb', description: KB_VERBS.join('|'), required: false, default: 'status' },
+      { name: 'section', description: 'Repo KB section slug (overview, architecture, flows, state-machines, health-and-gaps)', required: false, default: null },
+    ],
+    flags: [
+      { name: '--section', type: 'string', valueName: 'name', description: 'Repo KB section name', verbs: ['show', 'sync'] },
+      { name: '--file', type: 'string', valueName: '-', description: 'JSON or Markdown input from stdin (-) or workspace file', verbs: ['sync'] },
+    ],
+  },
+  handler: cmdKb,
+  resultOf: kbResultOf,
 });
 
 registerCommand({

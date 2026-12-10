@@ -19,6 +19,7 @@ export const VALUE_FLAGS = Object.freeze(new Set([
   '--packet', '--learning-decision', '--reviewer',
   '--sources', '--renderer', '--layout', '--root', '--operation', '--flow', '--receipt', '--max-nodes', '--scale',
   '--boundaries', '--entry',
+  '--config', '--view', '--out', '--max-states', '--tool', '--section',
   '--url', '--auth', '--credential-ref', '--auth-header', '--username', '--allow-host', '--allow-method',
   '--header', '--ca-cert', '--description', '--endpoint', '--notes', '--method', '--save-note',
   '-c',
