@@ -3,10 +3,11 @@ import { readStructuralIndex, buildStructuralIndex, structuralIndexIsCurrent } f
 import { trackedSourceFiles } from './repo-map/scan.mjs';
 import { readFileFacts, readSourceHashes, contentHash, FILE_FACTS_VERSION } from './repo-map/facts.mjs';
 import { buildImportGraph, IMPORT_RESOLVER_VERSION } from './repo-map/imports.mjs';
+import { auditGraphFacts } from './structural/factory-audit.mjs';
 import { captureWorkingSources } from './repo-map/working-sources.mjs';
 import { EXIT } from './style.mjs';
 
-export const GRAPH_OPERATIONS = ['deps', 'dependents', 'path', 'explain', 'impact'];
+export const GRAPH_OPERATIONS = ['deps', 'dependents', 'path', 'explain', 'impact', 'audit'];
 const GENERATION = /^[a-f0-9]{32}$/;
 const routeOperation = operation => operation === 'path' || operation === 'explain';
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -55,8 +56,13 @@ export async function prepareGraph(options) {
 }
 
 export function validateGraphQuery({ workspace, operation = 'deps', files = [], depth = routeOperation(operation) ? 8 : 1, limit = 50, generation = null }) {
-  if (!GRAPH_OPERATIONS.includes(operation)) throw usage('graph operation must be deps, dependents, path, explain or impact');
+  if (!GRAPH_OPERATIONS.includes(operation)) throw usage('graph operation must be deps, dependents, path, explain, impact or audit');
   if (!Number.isSafeInteger(depth) || depth < 1 || depth > 32 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw usage('graph depth must be 1 to 32 and limit must be 1 to 200');
+  if (operation === 'audit') {
+    if (files.length !== 0) throw usage('graph audit takes no positional file paths');
+    if (generation !== null && !GENERATION.test(generation)) throw usage('graph generation must be a 32-character lowercase hexadecimal identifier');
+    return [];
+  }
   if (files.length !== (routeOperation(operation) ? 2 : 1)) throw usage('graph requires one file, or two files for path/explain');
   if (generation !== null && !GENERATION.test(generation)) throw usage('graph generation must be a 32-character lowercase hexadecimal identifier');
   return files.map(file => filePath(path.resolve(workspace), file));
@@ -105,7 +111,7 @@ function indexedAdjacency(graph, reverse) {
   return map;
 }
 
-export function queryGraph({ workspace, home, operation = 'deps', files = [], depth = routeOperation(operation) ? 8 : 1, limit = 50, generation = null, lexicalFallback = false }) {
+export function queryGraph({ workspace, home, operation = 'deps', files = [], depth = routeOperation(operation) ? 8 : 1, limit = 50, generation = null, lexicalFallback = false, boundariesPath = null, entryPoints = null }) {
   const roots = validateGraphQuery({ workspace, operation, files, depth, limit, generation });
   let facts, graph, coverage, cached, reused, sourceIdentity = null, currentGeneration = null, adjacencyReused = false;
   if (generation) {
@@ -191,6 +197,32 @@ export function queryGraph({ workspace, home, operation = 'deps', files = [], de
     ...(operation === 'explain' ? { explanation: [] } : {}), ...(operation === 'impact' ? { affected: [] } : {}),
   };
   if (coverage.sourceChanged || coverage.unavailable) return { ...result, outcome: 'unknown' };
+  if (operation === 'audit') {
+    const symbolMap = Object.fromEntries([...facts].map(([rel, fact]) => [
+      rel,
+      fact.defs?.length ? fact.defs : (cached?.files?.[rel]?.defs?.length ? cached.files[rel].defs : fact.symbols || []),
+    ]));
+    const audit = auditGraphFacts({
+      workspace,
+      trackedFiles: [...facts.keys()],
+      modules: graph.modules,
+      symbols: symbolMap,
+      boundariesPath,
+      entryPoints,
+      limit,
+    });
+    return {
+      ...result,
+      ...audit,
+      outcome: audit.outcome,
+      nodes: [...facts.keys()].sort().slice(0, limit).map(file => ({
+        file,
+        tier: facts.get(file).tier,
+        hash: facts.get(file).hash,
+        errors: facts.get(file).errors,
+      })),
+    };
+  }
   if (roots.some(rel => !facts.has(rel) || facts.get(rel).tier === 'unreadable')) return { ...result, outcome: coverage.complete ? 'missing' : 'unknown' };
   const reverse = operation === 'dependents' || operation === 'impact';
   const adjacency = indexedAdjacency(graph, reverse);

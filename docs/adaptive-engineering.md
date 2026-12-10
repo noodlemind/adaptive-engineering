@@ -294,7 +294,19 @@ A person can confirm, dispute, retire or promote a learning with `ae learning`. 
 | Runtime evidence for one checkout | `.harness/` in the checkout, excluded from Git |
 | Shared team configuration (optional) | `.ae-project/` in the repository |
 
-`--ae-home <path>` selects a different root for one command; `AE_HOME` sets it for every command. The state home must be outside the product checkout. Every checkout maps to one repository ID: the normalized `origin` remote, or the path of the main worktree when there is no remote. Linked worktrees share it.
+The `--ae-home <path>` option selects a different root for one command; `AE_HOME` sets it for every command. The state home must be outside the product checkout. Every checkout maps to one repository ID: the normalized `origin` remote, or the path of the main worktree when there is no remote. Linked worktrees share it.
+
+## The Verification Ladder
+
+The best coding-agent factories are built with deterministic code, reserving model judgment for what code cannot verify. AE organizes quality checks around seven layers ([verification-ladder.md](../packages/ae/corpus/skills/references/verification-ladder.md)):
+
+1. **Codebase shape** — Make illegal states unrepresentable with types and deep module boundaries, refactor repo-wide changes via AST codemods, and delete dead code and legacy APIs so agents never copy wrong patterns (`/architect`).
+2. **Static analysis** — Catch defects before anything runs via type checkers, linters, `ae graph audit` (checking `.ae-project/boundaries.yaml` import rules, Tarjan circular-dependency detection, and orphan modules/exports), and `resources validate`.
+3. **Testing** — Prefer integration, end-to-end, golden/snapshot, property-based/fuzz, differential, contract, and mutation tests over isolated mock-heavy unit tests (`ae verify`).
+4. **Formal methods** — Prove critical invariants across all inputs with TLA+, Z3/SMT, Lean/Coq, or design by contract when state-space complexity justifies it ([formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/formal-verification.md)).
+5. **Runtime** — Enforce assertions and invariants in execution, deterministic simulation testing (DST), record-and-replay, observability tracing, and feature flags/canaries.
+6. **The feedback loop** — Keep CI gates, hermetic builds, sandboxes, fast test loops, and evals immediately runnable by the Engineer.
+7. **Agent judgment** — Apply rules, skills, and multi-persona review **only** for intent, trade-offs, and semantics that Layers 1–6 cannot decide.
 
 ## What AE does not claim
 

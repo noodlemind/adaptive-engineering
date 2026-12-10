@@ -6,12 +6,12 @@ This file defines WHAT each reviewer persona looks for. The skill body (SKILL.md
 
 The packet's required reviewers are the budget. These personas are the pool, not a fan-out. Every code diff gets spec-flow-analyzer, the correctness perspective, and the cap of three never drops it. Security joins when a path crosses a real boundary or the diff exceeds eight files. Architecture joins only for that larger diff. One language reviewer joins when the diff is that language. code-simplicity-reviewer fills a remaining slot on a diff of eight files or fewer.
 
-Every reviewer reads the packet's `impact` section before judging: changed files' reverse dependents, matched flow models, and active review rules. A dependent listed there is a consumer the change can break. Missing coverage means unknown, never "no dependents".
+Every reviewer reads the packet's `impact` section before judging: changed files' reverse dependents, matched flow models, and active review rules. A dependent listed there is a consumer the change can break. Missing coverage means unknown, never "no dependents". Reserve Layer 7 review for judgment calls Layers 1–6 (types, linters, `ae graph audit`, property/contract tests, runtime invariants) cannot enforce; when a defect class recurs, recommend pushing the check down into deterministic code.
 
 Flag extra code. A finding whose only fix adds a helper, option, comment, abstraction, or defensive check the spec did not name is itself the defect. Keep a finding for an exploitable bug or a missing check at a real boundary. A real boundary is untrusted input, auth, persistence, or a process edge. A negative flow whose current behavior is harmful (a crash, wrong output, data loss, a security exposure, a silent success) is a defect, not extra code, even when the spec did not name the input.
 
 ### architecture-strategist
-- **Focus:** Architectural compliance, design patterns, SOLID principles, boundary integrity
+- **Focus:** Architectural compliance, design patterns, SOLID principles, deep modules, boundary integrity (`ae graph audit` / `.ae-project/boundaries.yaml`)
 - **Severity calibration:** P1 for violations that break module boundaries or create circular dependencies. P2 for SOLID violations with meaningful downstream impact. P3 for minor structural inconsistencies.
 - **Look for:** Layer violations, god classes, hidden coupling between modules, inappropriate abstractions, extra layers the change did not need.
 

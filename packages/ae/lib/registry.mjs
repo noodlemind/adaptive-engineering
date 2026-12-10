@@ -906,24 +906,36 @@ registerCommand({
 
 registerCommand({
   name: 'graph',
-  summary: 'bounded cited dependencies, explanations and impact from current facts or an immutable generation',
+  summary: 'bounded cited dependencies, explanations, impact and static architecture audits',
   group: 'workspace',
   sideEffect: 'read',
   capabilities: [],
   outputModes: ['ledger', 'json'],
   surfaces: ['cli', 'tui', 'agent'],
-  usage: '<deps|dependents|impact> <file> [--depth <n>] [--limit <n>] [--generation <id>] | <path|explain> <file> <target>',
-  verbs: GRAPH_OPERATIONS.map(verb => ({ verb, summary: ['path', 'explain'].includes(verb) ? 'read a bounded directed relationship with evidence' : `read file ${verb}`, sideEffect: 'read', positionals: ['path', 'explain'].includes(verb) ? ['file', 'target'] : ['file'] })),
+  usage: '<deps|dependents|impact> <file> [--depth <n>] [--limit <n>] [--generation <id>] | <path|explain> <file> <target> | audit [--boundaries <path>] [--entry <glob>] [--fail-on-violations]',
+  verbs: GRAPH_OPERATIONS.map(verb => ({
+    verb,
+    summary: verb === 'audit'
+      ? 'check import boundaries, circular dependencies, orphan modules, and unreferenced exports'
+      : ['path', 'explain'].includes(verb)
+        ? 'read a bounded directed relationship with evidence'
+        : `read file ${verb}`,
+    sideEffect: 'read',
+    positionals: verb === 'audit' ? [] : ['path', 'explain'].includes(verb) ? ['file', 'target'] : ['file'],
+  })),
   args: {
     positionals: [
       { name: 'operation', description: GRAPH_OPERATIONS.join('|'), required: true },
-      { name: 'file', description: 'repository file path', required: true },
+      { name: 'file', description: 'repository file path', required: false },
       { name: 'target', description: 'target path for the path operation', required: false },
     ],
     flags: [
       { name: '--depth', type: 'number', valueName: 'n', description: 'traversal depth, 1 to 32; default 1, or 8 for path', required: false, default: null, tui: 'prompt' },
       { name: '--limit', type: 'number', valueName: 'n', description: 'maximum returned edges and unresolved imports, 1 to 200', required: false, default: 50, tui: 'prompt' },
       { name: '--generation', type: 'string', valueName: 'id', description: 'read a retained immutable historical generation without claiming live freshness', required: false, default: null, tui: 'prompt' },
+      { name: '--boundaries', type: 'string', valueName: 'path', description: 'boundaries YAML config path for audit (default .ae-project/boundaries.yaml)', required: false, default: null, tui: 'cli-only', verbs: ['audit'] },
+      { name: '--entry', type: 'string', valueName: 'glob', description: 'entry-point glob pattern for orphan/unused detection (repeatable)', required: false, default: null, tui: 'cli-only', verbs: ['audit'] },
+      { name: '--fail-on-violations', type: 'boolean', description: 'exit nonzero when audit detects boundary violations or circular dependencies', required: false, default: false, tui: 'cli-only', verbs: ['audit'] },
     ],
   },
   handler: cmdGraph,

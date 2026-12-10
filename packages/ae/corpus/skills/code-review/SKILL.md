@@ -124,7 +124,7 @@ Before delivering the review, verify:
 2. **No false positives from skimming** — verify the "bug" isn't handled elsewhere in the same function
 3. **Severity is calibrated** — a style nit is never P1; a SQL injection is never P3
 4. **Line numbers are accurate** — verified against file content
-5. **Findings don't duplicate linter output** — focus on semantic issues the linter won't catch
+5. **Findings don't duplicate lower-ladder tools** — skip defects Layers 1–2 already catch (types, linters, formatting, `ae graph audit` import boundaries/cycles). Read `<copilot-home>/skills/references/verification-ladder.md` with the host read tool; reserve Layer 7 review for semantics tools cannot decide, and recommend pushing repeatable defect classes down into Layers 1–6 code checks.
 6. **Extra code is the defect** — a finding whose only fix adds a helper, option, comment, abstraction, or defensive check the spec did not name. Flag that extra code. Keep an exploitable bug, a missing check at a real boundary, and a negative flow whose current behavior is harmful.
 
 ### 7. Continue from Evidence
