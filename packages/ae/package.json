@@ -1,6 +1,6 @@
 {
   "name": "@clype/ae",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Host-neutral Adaptive Engineering CLI and native agent integrations",
   "homepage": "https://github.com/noodlemind/adaptive-engineering",
   "license": "MIT",
