@@ -9,7 +9,7 @@ The best coding-agent factories are built with deterministic code, not just prom
 | **3. Testing** | Integration and E2E tests over mock-heavy unit tests, snapshot/golden tests, property-based & fuzz tests, model-based / differential / contract tests, mutation testing to verify test strength | `ae verify`, Node contract/property/fuzz suites, Blink CLI parity tests, `ae graph` differential checks |
 | **4. Formal methods** | Proves behavior across all inputs when state/concurrency cost justifies it: TLA+ model checking, Lean/Coq proof assistants, Z3/SMT solvers, design by contract | `<copilot-home>/skills/create-primitive/references/formal-verification.md` |
 | **5. Runtime** | Production assertions & invariants, deterministic simulation testing (DST), record and replay, structured observability & tracing, feature flags, canary releases | `ae verify` proof receipts, CAS revisions (`--expect-rev`), sealed plans, hook gates, Blink trails |
-| **6. The feedback loop** | Hermetic reproducible builds, sandboxed execution, fast focused test loops, CI gates, telemetry evals making Layers 1–5 immediately runnable by agents | `ae orient`, `ae test` / `scripts/ci-tests.mjs`, sandboxed temp homes, `eval/` harnesses |
+| **6. The feedback loop** | Hermetic reproducible builds, sandboxed execution, fast focused test loops, CI gates, telemetry evals making Layers 1–5 immediately runnable by agents | `ae orient`, `npm test` / `scripts/ci-tests.mjs`, sandboxed temp homes, `eval/` harnesses |
 | **7. Agent judgment** | Rules, skills, instructions, prompts, and multi-persona code review — ONLY for intent, trade-offs, and semantics that Layers 1–6 cannot verify | `@engineer`, `/code-review`, `/document-review`, `/create-primitive` |
 
 ## Push Down the Ladder
