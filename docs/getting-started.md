@@ -10,7 +10,14 @@ This guide installs `ae`, connects it to your coding host, and runs a first task
 
 ## 1. Install `ae`
 
-`ae` is distributed as the `ae-harness` npm package. It is not yet published to the npm registry, so install it from a clone:
+`ae` is distributed as the `@clype/ae` npm package:
+
+```bash
+npm install -g @clype/ae
+ae --version
+```
+
+Or install from a local source checkout:
 
 ```bash
 git clone https://github.com/noodlemind/adaptive-engineering.git
@@ -20,7 +27,7 @@ npm install -g ./packages/ae
 ae --version
 ```
 
-`npm install -g ./packages/ae` links the global `ae` command to this clone, and the host hooks run from it. Keep the clone where it is. To update, `git pull`, then refresh your host (step 5).
+Host hooks invoke the installed `ae` command (`@clype/ae`). If you installed from a local clone, keep that clone in place and use `git pull` to update before refreshing your host (step 5).
 
 ## 2. Connect your host
 
@@ -91,6 +98,13 @@ Later tasks in the same repository skip steps 1 and 2 unless the checks change.
 ## 5. Keep it current
 
 ```bash
+npm install -g @clype/ae@latest
+ae upgrade --host claude-code
+```
+
+If you installed from a local clone:
+
+```bash
 cd adaptive-engineering
 git pull
 npm ci --prefix packages/ae
@@ -101,7 +115,7 @@ ae upgrade --host claude-code
 
 ```bash
 ae host remove --host claude-code
-npm uninstall -g ae-harness
+npm uninstall -g @clype/ae
 ```
 
 Removal keeps your plans, learnings and approvals in `~/.ae`. Delete that directory if you want them gone too.

@@ -27,10 +27,10 @@ export function validateRelease() {
   const read = rel => fs.readFileSync(path.join(packageRoot, rel), 'utf8').replace(/\r\n/g, '\n');
   const json = rel => JSON.parse(read(rel));
   const manifest = json('package.json');
-  assert.equal(manifest.name, 'ae-harness', 'release package name must be ae-harness');
+  assert.equal(manifest.name, '@clype/ae', 'release package name must be @clype/ae');
   assert.equal(path.posix.normalize(manifest.bin?.ae || ''), 'bin/ae.mjs', 'release bin must expose ae from bin/ae.mjs');
   assert.match(manifest.version, semver, 'package release version is invalid');
-  for (const rel of ['bin/ae.mjs', 'config', 'corpus', 'corpus/hooks/hooks.json', 'lib/repo-map/grammars.lock', 'README.md', 'retired.json', 'scripts/check-release.mjs']) {
+  for (const rel of ['LICENSE', 'bin/ae.mjs', 'config', 'corpus', 'corpus/hooks/hooks.json', 'lib/repo-map/grammars.lock', 'README.md', 'retired.json', 'scripts/check-release.mjs']) {
     assert.ok(fs.existsSync(path.join(packageRoot, rel)), `missing release asset: ${rel}`);
   }
   assert.ok(Array.isArray(json('retired.json').retired), 'retired asset manifest is invalid');

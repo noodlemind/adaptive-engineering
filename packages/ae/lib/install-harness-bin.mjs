@@ -59,7 +59,7 @@ function installRuntime(pkgRoot, copilotHome, flags, log) {
       copyFile(src, stage ? path.join(stage, rel) : runtimeTarget(copilotHome, rel), rel, flags, log, stats);
     }
 
-    if (['harness', 'ae-harness'].includes(previous?.package)) {
+    if (['harness', 'ae-harness', '@clype/ae'].includes(previous?.package)) {
       const current = new Set(stats.files);
       for (const rel of new Set(previousFiles)) {
         if (typeof rel !== 'string' || !rel.startsWith('.ae-bin/') || current.has(rel)) continue;
@@ -77,7 +77,7 @@ function installRuntime(pkgRoot, copilotHome, flags, log) {
   }
 
   const legacyRel = '.harness-bin/bin/harness.mjs';
-  if (['harness', 'ae-harness'].includes(previous?.package) && previousFiles.includes(legacyRel)) {
+  if (['harness', 'ae-harness', '@clype/ae'].includes(previous?.package) && previousFiles.includes(legacyRel)) {
     const segments = ['.harness-bin', '.harness-bin/bin', legacyRel];
     const managed = segments.every((relative, index) => {
       const stat = fs.lstatSync(path.join(copilotHome, relative), { throwIfNoEntry: false });

@@ -1,6 +1,6 @@
 # Harness Tool Contract
 
-**SSOT** for ae agent-runtime commands. Skills and `@engineer` **call ae**; harness does not invoke skills. `ae-harness` is the npm package; `ae` is the command.
+**SSOT** for ae agent-runtime commands. Skills and `@engineer` **call ae**; harness does not invoke skills. `@clype/ae` is the npm package; `ae` is the command.
 
 Budget: [`context-budget.md`](context-budget.md)
 
@@ -8,7 +8,7 @@ Budget: [`context-budget.md`](context-budget.md)
 
 | Tier | Location | Use when |
 |------|----------|----------|
-| **A — Harness CLI** | `ae` command from the `ae-harness` npm package or local clone | Same behavior needed across product repos (recall, gate, index, compound, validate-plan) |
+| **A — Harness CLI** | `ae` command from the `@clype/ae` npm package or local clone | Same behavior needed across product repos (recall, gate, index, compound, validate-plan) |
 | **B — Skill-local scripts** | `packages/ae/corpus/skills/<name>/scripts/` | Narrow, read-only validators for one skill only — **exception**, not default |
 
 **Rule:** Cross-repo → harness command. Product-only → product check or script.
@@ -29,14 +29,15 @@ Installed to `~/.copilot/bin/ae` on every `ae install`. Add to PATH with `ae ins
 
 | Method | Command |
 |--------|---------|
+| npm (recommended) | `npm install -g @clype/ae`, then `ae host setup --host <id>` |
 | Checkout | `npm install -g ./packages/ae` from the repository root, then `ae install` |
 | Local clone | `node packages/ae/bin/ae.mjs install --configure-path` |
 
 **Per-repo bootstrap:** `ae init-repo` creates private project configuration in the external AE project store (`ae init-repo --trust` also approves trust for the initialized policy and checks in the same step). `ae init-repo --shared` explicitly publishes team configuration under `.ae-project/`. Review its returned commit inventory before locking product work. Existing shared configuration stays selected; user approval remains private.
 
 - Select a deliberately installed AE version and inspect `ae --version`. The global runner does not enforce a product dependency pin or read `.harness-version`.
-- If `ae` is not on `PATH`, install from a checkout of this repository with `npm install -g ./packages/ae` at the repository root, then `ae install --configure-path`. The package is not on the npm registry.
-- Do not use `npx ae-harness` in agent runtime instructions. There is no published registry package to execute.
+- If `ae` is not on `PATH`, install `@clype/ae` (`npm install -g @clype/ae`) or install from a checkout (`npm install -g ./packages/ae`) and connect your host (`ae host setup --host <id>` or `ae install --configure-path`).
+- Do not use `npx @clype/ae` or `npx ae-harness` in agent runtime instructions; invoke the installed `ae` command directly.
 - Start with `.harness/context-pack.md` after `orient`. Expand missing evidence with `orient --read --context-version 2`; keep source identities and reported limits.
 - Developers use Copilot agents/skills; they do not prompt the CLI directly.
 

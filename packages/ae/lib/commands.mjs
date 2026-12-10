@@ -276,7 +276,7 @@ export async function cmdInstallOrUpgrade(command, argv) {
     writeLock(entry.home, {
       lockVersion: 2,
       installationRoot: installationRoot(entry.home),
-      package: 'ae-harness', version, installedAt: new Date().toISOString(), command,
+      package: '@clype/ae', version, installedAt: new Date().toISOString(), command,
       targets: entry.installedTargets, files: [...ownedFiles].sort(), retiredApplied: retired,
     }, flags.dryRun);
   }

@@ -22,7 +22,7 @@ test('clean installed package expands current context and rejects stale source r
   const installed = spawnSync(process.execPath, [npm, 'install', '--prefix', root, '--offline', '--ignore-scripts', '--omit=optional', archive], { encoding: 'utf8', timeout: 120000 });
   assert.ifError(installed.error);
   assert.equal(installed.status, 0, installed.stderr);
-  const runtime = path.join(root, 'node_modules/ae-harness');
+  const runtime = path.join(root, 'node_modules/@clype/ae');
   const workspace = path.join(root, 'workspace'), copilotHome = path.join(root, 'copilot'), harnessHome = path.join(root, 'control');
   for (const dir of [workspace, copilotHome, harnessHome]) fs.mkdirSync(dir);
   fs.writeFileSync(path.join(workspace, 'a.mjs'), "import { item } from './b.mjs';\nexport const value = item;\n");

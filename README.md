@@ -55,13 +55,19 @@ Read [How Adaptive Engineering works](docs/adaptive-engineering.md) for the full
 Requires Node.js 20+, Git and a supported host.
 
 ```bash
+npm install -g @clype/ae
+
+ae host setup --host claude-code     # or codex, cursor, terminal
+cd ~/code/your-project && ae init-repo
+```
+
+Or install from a local source checkout instead:
+
+```bash
 git clone https://github.com/noodlemind/adaptive-engineering.git
 cd adaptive-engineering
 npm ci --prefix packages/ae
 npm install -g ./packages/ae
-
-ae host setup --host claude-code     # or codex, cursor, terminal
-cd ~/code/your-project && ae init-repo
 ```
 
 Then open your project in the host and either run `/onboard-repo` (to index the repo, trace architecture/flows/state machines into the delta-aware `ae kb` Repo KB, prepare checks for a single `ae trust approve`, and set up optional Layer-4 `ae formal` checks) or start `/engineer` directly (`/engineer` in Claude Code and Cursor, `$engineer` in Codex). [Hosts](docs/hosts.md#set-up-a-host) covers the others.
@@ -94,7 +100,7 @@ Host setup installs hooks that apply to every repository you open with that host
 
 AE is at version 1.0.0. `ae --version` prints the version you installed.
 
-- **Install from source.** The `ae-harness` package is not yet published to npm.
+- **Installable CLI (`@clype/ae`).** Install globally via `npm install -g @clype/ae` or pack/install from source (`npm install -g ./packages/ae`).
 - **Zero `.harness/` workspace runtime clutter.** Product repositories store project authority under `.ae-project/`, per-project trust in `~/.ae/trust-index/`, SQLite WAL structural indexes under `~/.ae/index/`, checkout session state in `~/.ae/checkouts/<checkout-id>/`, and host assets compiled dynamically by `lib/hosts/`.
 - **Optional centralized Blink workspace (v0.11.0 CLI & `--batch`).** Configure `ae config set blink.home <path>` (`blink.mode` `fs|dual|blink`) to store clean Markdown plans, sealed plan trails, learnings, API integration profiles/notes (`ae api`), and trust mirrors in isolated `project/<repo-id>` and `ae/integrations` notebooks (`blink-mcp` is excluded).
 - **Native behavior is not certified.** Setup reports `nativeQualification: unverified`. The mechanics are covered by automated tests on Linux and Windows, but a configured hook is not proof that a particular host version loaded it. Try AE on the host, version and OS you plan to rely on.
@@ -104,7 +110,7 @@ AE is at version 1.0.0. `ae --version` prints the version you installed.
 ## Repository layout
 
 ```text
-packages/ae/            the ae CLI (npm package ae-harness)
+packages/ae/            the ae CLI (npm package @clype/ae)
   bin/ lib/             command entry point and harness kernel
   corpus/               skills, agents, instructions and knowledge that ae installs into a host
   test/                 Node test suite
@@ -122,4 +128,4 @@ AE's planning, review and compounding loop builds on ideas from [Compound Engine
 
 ## License
 
-No license has been chosen yet. Until one is added, the code is published for reading and evaluation, and all rights are reserved.
+MIT License. See [LICENSE](LICENSE).

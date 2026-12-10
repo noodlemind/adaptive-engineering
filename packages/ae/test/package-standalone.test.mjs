@@ -127,13 +127,13 @@ test('standalone source and its offline-installed archive validate and pack with
   const archives = path.join(root, 'archives');
   fs.mkdirSync(archives);
   const [packed] = JSON.parse(ok(source, ['pack', '--json', '--pack-destination', archives]).stdout);
-  assert.equal(packed.name, 'ae-harness');
+  assert.equal(packed.name, '@clype/ae');
   assert.ok(packed.files.some(file => file.path === 'scripts/check-release.mjs'));
   assert.ok(packed.files.some(file => file.path === 'lib/repo-map/vendor/tree-sitter-java/tree-sitter-java.wasm'));
   assert.equal(packed.files.some(file => file.path.endsWith('.node')), false, 'the archive must not ship native Node parser bindings');
   const prefix = path.join(root, 'installed path with spaces');
   ok(root, ['install', '--prefix', prefix, '--offline', '--ignore-scripts=false', '--omit=optional', '--no-audit', '--no-fund', path.join(archives, packed.filename)]);
-  const installed = path.join(prefix, 'node_modules/ae-harness');
+  const installed = path.join(prefix, 'node_modules/@clype/ae');
   assert.equal(fs.existsSync(path.join(installed, 'test')), false);
   assert.equal(fs.existsSync(path.join(installed, 'package-lock.json')), false);
   assert.ok(fs.existsSync(path.join(prefix, 'node_modules/.bin', process.platform === 'win32' ? 'ae.cmd' : 'ae')), 'archive installation must expose the ae command');
@@ -169,7 +169,7 @@ test('standalone source and its offline-installed archive validate and pack with
   proveAst(installed);
   const globalPrefix = path.join(root, 'global path with spaces');
   ok(root, ['install', '--global', '--prefix', globalPrefix, '--offline', '--ignore-scripts=false', '--omit=optional', '--no-audit', '--no-fund', path.join(archives, packed.filename)]);
-  proveAst(path.join(globalPrefix, process.platform === 'win32' ? 'node_modules' : 'lib/node_modules', 'ae-harness'));
+  proveAst(path.join(globalPrefix, process.platform === 'win32' ? 'node_modules' : 'lib/node_modules', '@clype/ae'));
   ok(installed, ['run', 'prepack']);
   const repacked = path.join(root, 'repacked');
   fs.mkdirSync(repacked);

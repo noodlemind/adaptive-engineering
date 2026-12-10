@@ -20,7 +20,7 @@ assert.ok(fs.statSync(artifactRoot).isDirectory(), 'The verification controller 
 const repoRoot = fs.realpathSync(process.cwd());
 const packageDirectory = path.join(repoRoot, 'packages/ae');
 const sourceManifest = JSON.parse(fs.readFileSync(path.join(packageDirectory, 'package.json'), 'utf8'));
-assert.equal(sourceManifest.name, 'ae-harness');
+assert.equal(sourceManifest.name, '@clype/ae');
 const version = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/.exec(sourceManifest.version);
 assert.ok(version && (Number(version[1]) > 0 || Number(version[2]) >= 11), 'Installed proof requires Harness 0.11.0 or later.');
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -94,7 +94,7 @@ try {
   tarball = path.join(buildRoot, packed[0].filename); assert.ok(fs.statSync(tarball).isFile());
   summary.tarball = { path: tarball, sha256: sha(fs.readFileSync(tarball)), bytes: fs.statSync(tarball).size, npmIntegrity: packed[0].integrity, bundled: packed[0].bundled };
   run('npm', ['install', '--prefix', prefix, '--offline', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund', tarball], { timeout: 120_000 });
-  const packageRoot = path.join(prefix, 'node_modules/ae-harness');
+  const packageRoot = path.join(prefix, 'node_modules/@clype/ae');
   const manifest = json(path.join(packageRoot, 'package.json'));
   assert.equal(manifest.version, sourceManifest.version);
   bin = path.join(packageRoot, 'bin/ae.mjs');

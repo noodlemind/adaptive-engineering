@@ -33,7 +33,7 @@ export function readLock(copilotHome, { strict = false } = {}) {
     try { lock = JSON.parse(bytes); } catch { throw invalidLock('contains invalid JSON'); }
     if (lock?.installationRoot !== undefined && (typeof lock.installationRoot !== 'string' || !path.isAbsolute(lock.installationRoot) || !sameRoot(lock.installationRoot, copilotHome))) throw invalidLock('belongs to another home or destination root');
     if (strict && (!lock || typeof lock !== 'object' || Array.isArray(lock)
-      || !['harness', 'ae-harness'].includes(lock.package) || !Array.isArray(lock.files)
+      || !['harness', 'ae-harness', '@clype/ae'].includes(lock.package) || !Array.isArray(lock.files)
       || lock.files.some(file => typeof file !== 'string' || !file || path.isAbsolute(file) || path.win32.isAbsolute(file) || file.replace(/\\/g, '/').split('/').includes('..'))
       || lock.targets !== undefined && (!Array.isArray(lock.targets) || lock.targets.some(target => !['vscode', 'cli', 'intellij'].includes(target)))
       || lock.lockVersion !== undefined && lock.lockVersion !== 2

@@ -20,7 +20,7 @@ Ignored shared authority is absent from a new worktree. Initialization must not 
 
 Corrected verified episodes use a new publication operation. Existing sealed episodes retain their historical hashes; active consolidated claims use `SUPERSEDE`. Episode history remains separately indexed. The [post-merge procedure](../../packages/ae/corpus/skills/compound-learnings/references/post-merge-recovery.md) distinguishes these outcomes and preserves release-branch applicability.
 
-The host's Engineer owns model choice, inference, context compaction, agent interruption, and optional agent subprocesses. A subprocess can read an accepted work contract and propose decisions through the CLI. Its reasoning and execution remain outside ae-harness. No subprocess result grants trust, accepts changed intent, or replaces named verification.
+The host's Engineer owns model choice, inference, context compaction, agent interruption, and optional agent subprocesses. A subprocess can read an accepted work contract and propose decisions through the CLI. Its reasoning and execution remain outside `@clype/ae`. No subprocess result grants trust, accepts changed intent, or replaces named verification.
 
 Harness owns deterministic state recovery. A structured plan operation records its accepted input and before/after state before publication. Retrying that same operation after an interrupted CLI process recovers the recorded result. Reusing its ID with a different payload fails. Dead update locks must meet the existing stale-lock conditions before recovery. A completed replay does not renew expired gates or evidence. These guarantees do not restart a host agent or reconstruct its private conversation.
 

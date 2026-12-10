@@ -91,7 +91,7 @@ export function installGlobalHarnessShim(copilotHome, flags, log) {
   stats[existed ? 'updated' : 'created'] = true;
   const legacy = resolveContainedPath(copilotHome, 'bin/harness');
   const lock = readLock(copilotHome);
-  if (legacy && ['harness', 'ae-harness'].includes(lock?.package) && Array.isArray(lock.files) && lock.files.includes('bin/harness')) {
+  if (legacy && ['harness', 'ae-harness', '@clype/ae'].includes(lock?.package) && Array.isArray(lock.files) && lock.files.includes('bin/harness')) {
     try {
       const stat = fs.lstatSync(legacy);
       if (stat.isFile() && !stat.isSymbolicLink()

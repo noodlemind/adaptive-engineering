@@ -1,6 +1,6 @@
 # Migrate to `ae`
 
-Adaptive Engineering uses the `ae` command, distributed as `ae-harness`. The source package is `packages/ae`. This guide is for people who used the older `harness` command, its `~/.harness` state home, or a checkout of the repository under its former name, `prompt-library`. New users should start with [Getting started](../getting-started.md).
+Adaptive Engineering uses the `ae` command, distributed as `@clype/ae`. The source package is `packages/ae`. This guide is for people who used the older `harness` command, its `~/.harness` state home, or a checkout of the repository under its former name, `prompt-library`. New users should start with [Getting started](../getting-started.md).
 
 The repository is now `noodlemind/adaptive-engineering`. GitHub redirects the old URLs, but update your remotes; see [After the repository rename](#after-the-repository-rename).
 
@@ -11,10 +11,10 @@ Install from a checkout, or from an archive built by the package candidate workf
 ```sh
 npm ci --prefix packages/ae
 npm pack ./packages/ae --pack-destination /path/to/artifacts
-npm install -g /path/to/artifacts/ae-harness-<version>.tgz
+npm install -g /path/to/artifacts/clype-ae-<version>.tgz
 ```
 
-Then refresh the host you use. For GitHub Copilot in VS Code, run `ae install --configure-vscode`, check it with `ae doctor --target vscode`, and reload VS Code. For Claude Code, Codex or Cursor, run `ae host setup --host <id>` or, for an existing integration, `ae upgrade --host <id>`. Registry installation becomes available once `ae-harness` is published. The archive exposes `ae`; a fresh installation does not claim a `harness` executable. An owned legacy Copilot shim is retargeted to the same runtime during upgrade. An unrelated command is preserved.
+Then refresh the host you use. For GitHub Copilot in VS Code, run `ae install --configure-vscode`, check it with `ae doctor --target vscode`, and reload VS Code. For Claude Code, Codex or Cursor, run `ae host setup --host <id>` or, for an existing integration, `ae upgrade --host <id>`. Standard installs use `npm install -g @clype/ae`. The archive exposes `ae`; a fresh installation does not claim a `harness` executable. An owned legacy Copilot shim is retargeted to the same runtime during upgrade. An unrelated command is preserved.
 
 Before upgrading, retain the previous package archive and a backup of the Copilot home and its managed bridge extension directory. Installation replaces managed assets, so these are separate from the saved-state backup described below. To roll back installation, restore those snapshots and reinstall the previous archive. Keep the candidate archive and checksum with its qualification results.
 

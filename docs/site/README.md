@@ -8,6 +8,6 @@ Pull requests build a site artifact. To publish, enable Pages with the GitHub Ac
 
 ## Releasing the package
 
-The **AE package candidate** workflow keeps the exact archive, npm integrity record and SHA-256 for each operating system. Qualify one archive, then publish those same bytes with `npm publish <archive.tgz> --access public`; do not repack between qualification and publication. Create the matching version tag and GitHub release with the same archive and checksum, and state native platform gaps. `npm view ae-harness@<version> dist.integrity` must match the packed integrity.
+The **AE package candidate** workflow keeps the exact archive, npm integrity record and SHA-256 for each operating system. Qualify one archive, then publish those same bytes with `npm publish <archive.tgz> --access public`; do not repack between qualification and publication. Create the matching version tag and GitHub release with the same archive and checksum, and state native platform gaps. `npm view @clype/ae@<version> dist.integrity` must match the packed integrity.
 
-Publication needs a chosen license (the package is `UNLICENSED` until then), control of the `ae-harness` npm name, and npm publishing credentials or a trusted publisher for this repository.
+Releases are automated via `.github/workflows/release.yml` (`release-please` + npm OIDC Trusted Publishing) under the MIT license for `@clype/ae`.
