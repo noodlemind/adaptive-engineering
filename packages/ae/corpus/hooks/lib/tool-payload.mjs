@@ -725,7 +725,7 @@ function nativePersonalSkillControl(args, workspace) {
       const config = path.resolve(runtimeCopilotHome()), state = path.resolve(runtimeHome());
       if (path.resolve(values.get('--copilot-home')) !== config || path.resolve(values.get('--ae-home')) !== state) return null;
       const lock = nativeResourceObject(path.join(config, '.harness-lock.json'));
-      if (lock?.lockVersion !== 2 || lock.package !== 'ae-harness' || lock.installationRoot !== config
+      if (lock?.lockVersion !== 2 || !['ae-harness', '@clype/ae'].includes(lock.package) || lock.installationRoot !== config
         || !Array.isArray(lock.targets) || !lock.targets.length || lock.targets.some(target => !['cli', 'vscode', 'intellij'].includes(target))
         || !Array.isArray(lock.files) || lock.files.some(file => typeof file !== 'string' || !file || path.isAbsolute(file) || path.win32.isAbsolute(file) || file.includes('\\') || file.split('/').some(part => !part || part === '.' || part === '..'))) return null;
       const installed = authorityBin({ includeOverride: false });

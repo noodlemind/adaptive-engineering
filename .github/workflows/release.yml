@@ -1,0 +1,136 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: 'Existing release tag (e.g. v1.0.0) to pack, verify, and publish to npm from CI'
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-please:
+    if: ${{ inputs.publish_tag == '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: rp
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  pack:
+    needs: release-please
+    if: ${{ always() && (inputs.publish_tag != '' || (needs.release-please.result == 'success' && needs.release-please.outputs.release_created == 'true')) }}
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.publish_tag || needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.publish_tag || needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: packages/ae/package-lock.json
+      - run: npm ci --prefix packages/ae
+      - name: Validate release contracts
+        run: |
+          npm run --prefix packages/ae check:engineer
+          npm run --prefix packages/ae check:release
+          npm run --prefix packages/ae check:repo
+      - name: Pack and smoke-test release tarball
+        run: |
+          mkdir -p artifacts
+          npm pack ./packages/ae --pack-destination artifacts --json > artifacts/pack.json
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          const tagVersion = (process.env.RELEASE_TAG || '').replace(/^v/, '');
+          const [pack] = JSON.parse(fs.readFileSync('artifacts/pack.json', 'utf8'));
+          if (pack.name !== '@clype/ae' || !/^clype-ae-[0-9A-Za-z.-]+\.tgz$/.test(pack.filename)) {
+            throw new Error(`Unexpected packed archive: ${pack.name} (${pack.filename})`);
+          }
+          if (pack.version !== tagVersion) {
+            throw new Error(`package version (${pack.version}) != tag (${tagVersion})`);
+          }
+          const sha = crypto.createHash('sha256').update(fs.readFileSync(`artifacts/${pack.filename}`)).digest('hex');
+          fs.writeFileSync('artifacts/SHA256SUMS', `${sha}  ${pack.filename}\n`);
+          fs.writeFileSync('artifacts/release-manifest.json', JSON.stringify({
+            sourceRepository: process.env.GITHUB_REPOSITORY,
+            sourceCommit: process.env.GITHUB_SHA,
+            tag: process.env.RELEASE_TAG,
+            package: pack.name,
+            version: pack.version,
+            archive: pack.filename,
+            sha256: sha,
+            integrity: pack.integrity,
+          }, null, 2) + '\n');
+          fs.appendFileSync(process.env.GITHUB_ENV, `AE_ARCHIVE=${pack.filename}\nAE_VERSION=${pack.version}\n`);
+          JS
+      - name: Offline install smoke test
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ae-smoke" --offline --ignore-scripts --omit=optional --no-audit --no-fund "$GITHUB_WORKSPACE/artifacts/$AE_ARCHIVE"
+          installed_bin="$RUNNER_TEMP/ae-smoke/node_modules/.bin/ae"
+          test "$("$installed_bin" --version)" = "$AE_VERSION"
+          "$installed_bin" help > /dev/null
+          "$installed_bin" host list --json > /dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ae-release-artifacts
+          path: |
+            artifacts/clype-ae-*.tgz
+            artifacts/SHA256SUMS
+            artifacts/release-manifest.json
+
+  publish:
+    needs: [release-please, pack]
+    if: ${{ always() && needs.pack.result == 'success' && (inputs.publish_tag != '' || needs.release-please.outputs.release_created == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ inputs.publish_tag || needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ae-release-artifacts
+          path: artifacts
+      - name: Verify release archive checksum and version
+        run: |
+          (cd artifacts && sha256sum --check SHA256SUMS)
+          TAG="${RELEASE_TAG#v}"
+          ARCHIVE="artifacts/clype-ae-${TAG}.tgz"
+          test -f "$ARCHIVE"
+          echo "AE_ARCHIVE_PATH=$ARCHIVE" >> "$GITHUB_ENV"
+      - name: Attach release tarball to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" "$AE_ARCHIVE_PATH" artifacts/SHA256SUMS artifacts/release-manifest.json --clobber
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Ensure npm supports trusted publishing
+        run: npm install -g npm@latest
+      - name: Publish @clype/ae to npm via OIDC trusted publishing
+        run: npm publish "$AE_ARCHIVE_PATH" --access public --provenance

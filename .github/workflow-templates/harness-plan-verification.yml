@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       archive_url:
-        description: Public HTTPS URL of a separately qualified ae-harness archive
+        description: Public HTTPS URL of a separately qualified @clype/ae archive
         required: true
       archive_sha256:
         description: Expected SHA-256 of the qualified archive (64 hexadecimal characters)

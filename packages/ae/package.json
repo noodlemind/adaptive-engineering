@@ -1,9 +1,9 @@
 {
-  "name": "ae-harness",
+  "name": "@clype/ae",
   "version": "1.0.0",
   "description": "Host-neutral Adaptive Engineering CLI and native agent integrations",
   "homepage": "https://github.com/noodlemind/adaptive-engineering",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -18,6 +18,7 @@
     "corpus",
     "retired.json",
     "README.md",
+    "LICENSE",
     "THIRD-PARTY-NOTICES.md",
     "scripts/check-release.mjs",
     "scripts/generate-engineer.mjs"
@@ -44,6 +45,9 @@
     "type": "git",
     "url": "https://github.com/noodlemind/adaptive-engineering.git",
     "directory": "packages/ae"
+  },
+  "bugs": {
+    "url": "https://github.com/noodlemind/adaptive-engineering/issues"
   },
   "dependencies": {
     "yaml": "^2.9.0"

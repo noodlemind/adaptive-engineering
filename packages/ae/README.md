@@ -2,14 +2,20 @@
 
 `ae` is the Harness in [Adaptive Engineering](../../README.md). It configures a coding host from the shared corpus and runs the deterministic kernel the Engineer works through: orient, gate, verify and compound. It never calls a model on the host path.
 
-- Package: **`ae-harness`** · command: **`ae`** · Node.js 20 or later
+- Package: **`@clype/ae`** · command: **`ae`** · MIT · Node.js 20 or later
 - Guides: [Getting started](../../docs/getting-started.md) · [Using AE](../../docs/using-ae.md) · [Hosts](../../docs/hosts.md)
 - Concepts: [How Adaptive Engineering works](../../docs/adaptive-engineering.md)
 - Agent contract: [harness-tool-contract.md](corpus/skills/references/harness-tool-contract.md)
 
 ## Install
 
-`ae-harness` is not yet published to the npm registry. It needs Node 20+ and Git on PATH; flow models and formal verification also need Git 2.45+ (`--no-lazy-fetch`), which `ae doctor` reports as check R3. From the repository root:
+`ae` is published as **`@clype/ae`** on npm (`npm >= 20`, plus Git on `PATH`; flow models and formal verification also need Git 2.45+ with `--no-lazy-fetch`).
+
+```bash
+npm install -g @clype/ae
+```
+
+Or install from a local repository checkout:
 
 ```bash
 npm install -g ./packages/ae

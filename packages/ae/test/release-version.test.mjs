@@ -34,7 +34,7 @@ test('the downstream diagnostic workflow requires a pinned archive and never gra
   const scripts = template.jobs['plan-diagnostics'].steps.map(step => step.run || '').join('\n');
   assert.match(scripts, /sha256sum --check/);
   assert.match(scripts, /npm install --global --offline --ignore-scripts/);
-  assert.doesNotMatch(scripts, /npm install[^\n]*ae-harness@|\bae (?:trust approve|verify|gate)\b/);
+  assert.doesNotMatch(scripts, /npm install[^\n]*(?:@clype\/ae|ae-harness)@|\bae (?:trust approve|verify|gate)\b/);
   assert.match(template.name, /diagnostics/i);
   assert.equal(template.permissions.contents, 'read');
 });

@@ -5,7 +5,10 @@ import { findHarnessOnPath, globalHarnessShimPath } from './global-bin.mjs';
 import { runtimeSetting } from '../corpus/hooks/lib/runtime-identity.mjs';
 
 const HARNESS_REL = path.join('packages', 'ae', 'bin', 'ae.mjs');
-const NM_REL = path.join('node_modules', 'ae-harness', 'bin', 'ae.mjs');
+const NM_RELS = [
+  path.join('node_modules', '@clype', 'ae', 'bin', 'ae.mjs'),
+  path.join('node_modules', 'ae-harness', 'bin', 'ae.mjs'),
+];
 
 export function resolveHarnessBin({ workspace = process.cwd(), copilotHome } = {}) {
   const tried = [];
@@ -54,10 +57,12 @@ export function resolveHarnessBin({ workspace = process.cwd(), copilotHome } = {
       return { bin: monorepo, source: 'monorepo', tried, globalShim: null, onPath: false };
     }
 
-    const nm = path.join(dir, NM_REL);
-    tried.push({ source: 'node_modules', path: nm });
-    if (fs.existsSync(nm)) {
-      return { bin: nm, source: 'node_modules', tried, globalShim: null, onPath: false };
+    for (const rel of NM_RELS) {
+      const nm = path.join(dir, rel);
+      tried.push({ source: 'node_modules', path: nm });
+      if (fs.existsSync(nm)) {
+        return { bin: nm, source: 'node_modules', tried, globalShim: null, onPath: false };
+      }
     }
 
     const parent = path.dirname(dir);

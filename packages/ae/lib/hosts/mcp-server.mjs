@@ -173,7 +173,7 @@ export function startMcpServer({ workspace = process.cwd(), home, corpusHome, sk
         if (initialized) throw Object.assign(new Error('Already initialized'), { rpcCode: -32600 });
         if (!object(value.params) || typeof value.params.protocolVersion !== 'string' || !object(value.params.capabilities) || !object(value.params.clientInfo)) throw invalid('Invalid initialize parameters');
         initialized = true;
-        result(id, { protocolVersion: MCP_PROTOCOL_VERSIONS.includes(value.params.protocolVersion) ? value.params.protocolVersion : MCP_PROTOCOL_VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'ae-harness', version }, instructions: `AE tools are bound to startup workspace ${JSON.stringify(workspace)} and existing trust/proof requirements. These tools do not follow another editor folder or worktree; reconnect with that workspace explicitly. Native host tools outside AE are not intercepted by MCP.` });
+        result(id, { protocolVersion: MCP_PROTOCOL_VERSIONS.includes(value.params.protocolVersion) ? value.params.protocolVersion : MCP_PROTOCOL_VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: '@clype/ae', version }, instructions: `AE tools are bound to startup workspace ${JSON.stringify(workspace)} and existing trust/proof requirements. These tools do not follow another editor folder or worktree; reconnect with that workspace explicitly. Native host tools outside AE are not intercepted by MCP.` });
       } else if (value.method === 'ping') result(id, {});
       else if (!ready) throw Object.assign(new Error('Initialize the MCP session first'), { rpcCode: -32002 });
       else if (value.method === 'tools/list') {

@@ -14,17 +14,16 @@ import { parseQueryFromArgv } from '../lib/argv.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('documented installs use the checkout, not an unpublished registry package', () => {
+test('documented installs use @clype/ae or the checkout, and runtime docs forbid unpinned npx', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const contract = fs.readFileSync(path.join(root, 'corpus/skills/references/harness-tool-contract.md'), 'utf8');
-  assert.equal(manifest.name, 'ae-harness');
+  assert.equal(manifest.name, '@clype/ae');
+  assert.match(contract, /`npm install -g @clype\/ae`/);
   assert.match(contract, /`npm install -g \.\/packages\/ae`/);
-  assert.match(contract, /not on the npm registry/);
-  const registryInstalls = contract.split('\n')
+  const npxInvocations = contract.split('\n')
     .filter(line => !/\bdo not\b/i.test(line))
-    .flatMap(line => [...line.matchAll(/`(?:npm install -g|npx) ([^`\s]+)/g)].map(match => match[1]))
-    .filter(name => !name.startsWith('.') && name !== 'node');
-  assert.deepEqual(registryInstalls, []);
+    .flatMap(line => [...line.matchAll(/`npx ([^`\s]+)/g)].map(match => match[1]));
+  assert.deepEqual(npxInvocations, []);
 });
 
 test('home selectors stay out of positional retrieval queries', () => {
@@ -51,7 +50,7 @@ function withEnvironment(values, run) {
 
 test('the distribution package installs the ae command without claiming harness', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(manifest.name, 'ae-harness');
+  assert.equal(manifest.name, '@clype/ae');
   assert.deepEqual(manifest.bin, { ae: './bin/ae.mjs' });
   assert.equal(manifest.publishConfig.registry, 'https://registry.npmjs.org');
   const result = spawnSync(process.execPath, [path.join(root, 'bin/ae.mjs'), '--version'], { encoding: 'utf8' });
@@ -143,7 +142,7 @@ test('the public Engineer keeps its identity and invokes ae', () => {
   const contract = fs.readFileSync(path.join(root, 'corpus/skills/references/harness-tool-contract.md'), 'utf8');
   assert.match(contract, /^ae <command> /m);
   assert.doesNotMatch(contract, /~\/\.copilot\/bin\/harness/);
-  assert.match(contract, /`ae-harness`.*npm package/);
+  assert.match(contract, /`@clype\/ae`.*npm package/);
 });
 
 test('conflicting home settings produce explicit hook denials', () => {

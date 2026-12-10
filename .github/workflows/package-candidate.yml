@@ -57,7 +57,7 @@ jobs:
           import fs from 'node:fs';
           import crypto from 'node:crypto';
           const [pack] = JSON.parse(fs.readFileSync('artifacts/pack.json', 'utf8'));
-          if (pack.name !== 'ae-harness' || !/^ae-harness-[0-9A-Za-z.-]+\.tgz$/.test(pack.filename)) throw new Error('Unexpected package');
+          if (pack.name !== '@clype/ae' || !/^clype-ae-[0-9A-Za-z.-]+\.tgz$/.test(pack.filename)) throw new Error('Unexpected package');
           const sha = crypto.createHash('sha256').update(fs.readFileSync(`artifacts/${pack.filename}`)).digest('hex');
           fs.writeFileSync('artifacts/SHA256SUMS', `${sha}  ${pack.filename}\n`);
           fs.writeFileSync('artifacts/candidate.json', JSON.stringify({ sourceRepository: process.env.GITHUB_REPOSITORY, sourceCommit: process.env.GITHUB_SHA, package: pack.name, version: pack.version, archive: pack.filename, sha256: sha, integrity: pack.integrity, platform: process.platform, node: process.version, qualification: 'Archive installation and mechanical delivery lifecycle; native editor acceptance is separate.' }, null, 2) + '\n');
@@ -68,7 +68,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/ae-installed" --offline --ignore-scripts --omit=optional --no-audit --no-fund "$GITHUB_WORKSPACE/artifacts/$AE_ARCHIVE"
           installed="$RUNNER_TEMP/ae-installed/node_modules"
           test "$("$installed/.bin/ae" --version)" = "$AE_VERSION"
-          node "$installed/ae-harness/bin/ae.mjs" install --target cli --copilot-home "$RUNNER_TEMP/ae-copilot" --ae-home "$RUNNER_TEMP/ae-state" --json
+          node "$installed/@clype/ae/bin/ae.mjs" install --target cli --copilot-home "$RUNNER_TEMP/ae-copilot" --ae-home "$RUNNER_TEMP/ae-state" --json
           test "$(node "$RUNNER_TEMP/ae-copilot/.ae-bin/bin/ae.mjs" --version)" = "$AE_VERSION"
       - name: Prove installed delivery lifecycle
         env:

@@ -4,7 +4,7 @@ This file provides context for AI coding agents working in this repository. It f
 
 ## Project Overview
 
-This repository is Adaptive Engineering (AE): the `ae` CLI in `packages/ae/` (npm package `ae-harness`) and the corpus of skills, agents and instructions it installs into a coding host. The Engineer decides; the Harness (`ae`) orients, gates, verifies and records. `ae host setup` projects the corpus into Claude Code, Codex, Cursor or terminal integrations; `ae install` keeps the legacy GitHub Copilot path. Host capability declarations and actual native qualification are separate. Product repositories never receive a copy of the corpus.
+This repository is Adaptive Engineering (AE): the `ae` CLI in `packages/ae/` (npm package `@clype/ae`) and the corpus of skills, agents and instructions it installs into a coding host. The Engineer decides; the Harness (`ae`) orients, gates, verifies and records. `ae host setup` projects the corpus into Claude Code, Codex, Cursor or terminal integrations; `ae install` keeps the legacy GitHub Copilot path. Host capability declarations and actual native qualification are separate. Product repositories never receive a copy of the corpus.
 
 User documentation lives in `README.md` and `docs/`. The concept and contract overview is `docs/adaptive-engineering.md`; detailed contracts are in `docs/reference/`.
 
