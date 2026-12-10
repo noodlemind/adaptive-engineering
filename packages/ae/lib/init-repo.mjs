@@ -184,7 +184,7 @@ export function runInitRepo({ workspace, flags, log, copilotHome }) {
   }
 
   const configured = loadConfiguredChecks(workspace, { home: flags.home });
-  if (!Object.entries(configured.checks || {}).some(([name, check]) => !validateCommand(name, check) && check.proof !== 'type-check')) {
+  if (!Object.entries(configured.checks || {}).some(([name, check]) => !validateCommand(name, check) && (!check.proof || check.proof === 'behavior'))) {
     const message = `Engineer prepares real behavioral checks in ${authority.files['checks.yaml']} through ae checks configure --file -, then presents the exact commands for a person's trust approval before delivery.`;
     stats.prerequisites = [{ id: 'named-checks', message }];
     log(message);

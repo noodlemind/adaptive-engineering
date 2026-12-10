@@ -314,10 +314,11 @@ function currentPhaseTasks(taskBody, phase) {
 
 export function behavioralProof(checks) {
   const proved = (Array.isArray(checks) ? checks : []).filter(
-    (check) => check && (check.proof === 'type-check' || check.proof === 'behavior') && check.status === 'passed',
+    (check) => check && ['type-check', 'behavior', 'formal'].includes(check.proof) && check.status === 'passed',
   );
   if (proved.length === 0) return 'unproven';
   if (proved.every((check) => check.proof === 'type-check')) return 'type-check-only';
+  if (!proved.some((check) => check.proof === 'behavior')) return 'unproven';
   return 'behavior';
 }
 

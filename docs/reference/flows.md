@@ -25,16 +25,6 @@ A successful compound may return an advisory `flowMaintenance` pointer when an e
 
 The existing Codebase Context skill owns Mermaid codebase diagrams; legacy standalone `diagrams.md` and D2/Pele diagram rendering were retired in AE v1.0.0 in favor of `ae graph` and Mermaid snapshots.
 
-```bash
-ae diagrams render --file docs/diagrams/ae-rendering.d2 --sources src/orders,config/orders.json --renderer d2 --layout tala --json
-ae diagrams render --file docs/diagrams/recovery.mmd --sources src/orders --renderer pele --json
-ae diagrams graph --root src/orders/service.ts --operation deps --depth 2 --limit 40 --json
-ae diagrams flow --flow order-recovery --json
-ae diagrams status --receipt .harness/diagrams/<id>/receipt.json --json
-```
+Legacy standalone `diagrams.md`, `.harness/diagrams/`, and D2/Pele diagram rendering were retired in AE v1.0.0. Codebase structural architecture and dependency views use `ae graph` (`deps`, `dependents`, `path`, `explain`, `impact`, `audit`) and Mermaid diagrams authored or generated inside `codebase-context` or state-model checks.
 
-Render accepts a restricted Mermaid/D2 subset with Harness-owned options; imports, remote assets, author-controlled renderer configuration, links, and markup are unsupported. TALA handles architecture layout, with ELK or Dagre available for directional views. TALA is part of the bundled D2 WebAssembly build, so the command does not install a separate layout binary. The returned `id` and `artifacts` identify immutable output under `.harness/diagrams/<id>/`, including `svg`, `html`, `receipt`, and `png` when requested. The text report prints those absolute paths. `--scale` accepts 1 to 4 and defaults to 2. Without `--sources`, authored text remains `diagram-only`; selected files or directories bind the view to worktree bytes and watched inventory, including new files.
-
-Dependency diagrams reuse bounded current-worktree import facts and retain unresolved edges and coverage limits. Flow diagrams render existing committed-default-branch descriptive models without regenerating them; keep their recorded generation and freshness distinct from the worktree. Artifact integrity and source currentness do not prove architecture correctness, complete behavior, accepted intent, or a checked property. [Hand-authored examples](../diagrams/README.md) illustrate these limits.
-
-A state-model check from the [formal verification reference](../../packages/ae/corpus/skills/create-primitive/references/formal-verification.md) writes a `chart.mmd` that marks where each rule breaks and numbers the shortest path to it. Render it with `ae diagrams render --renderer pele` like any authored Mermaid file. The chart explains a result; the check's receipt remains the evidence.
+For Layer-4 TLA+ state machines, `ae formal statechart <spec.tla> [--config <file>] [--view <module>] [--out <dir>] --json` runs the locally installed TLC model checker (never downloading binaries) and emits standard Mermaid (`stateDiagram-v2` in `chart.mmd`) marking `breaks`/`mayBreak` states and numbering the shortest counterexample path. The Mermaid chart explains behavior in human terms; the executed `proof: formal` check receipt and behavioral verification remain the evidence.

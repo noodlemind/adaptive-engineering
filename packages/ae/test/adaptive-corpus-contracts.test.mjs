@@ -117,3 +117,29 @@ test('verification-ladder pushes checks from Layer 7 down into code, static anal
   assert.match(read('skills/create-primitive/SKILL.md'), /verification-ladder\.md/);
   assert.match(read('skills/references/delivery-principles.md'), /push-down-the-ladder/);
 });
+
+test('onboard-repo and streamlined pstack-inspired formal verification playbooks preserve core invariants', () => {
+  const onboard = read('skills/onboard-repo/SKILL.md');
+  assert.doesNotMatch(onboard, /^user-invocable:\s*false$/m);
+  for (const term of [
+    /ae init-repo --json/,
+    /ae index --structural/,
+    /ae graph audit --json/,
+    /ae checks configure/,
+    /ae formal detect --json/,
+    /ae trust approve/,
+    /ae kb sync/,
+    /ae kb delta --json/,
+  ]) {
+    assert.match(onboard, term, `onboard-repo SKILL.md missing ${term}`);
+  }
+
+  const formal = read('skills/create-primitive/references/formal-verification.md');
+  const maintain = read('skills/create-primitive/references/maintain-formal-verification.md');
+  assert.match(formal, /negative control/i);
+  assert.match(formal, /ae formal statechart/);
+  assert.match(formal, /sorry/);
+  assert.match(maintain, /sync_commit\.\.HEAD/);
+  assert.match(maintain, /in sync/);
+  assert.match(maintain, /blocked/);
+});

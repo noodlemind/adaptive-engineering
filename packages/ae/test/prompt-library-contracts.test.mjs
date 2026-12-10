@@ -712,7 +712,7 @@ test('single-entry: the / menu is pinned to the approved skill set', () => {
     })
     .map((entry) => entry.name)
     .sort();
-  assert.deepEqual(invocable, ['engineer', 'harness-doctor', 'project-readme', 'triage-issues']);
+  assert.deepEqual(invocable, ['engineer', 'harness-doctor', 'onboard-repo', 'project-readme', 'triage-issues']);
 });
 
 test('single-entry: retired primitives carry registry tombstones', () => {

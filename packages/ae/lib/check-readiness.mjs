@@ -27,7 +27,7 @@ export function inspectCheckReadiness({ workspace, home, copilotHome, skillsHome
     const checks = Object.keys(loaded.checks || {}).sort();
     const invalid = checks.map(name => ({ name, reason: validateCommand(name, loaded.checks[name]) })).filter(entry => entry.reason);
     const invalidNames = new Set(invalid.map(entry => entry.name));
-    const behavioralChecks = checks.filter(name => !invalidNames.has(name) && loaded.checks[name].proof !== 'type-check');
+    const behavioralChecks = checks.filter(name => !invalidNames.has(name) && (!loaded.checks[name].proof || loaded.checks[name].proof === 'behavior'));
     const status = missing ? 'missing' : loaded.error ? 'invalid' : behavioralChecks.length ? 'ready' : invalid.length ? 'invalid' : !checks.length ? 'empty' : 'unusable';
     const message = bounded(loaded.error || (status === 'ready'
       ? 'Behavioral checks are configured; inspect their assertions and bind relevant checks to task criteria. This is not a verification pass.'

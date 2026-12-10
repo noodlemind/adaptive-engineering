@@ -49,7 +49,7 @@ function validateInput(input) {
     || !object(input.checks) || !Object.keys(input.checks).length || Object.keys(input.checks).length > 100) throw fail('Configuration requires schema 1, expectedDigest (hex SHA-256 or null for absence), a nonempty checks mapping and rationale');
   for (const [name, entry] of Object.entries(input.checks)) {
     if (name.length > 80 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || ['constructor', 'prototype'].includes(name)
-      || !object(entry) || Object.keys(entry).some(key => !['command', 'timeout_seconds', 'proof', 'artifacts'].includes(key))) throw fail(`Unsupported check name or configuration fields: ${name}`);
+      || !object(entry) || Object.keys(entry).some(key => !['command', 'timeout_seconds', 'proof', 'artifacts', 'formal'].includes(key))) throw fail(`Unsupported check name or configuration fields: ${name}`);
     const error = validateCommand(name, entry);
     if (error) throw fail(error);
     if (entry.command.length > 256 || entry.command.some(part => part.length > 8192 || !part.trim() || /\0/.test(part))) throw fail(`${name}.command exceeds bounded argv limits or contains empty/NUL arguments`);

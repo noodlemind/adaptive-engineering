@@ -64,7 +64,7 @@ ae host setup --host claude-code     # or codex, cursor, terminal
 cd ~/code/your-project && ae init-repo
 ```
 
-Then open your project in the host and start the Engineer: `/engineer` in Claude Code and Cursor, `$engineer` in Codex. [Hosts](docs/hosts.md#set-up-a-host) covers the others.
+Then open your project in the host and either run `/onboard-repo` (to index the repo, trace architecture/flows/state machines into the delta-aware `ae kb` Repo KB, prepare checks for a single `ae trust approve`, and set up optional Layer-4 `ae formal` checks) or start `/engineer` directly (`/engineer` in Claude Code and Cursor, `$engineer` in Codex). [Hosts](docs/hosts.md#set-up-a-host) covers the others.
 
 Host setup installs hooks that apply to every repository you open with that host. Read [Getting started](docs/getting-started.md) before you install, including how to try AE in advisory mode.
 

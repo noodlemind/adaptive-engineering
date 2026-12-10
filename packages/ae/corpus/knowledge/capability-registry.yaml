@@ -143,6 +143,14 @@ capabilities:
   import-conventions: {type: skill, status: active, owner: developer-experience, version: 1, origin: starter}
   index-memory: {type: skill, status: active, owner: developer-experience, version: 1, origin: starter}
   java: {type: skill, status: active, owner: application-platform, version: 1, origin: starter}
+  onboard-repo:
+    type: skill
+    status: active
+    owner: developer-experience
+    version: 1
+    origin: starter
+    triggers: [onboard repo, trace codebase knowledge base, configure initial checks and formal verification]
+    usage_count: 0
   plan-issue:
     type: skill
     status: active
