@@ -36,8 +36,11 @@ export function parseCredentialRef(ref) {
   if (typeof ref !== 'string') {
     throw storeError('E_INVALID_INPUT', 'credentialRef must be a non-empty string', 'use keychain:<name>, env:<VAR>, or op://<vault>/<item>/<field>');
   }
+  if (/[\x00-\x1f\x7f]/.test(ref)) {
+    throw storeError('E_INVALID_INPUT', 'credentialRef contains control characters or is empty', 'use keychain:<name>, env:<VAR>, or op://<vault>/<item>/<field>');
+  }
   const trimmed = ref.trim();
-  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) {
+  if (!trimmed) {
     throw storeError('E_INVALID_INPUT', 'credentialRef contains control characters or is empty', 'use keychain:<name>, env:<VAR>, or op://<vault>/<item>/<field>');
   }
 

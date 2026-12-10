@@ -10,7 +10,9 @@ Reuse the selected product verification directory. Put each specialized verify s
 
 ## Let the question choose the method
 
-- **Code-level invariants** (memory safety, arithmetic, state transitions, round-trip properties): prefer a verifier, model checker, or property-based test that runs on the real shipped code. A small handwritten copy of a function is not an implementation proof.
+- **Layer 4 formal methods (prove across all inputs):** Use **TLA+** model checking for distributed/lifecycle state machines and interleavings; **Z3/SMT** or **design by contract** for complex guard/policy/arithmetic constraints; and proof assistants (**Lean**/**Coq**) when mathematical equivalence guarantees are justified.
+- **Layer 5 runtime verification & DST:** Add production assertions/invariants, **deterministic simulation testing (DST)** with seeded RNG/schedules, record-and-replay harnesses, observability traces, and feature-flag/canary rollouts around real shipped code.
+- **Code-level invariants** (memory safety, state transitions, round-trip properties): prefer a verifier, model checker, differential test (comparing two implementations), mutation test, or property/fuzz test that runs on the real shipped code. A small handwritten copy of a function is not an implementation proof.
 - **Boundary and concurrency properties**: test the real code with generated inputs or deterministic schedule interleavings and state explicitly that this is property-based or adversarial testing.
 
 ## Generate and prove a specialized verify skill

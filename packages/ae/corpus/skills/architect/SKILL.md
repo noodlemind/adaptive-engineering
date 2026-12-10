@@ -34,15 +34,16 @@ Sketch the shape of a product change before writing it, when that shape is not a
 
 Read the code the change would sit beside. Name the module that already owns this job, or say that none does. Record the local pattern in a few lines: the type, the function that callers already use, and the file that owns the decision.
 
-Read `<copilot-home>/skills/engineer/references/performance-engineering.md` with the host read tool when choosing algorithms, queries, concurrency, or dependencies. Outside the enforce hook, `ae get --reference skills/engineer/references/performance-engineering.md --json` prints the same file. For journey design, assess both architecture/flow and implementation/dependency choices using the full reference.
+Read `<copilot-home>/skills/engineer/references/performance-engineering.md` and `<copilot-home>/skills/references/verification-ladder.md` with the host read tool when choosing types, module boundaries, algorithms, queries, concurrency, or dependencies. Outside the enforce hook, `ae get --reference skills/engineer/references/performance-engineering.md --json` prints the performance file. For journey design, assess both architecture/flow and implementation/dependency choices using the full reference.
 
 ### 2. Sketch
 
 Write the sketch before code. Keep it to one screen:
 
-- the types and the fields that cross a boundary
+- the types, refinement bounds, and fields that cross a boundary (make illegal states unrepresentable)
 - the function signatures callers will use
-- the module that owns each decision
+- the deep module that owns each decision (and any `.ae-project/boundaries.yaml` rule if new)
+- dead code and legacy APIs deleted first so agents never copy stale patterns (prefer AST codemods over text find-and-replace for repo-wide changes)
 - what was subtracted so a new module was not added by default
 
 No implementation in this step.

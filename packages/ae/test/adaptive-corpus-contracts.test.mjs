@@ -96,3 +96,24 @@ test('api-integration skill, credential-stores reference, and api-integrator age
   assert.match(agentRaw, /UNTRUSTED DATA/);
   assert.match(agentRaw, /ae api/);
 });
+
+test('verification-ladder pushes checks from Layer 7 down into code, static analysis, testing, formal, and runtime', () => {
+  const ladder = read('skills/references/verification-ladder.md');
+  for (const term of [
+    /Codebase shape/i,
+    /Static analysis/i,
+    /ae graph audit/,
+    /\.ae-project\/boundaries\.yaml/,
+    /Property-based/i,
+    /TLA\+/i,
+    /deterministic simulation testing/i,
+    /Push Down the Ladder/i,
+    /Layer 7/i,
+  ]) {
+    assert.match(ladder, term, `verification-ladder.md missing ${term}`);
+  }
+  assert.match(read('skills/architect/SKILL.md'), /verification-ladder\.md/);
+  assert.match(read('skills/code-review/SKILL.md'), /verification-ladder\.md/);
+  assert.match(read('skills/create-primitive/SKILL.md'), /verification-ladder\.md/);
+  assert.match(read('skills/references/delivery-principles.md'), /push-down-the-ladder/);
+});

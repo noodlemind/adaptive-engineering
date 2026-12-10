@@ -1,0 +1,44 @@
+# Architectural import boundaries and dead-code entry points enforced by `ae graph audit`.
+schema: 1
+
+entryPoints:
+  - packages/ae/bin/**
+  - packages/ae/scripts/**
+  - packages/ae/test/**
+  - packages/ae/eval/**
+  - packages/ae/corpus/hooks/*.mjs
+  - packages/ae/corpus/skills/**/scripts/**
+  - packages/ae/lib/host-delivery.mjs
+  - packages/ae/lib/repo-map/vendor/**
+  - .cursor/skills/*/scripts/**
+  - "**/index.*"
+  - "scripts/**"
+
+rules:
+  - id: leaf-command-names
+    description: command-names.mjs stays a cycle-free leaf table with no dependencies on other lib modules
+    from: packages/ae/lib/command-names.mjs
+    deny:
+      - packages/ae/lib/**
+
+  - id: secret-store-isolated-from-blink
+    description: secret-store.mjs resolves credentials in-memory and never depends on Blink clients or knowledge storage
+    from: packages/ae/lib/secret-store.mjs
+    deny:
+      - packages/ae/lib/blink-client.mjs
+      - packages/ae/lib/workspace-port.mjs
+      - packages/ae/lib/knowledge/**
+
+  - id: hosts-isolated-from-knowledge-writers
+    description: host compilers/adapters cannot depend on knowledge store mutation or Blink learning writers
+    from: packages/ae/lib/hosts/**
+    deny:
+      - packages/ae/lib/knowledge/apply.mjs
+      - packages/ae/lib/knowledge/blink-store.mjs
+
+  - id: structural-store-leaf
+    description: structural SQLite persistence stays below CLI command routing and handler modules
+    from: packages/ae/lib/structural/sqlite-store.mjs
+    deny:
+      - packages/ae/lib/commands.mjs
+      - packages/ae/lib/registry.mjs

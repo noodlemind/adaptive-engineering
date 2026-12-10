@@ -26,6 +26,7 @@ For code changes, read `<copilot-home>/skills/engineer/references/performance-en
 | verify-between-units | Run focused TDD checks between units; collect required review before authoritative `ae verify`. |
 | spec-before-code | Read in-repo specs and intents named by orient before implementing. When none exist yet, optionally run `ae prepare` or lock intent directly from the request. Ambiguity is `needs-info`, not a guess. If shipped behavior contradicts a locked spec, update that spec in the same PR or a stacked PR. |
 | isolate-issue-work | Automatic issue work runs in a linked git worktree from `ae worktree`, not the current default-branch checkout. |
+| push-down-the-ladder | Build verification with code (Layers 1–6) before relying on Layer 7 agent judgment. |
 
 ## smallest-change
 
@@ -110,3 +111,7 @@ Orient lists in-repo specs, ADRs, RFCs, intent files, and issue notes. When none
 ## isolate-issue-work
 
 Do not edit the current default-branch checkout in place. Run `ae worktree --slug <issue-slug>` and continue with `--workspace` on that path. CI and `--allow-inplace` skip the check.
+
+## push-down-the-ladder
+
+Read `<copilot-home>/skills/references/verification-ladder.md` with the host read tool when designing checks or fixing recurring bug classes. Push verification as far down the 7 layers as cost-effective: (1) make illegal states unrepresentable, refactor into deep modules, use AST codemods for repo-wide refactors, delete dead code; (2) run static analysis (`ae graph audit`, types, lint, dead exports); (3) prefer integration, E2E, golden, property/fuzz, differential, contract, and mutation tests over mock-heavy unit tests; (4) apply TLA+, Z3/SMT, Lean/Coq, or design by contract where state/concurrency risk warrants it; (5) add runtime assertions, deterministic simulation / record-replay, observability, and feature flags/canaries; (6) keep feedback loops hermetic, sandboxed, and fast; (7) use rules, skills, and review only for what Layers 1–6 cannot decide.
