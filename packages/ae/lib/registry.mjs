@@ -53,9 +53,6 @@ import {
 } from './edit-cmd.mjs';
 import { cmdTodo, todoResultOf, todoExitFor, TODO_VERBS } from './todo-cmd.mjs';
 import { cmdApply, applyResultOf, applyExitFor } from './apply-cmd.mjs';
-import { cmdAgent, agentResultOf, agentExitFor, agentJournalArgv, taskFromArgv } from './agent-cmd.mjs';
-import { DEFAULT_MAX_SECONDS, DEFAULT_MAX_TURNS, DEFAULT_PERSONA, DEFAULT_PROFILE_ID } from './agent-loop.mjs';
-import { DEFAULT_PROVIDER, PROVIDERS } from './provider.mjs';
 import { GET_DEFAULT_LINES, GET_DEFAULT_MAX_BYTES } from './get-cmd.mjs';
 import {
   cmdSearch,
@@ -76,19 +73,12 @@ import { EVENT_TYPE, summarizeArgFlags } from './event-registry.mjs';
 import { compoundJournalArgv } from './knowledge/evidence-fingerprint.mjs';
 import { compoundStrayArgumentsError } from './compound.mjs';
 import { createRedactor, redactedJson } from './redact.mjs';
-import { cmdModel, modelResultOf, MODEL_VERBS } from './model-cmd.mjs';
 import { cmdInspect, inspectResultOf, inspectExitFor, INSPECT_VERBS } from './inspect-cmd.mjs';
-import { cmdDomain, domainResultOf, parseDomainArguments, DOMAIN_VERBS } from './domain-cmd.mjs';
-import { cmdSpecs, specsResultOf } from './specs-cmd.mjs';
-import { SPEC_VERBS } from './spec-index.mjs';
-import { cmdExperiment, experimentResultOf, parseExperimentArguments, EXPERIMENT_VERBS } from './experiment-cmd.mjs';
 import { cmdInventory, inventoryResultOf, INVENTORY_VERBS } from './inventory-cmd.mjs';
-import { cmdPerformance, performanceResultOf, PERFORMANCE_VERBS } from './performance-cmd.mjs';
 import { cmdGraph, graphResultOf, parseGraphArguments, GRAPH_OPERATIONS } from './graph-cmd.mjs';
 import { prepareGraph } from './graph.mjs';
-import { cmdFlows, flowsResultOf, FLOW_VERBS } from './flow-model-cmd.mjs';
-import { cmdDiagrams, diagramsResultOf, DIAGRAM_VERBS } from './diagram-cmd.mjs';
 import { cmdHost, hostResultOf, HOST_VERBS } from './hosts/command.mjs';
+import { cmdApi, apiResultOf, apiExitFor, API_VERBS } from './api-cmd.mjs';
 import { cmdMcp } from './hosts/mcp-server.mjs';
 import { REGISTRY, hasCommand } from './command-names.mjs';
 
@@ -545,10 +535,6 @@ function recallRequireArgs(rest, flags) {
   if (!query) return 'recall requires a query string, e.g. ae recall "orders timeout"';
 }
 
-function agentRequireArgs(rest) {
-  if (!taskFromArgv(rest)) return 'agent needs a task, e.g. ae agent "make the failing test pass"';
-}
-
 function getRequireArgs(rest, flags) {
   if (!flags.docid && !flags.path && !flags.reference) {
     return 'get requires --docid <id>, --path <relative-path>, or --reference <installed-corpus-path>';
@@ -753,7 +739,7 @@ registerCommand({
 registerCommand({
   name: 'review', summary: 'Capture review obligations and collect bound specialist results', group: 'engineer loop', sideEffect: 'mutate', capabilities: [], outputModes: ['ledger', 'json'],
   verbs: REVIEW_VERBS.map(verb => ({ verb, summary: verb === 'prepare' ? 'Capture current review scope' : 'Validate and record collected results' })),
-  usage: '<prepare|assemble|tour> [--plan <plan>] [--packet <id> --file <path>]',
+  usage: '<prepare|assemble> [--plan <plan>] [--packet <id> --file <path>]',
   args: { positionals: [{ name: 'verb', required: true, description: REVIEW_VERBS.join('|') }], flags: [
     { name: '--plan', type: 'string', valueName: 'plan', description: 'Plan whose work is reviewed (omit for standalone)' },
     { name: '--domain', type: 'string', valueName: 'code|document', description: 'Review criteria set (default: code)' },
@@ -761,7 +747,7 @@ registerCommand({
     { name: '--max-bytes', type: 'string', valueName: 'bytes', description: 'Per-section packet byte budget, 1024 to 131072 (default: 16384)' },
     { name: '--base', type: 'string', valueName: 'ref', description: 'Captured comparison revision' },
     { name: '--packet', type: 'string', valueName: 'id', description: 'Prepared packet identity' },
-    { name: '--file', type: 'string', valueName: 'path', description: 'Prepare: selected source (repeatable). Assemble: results. Tour: source-linked walkthrough JSON' },
+    { name: '--file', type: 'string', valueName: 'path', description: 'Prepare: selected source (repeatable). Assemble: results' },
   ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => result.status === 'blocked' ? 1 : 0,
 });
 
@@ -778,10 +764,10 @@ registerCommand({
     summary: verb === 'config'
       ? 'effective config values with source and scope'
       : verb === 'permissions'
-        ? 'trust, agent, bash, and network posture'
+        ? 'trust, bash, and network posture'
         : verb === 'workspace'
           ? 'workspace and copilot-home paths'
-          : 'tool-class gates (bash, agent)',
+          : 'tool-class gates (bash)',
     positionals: verb === 'config' ? ['key'] : [],
   })),
   args: {
@@ -890,7 +876,8 @@ registerCommand({
   sideEffect: 'mutate',
     surfaces: ['cli', 'tui'],
   args: { positionals: [], flags: [
-    { name: '--shared', type: 'boolean', description: 'create reviewable .github/harness project configuration instead of private configuration' },
+    { name: '--shared', type: 'boolean', description: 'create reviewable .ae-project project configuration instead of private configuration' },
+    { name: '--trust', type: 'boolean', description: 'approve project trust for the initialized policy and checks in the same step' },
   ] },
   handler: cmdInitRepo,
 });
@@ -1307,213 +1294,6 @@ registerCommand({
 });
 
 registerCommand({
-  name: 'domain',
-  summary: 'observe domains and coordinate accepted work through the existing lifecycle',
-  group: 'engineer loop',
-  sideEffect: 'execute',
-  instrument: argv => !['init', 'bind', 'show'].includes(parseDomainArguments(argv).verb),
-  workspaceJournal: false,
-  capabilities: [],
-  outputModes: ['ledger', 'json'],
-  surfaces: ['cli', 'tui', 'agent'],
-  usage: '<init|bind|show|status|get|plan-new|plan-update|gate|review|verify|compound> --name <name> [--plan <path>]',
-  verbs: [
-    { verb: 'init', summary: 'draft a domain from a named workspace file, spec repository or flags; --accept clones missing repositories and publishes it', sideEffect: 'execute' },
-    { verb: 'bind', summary: 'point a domain repository or source at an existing local checkout', sideEffect: 'mutate' },
-    { verb: 'show', summary: 'observe existing membership without creating execution authority', sideEffect: 'read' },
-    { verb: 'status', summary: 'read current child and joint proof status', sideEffect: 'read' },
-    { verb: 'get', summary: 'read a bounded parent plan through its explicit domain context', sideEffect: 'read' },
-    { verb: 'plan-new', summary: 'accept one parent and reserved per-repository plans', sideEffect: 'mutate' },
-    { verb: 'plan-update', summary: 'apply a revision-bound authored parent decision', sideEffect: 'mutate' },
-    { verb: 'gate', summary: 'publish coordination-only gate authority', sideEffect: 'mutate' },
-    { verb: 'review', summary: 'prepare or assemble existing bound review records', sideEffect: 'mutate' },
-    { verb: 'verify', summary: 'verify current children and the actual revision-set contract', sideEffect: 'execute' },
-    { verb: 'compound', summary: 'record the parent learning decision through passed evidence', sideEffect: 'mutate' },
-  ],
-  args: {
-    positionals: [{ name: 'verb', description: DOMAIN_VERBS.join('|'), required: true }, { name: 'review-verb', description: 'prepare|assemble for review', required: false }],
-    flags: [
-      { name: '--name', type: 'string', valueName: 'name', description: 'existing local domain name', required: true, tui: 'prompt' },
-      { name: '--plan', type: 'string', valueName: 'path', description: 'parent plan in the selected domain store', tui: 'prompt' },
-      { name: '--file', type: 'string', valueName: 'path', description: 'authored JSON decision, review input or selected review source', repeatable: true, tui: 'prompt' },
-      { name: '--base', type: 'string', valueName: 'ref', description: 'captured comparison revision', tui: 'prompt' },
-      { name: '--phase', type: 'string', valueName: 'name', description: 'implement|verify coordination gate', tui: 'prompt' },
-      { name: '--enforcement', type: 'string', valueName: 'mode', description: 'observe|warn|enforce', tui: 'prompt' },
-      { name: '--domain', type: 'string', valueName: 'kind', description: 'code|document review criteria', tui: 'prompt' },
-      { name: '--reviewer', type: 'string', valueName: 'id', description: 'additional review perspective', repeatable: true, tui: 'prompt' },
-      { name: '--max-bytes', type: 'string', valueName: 'bytes', description: 'bounded review excerpt budget', tui: 'prompt' },
-      { name: '--offset', type: 'string', valueName: 'line', description: 'first parent-plan line to read', tui: 'prompt' },
-      { name: '--lines', type: 'string', valueName: 'count', description: 'bounded parent-plan line count', tui: 'prompt' },
-      { name: '--packet', type: 'string', valueName: 'id', description: 'prepared review packet identity', tui: 'prompt' },
-      { name: '--learning-decision', type: 'string', valueName: 'path', description: 'verified learning or no-learning JSON decision file, or - for stdin (a decision with evidence_quote must come on stdin)', tui: 'prompt' },
-      { name: '--validate-completion', type: 'boolean', description: 'validate the current bound parent completion receipt', appliesToVerbs: ['status'], tui: 'cli-only' },
-      { name: '--from-workspace', type: 'string', valueName: 'path', description: 'VS Code .code-workspace file whose folders become domain repositories', appliesToVerbs: ['init'], tui: 'prompt' },
-      { name: '--from-spec', type: 'string', valueName: 'path', description: 'local spec repository checkout that lists the domain repositories', appliesToVerbs: ['init'], tui: 'prompt' },
-      { name: '--repo', type: 'string', valueName: 'id=path-or-url', description: 'repository to add (init) or rebind (bind)', repeatable: true, appliesToVerbs: ['init', 'bind'], tui: 'prompt' },
-      { name: '--asset', type: 'string', valueName: 'id=repo,repo', description: 'group repositories into an asset', repeatable: true, appliesToVerbs: ['init'], tui: 'prompt' },
-      { name: '--source', type: 'string', valueName: 'id=path', description: 'rebind a spec source to a local checkout', repeatable: true, appliesToVerbs: ['bind'], tui: 'prompt' },
-      { name: '--clone-root', type: 'string', valueName: 'path', description: 'directory that receives clones of repositories not yet checked out', appliesToVerbs: ['init'], tui: 'prompt' },
-      { name: '--accept', type: 'boolean', description: 'clone missing repositories and publish the reviewed draft', appliesToVerbs: ['init'], tui: 'cli-only' },
-    ],
-  },
-  handler: cmdDomain,
-  resultOf: domainResultOf,
-  exitOf: result => result.exitCode,
-});
-
-registerCommand({
-  name: 'experiment',
-  summary: 'reserve, measure and retain a bounded accepted numerical experiment',
-  group: 'engineer loop',
-  sideEffect: 'execute',
-  instrument: argv => parseExperimentArguments(argv).verb !== 'status',
-  workspaceJournal: false,
-  capabilities: [],
-  outputModes: ['json'],
-  surfaces: ['cli', 'tui', 'agent'],
-  usage: '<begin|evaluate|resolve|status> [--plan <path>]',
-  verbs: [
-    { verb: 'begin', summary: 'reserve a charged baseline, candidate or repair pair', sideEffect: 'mutate' },
-    { verb: 'evaluate', summary: 'execute one reserved pair once through trusted isolated checks', sideEffect: 'execute' },
-    { verb: 'resolve', summary: 'keep, discard or cancel the observed candidate', sideEffect: 'mutate' },
-    { verb: 'status', summary: 'read setup or current durable experiment state', sideEffect: 'read' },
-  ],
-  args: {
-    positionals: [{ name: 'verb', description: EXPERIMENT_VERBS.join('|'), required: true }],
-    flags: [
-      { name: '--plan', type: 'string', valueName: 'path', description: 'accepted full experiment plan', tui: 'prompt' },
-      { name: '--file', type: 'string', valueName: 'path', description: 'revision-bound authored reservation or resolution', tui: 'prompt' },
-      { name: '--attempt', type: 'string', valueName: 'uuid', description: 'durably reserved invocation identity', tui: 'prompt' },
-    ],
-  },
-  handler: cmdExperiment,
-  resultOf: experimentResultOf,
-  exitOf: result => result.exitCode,
-});
-
-registerCommand({
-  name: 'diagrams',
-  summary: 'render source-bound diagrams using bundled offline engines',
-  group: 'engineer loop',
-  sideEffect: 'mutate',
-  instrument: false,
-  workspaceJournal: false,
-  capabilities: [],
-  outputModes: ['ledger', 'json'],
-  surfaces: ['cli', 'tui', 'agent'],
-  usage: '<render|graph|flow|status> [--file <path>] [--sources <paths>] [--renderer <pele|d2>] [--layout <tala|elk|dagre>] [--png] [--scale <1-4>] [--root <path>] [--operation <deps|dependents>] [--flow <id>] [--receipt <path>] [--depth <n>] [--limit <n>] [--max-nodes <n>] [--timeout <ms>] [--dry-run]',
-  verbs: [
-    { verb: 'render', summary: 'render an authored Mermaid or D2 source with explicit evidence' },
-    { verb: 'graph', summary: 'render a bounded current-worktree module-import view' },
-    { verb: 'flow', summary: 'render a saved committed-default-branch statechart' },
-    { verb: 'status', summary: 'inspect source freshness and retained artifact integrity', sideEffect: 'read' },
-  ],
-  args: {
-    positionals: [{ name: 'verb', description: DIAGRAM_VERBS.join('|'), required: true }],
-    flags: [
-      { name: '--file', type: 'string', valueName: 'path', description: 'workspace-relative diagram source', tui: 'prompt', verbs: ['render'] },
-      { name: '--sources', type: 'string', valueName: 'paths', description: 'comma-separated source files or watched directories', tui: 'prompt', verbs: ['render'] },
-      { name: '--renderer', type: 'string', valueName: 'pele|d2', description: 'bundled backend matching the source syntax', tui: 'prompt', verbs: ['render'] },
-      { name: '--layout', type: 'string', valueName: 'tala|elk|dagre', description: 'D2 layout; default tala', tui: 'prompt', verbs: ['render'] },
-      { name: '--root', type: 'string', valueName: 'path', description: 'tracked source file for the import view', tui: 'prompt', verbs: ['graph'] },
-      { name: '--operation', type: 'string', valueName: 'deps|dependents', description: 'import neighbors; default deps', tui: 'prompt', verbs: ['graph'] },
-      { name: '--flow', type: 'string', valueName: 'id', description: 'existing saved application flow ID', tui: 'prompt', verbs: ['flow'] },
-      { name: '--receipt', type: 'string', valueName: 'path', description: 'returned receipt path for freshness inspection', tui: 'prompt', verbs: ['status'] },
-      { name: '--depth', type: 'number', valueName: 'n', description: 'graph depth 1 to 32; default 2', tui: 'prompt', verbs: ['graph'] },
-      { name: '--limit', type: 'number', valueName: 'n', description: 'graph/flow edge limit 1 to 200; default 50', tui: 'prompt', verbs: ['graph', 'flow'] },
-      { name: '--max-nodes', type: 'number', valueName: 'n', description: 'view nodes 1 to 200; default 50', tui: 'prompt', verbs: ['graph', 'flow'] },
-      { name: '--timeout', type: 'number', valueName: 'ms', description: 'worker deadline 1 to 30000 ms; default 10000', tui: 'prompt', verbs: ['render', 'graph', 'flow'] },
-      { name: '--png', type: 'boolean', description: 'also write diagram.png beside the SVG', tui: 'cli-only', verbs: ['render', 'graph', 'flow'] },
-      { name: '--scale', type: 'number', valueName: '1-4', description: 'PNG pixel scale; default 2; requires --png', tui: 'prompt', verbs: ['render', 'graph', 'flow'] },
-    ],
-  },
-  handler: cmdDiagrams,
-  resultOf: diagramsResultOf,
-  exitOf: result => result.exitCode,
-});
-
-registerCommand({
-  name: 'flows',
-  summary: 'prepare, publish and inspect shared descriptive application flow models',
-  group: 'engineer loop',
-  sideEffect: 'mutate',
-  instrument: false,
-  workspaceJournal: false,
-  capabilities: [],
-  outputModes: ['ledger', 'json'],
-  surfaces: ['cli', 'tui', 'agent'],
-  usage: '<prepare|publish|status|show> [--file <path>] [--dry-run]',
-  verbs: [
-    { verb: 'prepare', summary: 'capture committed default-branch source bindings', sideEffect: 'read' },
-    { verb: 'publish', summary: 'publish an immutable authored statechart generation' },
-    { verb: 'status', summary: 'inspect observed default-branch applicability', sideEffect: 'read' },
-    { verb: 'show', summary: 'read the validated current generation', sideEffect: 'read' },
-  ],
-  args: {
-    positionals: [{ name: 'verb', description: FLOW_VERBS.join('|'), required: true }],
-    flags: [{ name: '--file', type: 'string', valueName: 'path', description: 'workspace-relative preparation scope or authored publication JSON', tui: 'prompt' }],
-  },
-  handler: cmdFlows,
-  resultOf: flowsResultOf,
-  exitOf: result => result.exitCode,
-});
-
-registerCommand({
-  name: 'specs',
-  summary: 'index, search and read a domain\'s spec sources by section',
-  group: 'engineer loop',
-  sideEffect: 'mutate',
-  instrument: false,
-  workspaceJournal: false,
-  capabilities: [],
-  outputModes: ['ledger', 'json'],
-  surfaces: ['cli', 'tui', 'agent'],
-  usage: '<index|status|search|get> --name <name> [query] [--scope <scope>] [--ref <ref>]',
-  verbs: [
-    { verb: 'index', summary: 'split the domain spec sources into hashed sections' },
-    { verb: 'status', summary: 'compare the index with the bound spec checkouts', sideEffect: 'read' },
-    { verb: 'search', summary: 'rank indexed sections for a query', sideEffect: 'read', positionals: ['query'] },
-    { verb: 'get', summary: 'read one section by reference, refusing changed bytes', sideEffect: 'read' },
-  ],
-  args: {
-    positionals: [{ name: 'verb', description: SPEC_VERBS.join('|'), required: true }, { name: 'query', description: 'search words', required: false }],
-    flags: [
-      { name: '--name', type: 'string', valueName: 'name', description: 'existing local domain name', required: true, tui: 'prompt' },
-      { name: '--scope', type: 'string', valueName: 'scope', description: 'domain, asset/<id> or component/<id> for search', verbs: ['search'], tui: 'prompt' },
-      { name: '--limit', type: 'string', valueName: 'n', description: 'search results, 1 to 50 (default 10)', verbs: ['search'], tui: 'prompt' },
-      { name: '--ref', type: 'string', valueName: 'ref', description: 'section reference spec:<source>/<path>#<section>@sha256:<hash>', required: true, verbs: ['get'], tui: 'prompt' },
-    ],
-  },
-  handler: cmdSpecs,
-  resultOf: specsResultOf,
-  exitOf: result => result.exitCode,
-});
-
-registerCommand({
-  name: 'performance',
-  summary: 'analyze journey goals, architecture flows and source dependencies',
-  group: 'engineer loop',
-  sideEffect: 'mutate',
-  instrument: false,
-  workspaceJournal: false,
-  capabilities: [],
-  outputModes: ['ledger', 'json'],
-  surfaces: ['cli', 'tui', 'agent'],
-  usage: 'analyze [--file <path>] [--domain <name>] [--dry-run]',
-  verbs: [{ verb: 'analyze', summary: 'publish linked performance views from bounded current evidence' }],
-  args: {
-    positionals: [{ name: 'verb', description: PERFORMANCE_VERBS.join('|'), required: true }],
-    flags: [
-      { name: '--file', type: 'string', valueName: 'path', description: 'workspace-relative profile (default .github/harness/performance.json)', tui: 'prompt' },
-      { name: '--domain', type: 'string', valueName: 'name', description: 'existing version-2 domain membership', tui: 'prompt' },
-    ],
-  },
-  handler: cmdPerformance,
-  resultOf: performanceResultOf,
-  exitOf: result => result.exitCode,
-});
-
-registerCommand({
   name: 'inventory',
   summary: 'read or refresh an optional sourced local IDE snapshot',
   group: 'engineer loop',
@@ -1609,19 +1389,6 @@ registerCommand({
 });
 
 registerCommand({
-  name: 'tui',
-    surfaces: ['cli', 'agent'],
-  summary: 'open the session ledger — a scrolling transcript that dispatches through this same registry',
-  group: 'engineer loop',
-    sideEffect: 'execute',
-  capabilities: [],
-  outputModes: ['ledger'],
-  usage: '',
-  args: { positionals: [], flags: [] },
-    handler: async (argv, ctx) => (await import('./tui-cmd.mjs')).cmdTui(argv, ctx),
-  });
-
-registerCommand({
   name: 'resources',
   summary: 'validate, scaffold, propose, and manage skills, agents, instructions and bundles',
   group: 'setup',
@@ -1671,37 +1438,6 @@ registerCommand({
 });
 
 registerCommand({
-  name: 'agent',
-  summary: 'run a task headlessly — orient, ask a model what to do, do it under controls, journal every turn',
-  group: 'engineer loop',
-    sideEffect: 'execute',
-  capabilities: [],
-  outputModes: ['ledger', 'json'],
-  usage: '<task...> [--profile <name>] [--verify-cmd <argv>] [--agent <persona>] [--provider <id>] [--model <id>] [--max-turns <n>] [--max-seconds <s>] [--tool-timeout <s>] [--dry-run]',
-  args: {
-    positionals: [{ name: 'task...', description: 'what to do, in words', required: true, default: null }],
-    flags: [
-      { name: '--profile', type: 'string', valueName: 'name', description: `deliver | autonomous | bench | benchmark (default ${DEFAULT_PROFILE_ID})`, required: false, default: DEFAULT_PROFILE_ID, tui: 'prompt' },
-      { name: '--verify-cmd', type: 'string', valueName: 'argv', description: 'task verifier argv for autonomous success (e.g. "node ./verify.mjs"); green is terminal success', required: false, default: null, tui: 'prompt', valueIsLiteral: true },
-      { name: '--retention-policy', type: 'string', valueName: 'legacy|structured', description: 'opt into task handoff and source references during compaction', required: false, default: 'legacy', tui: 'cli-only' },
-      { name: '--context-policy', type: 'string', valueName: 'legacy|selective|subsystem', description: 'opt into current source evidence for each model request', required: false, default: 'legacy', tui: 'cli-only' },
-      { name: '--file', type: 'string', valueName: 'path', description: 'task file seed for context selection; repeat for more files', required: false, default: null, tui: 'cli-only' },
-      { name: '--agent', type: 'string', valueName: 'persona', description: `which hydrated persona to run as (default ${DEFAULT_PERSONA})`, required: false, default: DEFAULT_PERSONA, tui: 'prompt' },
-      { name: '--provider', type: 'string', valueName: 'id', description: `which provider answers the model call: ${Object.keys(PROVIDERS).join('|')} (default ${DEFAULT_PROVIDER})`, required: false, default: DEFAULT_PROVIDER, tui: 'prompt' },
-      { name: '--model', type: 'string', valueName: 'id', description: "the model to call; the provider's default when omitted", required: false, default: null, tui: 'prompt' },
-      { name: '--max-turns', type: 'number', valueName: 'n', description: `stop after this many turns (default ${DEFAULT_MAX_TURNS})`, required: false, default: DEFAULT_MAX_TURNS, tui: 'prompt' },
-      { name: '--max-seconds', type: 'number', valueName: 's', description: `stop after this much wall clock (default ${DEFAULT_MAX_SECONDS})`, required: false, default: DEFAULT_MAX_SECONDS, tui: 'prompt' },
-      { name: '--tool-timeout', type: 'number', valueName: 's', description: "ceiling on one tool's runtime in seconds; the model may ask for less, never more", required: false, default: null, tui: 'prompt' },
-    ],
-  },
-    requireArgs: agentRequireArgs,
-  handler: cmdAgent,
-  resultOf: agentResultOf,
-    journalArgv: agentJournalArgv,
-    exitOf: agentExitFor,
-});
-
-registerCommand({
   name: 'run',
   summary: 'list, inspect, or judge the resumability of past harness runs',
   group: 'engineer loop',
@@ -1739,35 +1475,60 @@ registerCommand({
 });
 
 registerCommand({
-  name: 'model',
-  summary: 'choose the provider and model that answer',
-  group: 'engineer loop',
-    tuiPicker: 'model',
-  // `set`/`clear` write config; a bare `model` reads, which is the common call.
-  sideEffect: 'mutate',
+  name: 'api',
+  bareSideEffect: 'read',
+  summary: 'configure, manage credentials, and call authenticated internal or external APIs',
+  group: 'workspace',
+  sideEffect: 'execute',
+  instrument: false,
   capabilities: [],
   outputModes: ['ledger', 'json'],
-  usage: '[show|set|clear|refresh] [provider] [model] [--scope <scope>]',
+  surfaces: ['cli', 'tui', 'agent'],
+  usage: '<list|show|register|remove|secret|call|save> [name] [target]',
   verbs: [
-    { verb: 'show', summary: 'the active provider and model, and every provider you can reach', sideEffect: 'read' },
-    { verb: 'set', summary: 'make a provider (and optionally a model) the default', positionals: ['provider', 'model'] },
-    { verb: 'clear', summary: 'forget the choice and fall back to the built-in default' },
-        { verb: 'refresh', summary: 'ask a provider which models it actually serves, and remember the answer', positionals: ['provider'] },
+    { verb: 'list', summary: 'list configured API connections (no secrets)', sideEffect: 'read' },
+    { verb: 'show', summary: 'inspect one connection profile and credential availability', sideEffect: 'read' },
+    { verb: 'register', summary: 'register or update an API connection profile in Blink and local store', sideEffect: 'mutate' },
+    { verb: 'remove', summary: 'remove a connection profile and retire its Blink page', sideEffect: 'mutate' },
+    { verb: 'secret', summary: 'set (stdin only), check, or delete a token in the OS secret store', sideEffect: 'mutate' },
+    { verb: 'call', summary: 'execute an authenticated HTTP request using in-memory secret injection', sideEffect: 'execute' },
+    { verb: 'save', summary: 'store sanitized API documentation or response notes in Blink', sideEffect: 'mutate' },
   ],
   args: {
     positionals: [
-      { name: 'verb', description: MODEL_VERBS.join('|'), required: false, default: 'show', choices: MODEL_VERBS },
-            { name: 'provider', description: 'the provider id, for set', required: false, default: null, choices: 'provider' },
-      { name: 'model', description: 'the model id, for set; omit for the provider default', required: false, default: null, choices: 'model' },
+      { name: 'verb', description: API_VERBS.join('|'), required: false, default: 'list' },
+      { name: 'name', description: 'connection name or secret action (set|check|delete)', required: false, default: null },
+      { name: 'target', description: 'endpoint path (call), note slug (save), or connection name (secret)', required: false, default: null },
     ],
     flags: [
-      { name: '--scope', type: 'string', valueName: 'scope', description: `which file remembers the choice, ${SCOPES.join(' or ')}`, required: false, default: null, tui: 'prompt', verbs: ['set', 'clear'], choices: 'scope' },
+      { name: '--scope', type: 'string', valueName: 'user|project', description: 'connection profile scope (default user)', verbs: ['list', 'show', 'register', 'remove', 'secret', 'call', 'save'] },
+      { name: '--url', type: 'string', valueName: 'https-url', description: 'base API URL (never include tokens)', verbs: ['register', 'save'] },
+      { name: '--auth', type: 'string', valueName: 'bearer|basic|header|none', description: 'authentication scheme', verbs: ['register'] },
+      { name: '--credential-ref', type: 'string', valueName: 'ref', description: 'keychain:<name>, env:<VAR>, or op://<vault>/<item>/<field>', verbs: ['register', 'secret'] },
+      { name: '--auth-header', type: 'string', valueName: 'header', description: 'custom auth header name for --auth header', verbs: ['register'] },
+      { name: '--username', type: 'string', valueName: 'user', description: 'username/email for --auth basic', verbs: ['register'] },
+      { name: '--allow-host', type: 'string', valueName: 'host', description: 'allowed target or redirect hostname (repeatable)', verbs: ['register'] },
+      { name: '--allow-method', type: 'string', valueName: 'method', description: 'allowed HTTP method (repeatable; default GET,HEAD)', verbs: ['register'] },
+      { name: '--ca-cert', type: 'string', valueName: 'pem-path', description: 'custom TLS root CA PEM file for internal services', verbs: ['register'] },
+      { name: '--description', type: 'string', valueName: 'text', description: 'human summary of the API connection', verbs: ['register'] },
+      { name: '--endpoint', type: 'string', valueName: 'path', description: 'documented common endpoint (repeatable)', verbs: ['register'] },
+      { name: '--notes', type: 'string', valueName: 'text', description: 'non-secret usage notes', verbs: ['register'] },
+      { name: '--allow-insecure-http', type: 'boolean', description: 'explicit opt-in for local http:// URLs', verbs: ['register'] },
+      { name: '--method', type: 'string', valueName: 'METHOD', description: 'HTTP method for call (default GET)', verbs: ['call'] },
+      { name: '--query', type: 'string', valueName: 'k=v', description: 'query parameter pair (repeatable)', verbs: ['call'] },
+      { name: '--header', type: 'string', valueName: 'Name:Value', description: 'non-secret request header (repeatable)', verbs: ['register', 'call'] },
+      { name: '--body', type: 'string', valueName: 'payload', description: 'request payload or markdown note body', verbs: ['call', 'save'], valueIsLiteral: true },
+      { name: '--file', type: 'string', valueName: '-', description: 'read request payload or note body from stdin (-)', verbs: ['call', 'save'] },
+      { name: '--allow-mutate', type: 'boolean', description: 'explicit confirmation for POST/PUT/PATCH/DELETE calls', verbs: ['call'] },
+      { name: '--max-bytes', type: 'string', valueName: 'bytes', description: 'cap response bytes (default 262144)', verbs: ['call'] },
+      { name: '--timeout', type: 'string', valueName: 'ms', description: 'request timeout in ms (default 15000)', verbs: ['call'] },
+      { name: '--save-note', type: 'string', valueName: 'slug', description: 'persist scrubbed response to Blink under integrations/<name>/<slug>.md', verbs: ['call'] },
+      { name: '--title', type: 'string', valueName: 'text', description: 'note title when saving to Blink', verbs: ['call', 'save'] },
     ],
   },
-  // A bare `ae model` is the picker view, and reading is what it does.
-  bareSideEffect: 'read',
-  handler: cmdModel,
-  resultOf: modelResultOf,
+  handler: cmdApi,
+  resultOf: apiResultOf,
+  exitOf: apiExitFor,
 });
 
 registerCommand({
@@ -1971,12 +1732,12 @@ registerCommand({
     positionals: [],
     flags: [
       { name: '--facts', type: 'boolean', description: 'source-bound product facts, declared graphs and completion records', tui: 'verb', sideEffect: 'read' },
-      { name: '--max-bytes', type: 'number', valueName: 'n', description: 'factual report byte budget 2048–65536', tui: 'cli-only' },
+      { name: '--max-bytes', type: 'number', valueName: 'n', description: 'factual report byte budget 2048–65536', tui: 'cli-only', sideEffect: 'read' },
       { name: '--growth', type: 'boolean', description: 'session-end Adaptive Engineering growth report (learnings, compound, promote)', required: false, default: false, tui: 'verb', sideEffect: 'read' },
       { name: '--plan', type: 'string', valueName: 'path', description: 'optional plan path for growth report context', required: false, default: null, tui: 'prompt', choices: 'plan', sideEffect: 'read' },
       { name: '--sync', type: 'boolean', description: 'merge workspace events into the global store first', required: false, default: false, tui: 'verb' },
       { name: '--global', type: 'boolean', description: 'report across all synced workspaces', required: false, default: false, tui: 'verb', sideEffect: 'read' },
-      { name: '--check', type: 'boolean', description: 'exit non-zero on a budget breach (CI)', required: false, default: false, tui: 'cli-only' },
+      { name: '--check', type: 'boolean', description: 'exit non-zero on a budget breach (CI)', required: false, default: false, tui: 'cli-only', sideEffect: 'read' },
       { name: '--host', type: 'string', valueName: 'name', description: 'host usage log to overlay (default: auto-detect)', required: false, default: null, tui: 'prompt', sideEffect: 'read' },
     ],
   },
@@ -2080,9 +1841,9 @@ registerCommand({
   args: {
     positionals: [],
     flags: [
-      { name: '--status', type: 'boolean', description: 'debt vs threshold, quarantine, promotion candidates (default)', required: false, default: false, tui: 'cli-only' },
+      { name: '--status', type: 'boolean', description: 'debt vs threshold, quarantine, promotion candidates (default)', required: false, default: false, tui: 'cli-only', sideEffect: 'read' },
             { name: '--candidates', type: 'boolean', description: 'persist a frozen work packet; --dry-run previews without publication', required: false, default: false, tui: 'verb', sideEffect: 'mutate' },
-      { name: '--recheck', type: 'boolean', description: 'with --candidates and knowledge recheck suggest|on: add stale exposed learnings, recurring failure and finding clusters, and broken references as evidence', required: false, default: false, tui: 'cli-only' },
+      { name: '--recheck', type: 'boolean', description: 'with --candidates and knowledge recheck suggest|on: add stale exposed learnings, recurring failure and finding clusters, and broken references as evidence', required: false, default: false, tui: 'cli-only', sideEffect: 'read' },
       {
         name: '--apply',
         type: 'boolean',

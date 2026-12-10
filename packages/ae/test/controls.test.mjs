@@ -12,6 +12,7 @@ import {
   resolveNetworkControl,
 } from '../lib/controls.mjs';
 import { setConfigValue } from '../lib/config.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -49,6 +50,7 @@ test('network deny is enforced where a working primitive exists', () => {
     const control = resolveNetworkControl({ policy: 'deny', platform, spawn: spawnOk, cache: freshCache() });
     assert.equal(control.realized, 'enforced', `${platform} has a primitive`);
     assert.ok(control.wrapper.length > 0, 'an enforced control must actually wrap the child');
+    assert.equal(control.wrapper.at(-1), '--', `${platform} wrapper must terminate options with --`);
   }
 });
 
@@ -105,7 +107,7 @@ test('the audit records what each control achieved, and the operator’s argv ra
     encoding: 'utf8',
   });
 
-  const [event] = fs.readFileSync(path.join(s.workspace, '.harness', 'events.jsonl'), 'utf8')
+  const [event] = fs.readFileSync(eventPath(s.workspace), 'utf8')
     .split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'exec');
 
   assert.deepEqual(event.exec.argv, [process.execPath, '-e', '0'],
@@ -161,8 +163,8 @@ test('a degraded control is printed, not buried in the JSON', () => {
 test('exec.network is restrictive — a project may cut the network off and never restore it', () => {
   const s = scopes();
   setConfigValue({ scope: 'user', key: 'exec.network', value: 'deny', ...s });
-  fs.mkdirSync(path.join(s.workspace, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(s.workspace, '.github', 'harness', 'config.yaml'), 'version: 1\nexec.network: allow\n');
+  fs.mkdirSync(path.join(s.workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(s.workspace, '.ae-project', 'config.yaml'), 'version: 1\nexec.network: allow\n');
   const res = spawnSync(
     process.execPath,
     [binPath, 'config', 'get', 'exec.network', '--json', '--workspace', s.workspace, '--copilot-home', s.copilotHome, '--no-events'],

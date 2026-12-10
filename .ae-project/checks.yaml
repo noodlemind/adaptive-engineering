@@ -1,0 +1,67 @@
+version: 1
+checks:
+  harness-tests:
+    command: ["npm", "--prefix", "packages/ae", "test", "--", "--test-concurrency=2"]
+    timeout_seconds: 1800
+  prompt-contracts:
+    command: ["node", "--test", "packages/ae/test/prompt-library-contracts.test.mjs"]
+    timeout_seconds: 120
+  verify-intent-lock:
+    artifacts: ["intent-lock/drive.json"]
+    command: ["node", ".cursor/skills/verify-harness/scripts/prove-intent-lock.mjs"]
+    timeout_seconds: 120
+    proof: behavior
+  verify-prepare:
+    artifacts: ["prepare/drive.json"]
+    command: ["node", ".cursor/skills/verify-harness/scripts/prove-prepare.mjs"]
+    timeout_seconds: 120
+    proof: behavior
+  verify-issue-worktree:
+    artifacts: ["issue-worktree/drive.json"]
+    command: ["node", ".cursor/skills/verify-harness/scripts/prove-issue-worktree.mjs"]
+    timeout_seconds: 120
+    proof: behavior
+  verify-installed-release:
+    artifacts: ["installed-release.json"]
+    command: ["node", ".cursor/skills/verify-harness/scripts/prove-installed-release.mjs"]
+    timeout_seconds: 300
+    proof: behavior
+  structural-package-tests:
+    command: ["node", "--test", "packages/ae/test/release-version.test.mjs", "packages/ae/test/package-standalone.test.mjs"]
+    timeout_seconds: 180
+    proof: behavior
+  verify-structural-context:
+    artifacts: ["structural-context/drive.json"]
+    command: ["node", ".cursor/skills/verify-harness/scripts/prove-structural-context.mjs"]
+    timeout_seconds: 120
+    proof: behavior
+  adaptive-verification-tests:
+    command: ["node", "--test", "packages/ae/test/check-artifacts.test.mjs", "packages/ae/test/verification-location.test.mjs", "packages/ae/test/verification-recipes.test.mjs", "packages/ae/test/cli-evidence-verify.test.mjs"]
+    timeout_seconds: 300
+    proof: behavior
+  adaptive-intent-tests:
+    command: ["node", "--test", "packages/ae/test/adaptive-intent.test.mjs", "packages/ae/test/issue-intake.test.mjs", "packages/ae/test/plan-operations.test.mjs", "packages/ae/test/orient-read-slice.test.mjs"]
+    timeout_seconds: 300
+    proof: behavior
+  adaptive-worklist-tests:
+    command: ["node", "--test", "packages/ae/test/scoped-todo.test.mjs", "packages/ae/test/todo-command.test.mjs", "packages/ae/test/plan-operations.test.mjs", "packages/ae/test/hook-runtime.test.mjs"]
+    timeout_seconds: 300
+    proof: behavior
+  adaptive-caffeinated-tests:
+    command: ["node", "--test", "packages/ae/test/caffeinated.test.mjs", "packages/ae/test/plan-operations.test.mjs", "packages/ae/test/hook-runtime.test.mjs", "packages/ae/test/get-command.test.mjs"]
+    timeout_seconds: 300
+    proof: behavior
+  adaptive-diagnostics-tests:
+    command: ["node", "--test", "packages/ae/test/inventory.test.mjs", "packages/ae/test/inventory-editors.test.mjs", "packages/ae/test/inventory-jar.test.mjs", "packages/ae/test/diagnostic-commands.test.mjs", "packages/ae/test/redact.test.mjs", "packages/ae/test/registry.test.mjs", "packages/ae/test/flag-value-guards.test.mjs"]
+    timeout_seconds: 180
+    proof: behavior
+  verify-workflow-invariants:
+    command: ["node", ".cursor/skills/verify-harness/scripts/prove-workflow-invariants.mjs"]
+    artifacts: ["workflow-invariants/drive.json"]
+    timeout_seconds: 180
+    proof: behavior
+  verify-workflow-invariants-negative:
+    command: ["node", ".cursor/skills/verify-harness/scripts/prove-workflow-invariants.mjs", "--negative-control"]
+    artifacts: ["workflow-invariants-negative/drive.json"]
+    timeout_seconds: 180
+    proof: behavior

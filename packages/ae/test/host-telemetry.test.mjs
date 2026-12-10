@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { eventPath } from '../lib/events.mjs';
 import { collectHostUsage, mergeHostUsage } from '../lib/host-telemetry/index.mjs';
 import { collectSessionState } from '../lib/host-telemetry/session-state.mjs';
 import { buildReport, renderReport } from '../lib/report.mjs';
@@ -960,9 +961,10 @@ test('mergeHostUsage overrides estimates for sessions with real usage', () => {
 
 test('report reflects host-real usage over estimates end-to-end', () => {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-hostrep-'));
-  fs.mkdirSync(path.join(ws, '.harness'), { recursive: true });
+  const eventsFile = eventPath(ws);
+  fs.mkdirSync(path.dirname(eventsFile), { recursive: true });
   fs.writeFileSync(
-    path.join(ws, '.harness', 'events.jsonl'),
+    eventsFile,
     `${JSON.stringify({ version: 2, id: 'e1', type: 'orient', session: 's1', ts: '2026-01-01T00:00:00Z', usage: { 'gen_ai.usage.input_tokens': 1, 'gen_ai.usage.output_tokens': 40, 'gen_ai.usage.total_tokens': 41 } })}\n`
   );
   const log = path.join(ws, 'host.jsonl');
@@ -1011,6 +1013,40 @@ test('session metrics count real harness CLI invocations and expose zero-engagem
     assert.deepEqual(heavy.harnessCliCommands, { orient: 2, gate: 1 });
     const silent = events.find((e) => e.session === 'cli-silent').metrics;
     assert.equal(silent.harnessCliCalls, 0, 'an agent session that never ran the CLI reports zero');
+  } finally {
+    process.env.HARNESS_VSCODE_USAGE_LOG = prev;
+  }
+});
+
+test('session-state metrics do not fabricate 0 cacheReadRatio, 1970 wallMs, or prototype-polluted harnessCliCommands', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-sstate-guards-'));
+  const ws = temporaryWorkspace('harness-sstate-ws-');
+  writeSessionStore(home, [
+    {
+      id: 'partial-nulls',
+      ts: '2026-08-03T10:00:00Z',
+      gitRoot: ws,
+      modelMetrics: {
+        'gpt-5.4': {
+          requests: { count: 1, cost: 0 },
+          usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: null },
+        },
+      },
+      harnessCommands: [
+        'ae constructor --help',
+        'ae toString --help',
+        'ae orient --json',
+      ],
+    },
+  ]);
+  const prev = process.env.HARNESS_VSCODE_USAGE_LOG;
+  process.env.HARNESS_VSCODE_USAGE_LOG = path.join(os.tmpdir(), 'nope.jsonl');
+  try {
+    const events = collectHostUsage({ workspace: ws, host: 'vscode', copilotHome: home });
+    const metrics = events[0].metrics;
+    assert.equal(metrics.cacheReadRatio, null, 'missing cacheReadTokens must yield null ratio, not 0');
+    assert.equal(metrics.wallMs, null, 'missing sessionStartTime must yield null wallMs, not ~56 years');
+    assert.deepEqual(metrics.harnessCliCommands, { orient: 1 });
   } finally {
     process.env.HARNESS_VSCODE_USAGE_LOG = prev;
   }

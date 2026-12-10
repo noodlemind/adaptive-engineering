@@ -1,4 +1,4 @@
-import { planRecordRoot } from './domain-context.mjs';
+import { planRecordRoot } from './plan-authority.mjs';
 import { assertNoSymlinkAncestors, readFileNoFollow } from './fs-safe.mjs';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -12,11 +12,11 @@ import { resolveCopilotHome } from './paths.mjs';
 import { isProjectTrusted } from './trust.mjs';
 import { createRedactor, redactionMarker } from './redact.mjs';
 import { artifactPathsProblem, allocateCheckArtifacts, captureCheckArtifacts, discardCheckArtifacts } from './check-artifacts.mjs';
-import { isExperimentCheck, consumeExperimentInvocation } from './experiment-contract.mjs';
+import { checkoutRuntimeDir } from './project-layout.mjs';
 
 import { projectAuthorityFile } from './project-authority.mjs';
 
-export const CHECKS_REL = '.github/harness/checks.yaml';
+export const CHECKS_REL = '.ae-project/checks.yaml';
 
 /** The complete schema a check entry accepts. Anything else is ignored. */
 export const CHECK_TIMEOUT_DEFAULT_SECONDS = 600;
@@ -121,24 +121,11 @@ function observeCheckOutput(onChunk, redactText, overlap) {
   };
 }
 
-export async function runNamedCheck(workspace, name, config, { signal, onStdout, onStderr, copilotHome = null, events = null, recordRoot = workspace, controllerEnv = null, controllerPlan = null, controllerWorkspace = workspace, home: harnessHome, experimentInvocation = null } = {}) {
+export async function runNamedCheck(workspace, name, config, { signal, onStdout, onStderr, copilotHome = null, events = null, recordRoot = workspace, home: harnessHome } = {}) {
   const proof = declaredProof(config);
-  let extraEnv = {};
-  if (controllerEnv) {
-    const authorized = controllerPlan && planRecordRoot(controllerWorkspace, controllerPlan);
-    const manifest = controllerEnv.HARNESS_DOMAIN_REVISION_MANIFEST;
-    const rel = typeof manifest === 'string' ? path.relative(recordRoot, manifest).replace(/\\/g, '/') : '..';
-    if (authorized !== path.resolve(recordRoot) || Object.keys(controllerEnv).length !== 1 || !path.isAbsolute(manifest || '') || !rel.startsWith('.harness/domain/') || !assertNoSymlinkAncestors(recordRoot, rel) || readFileNoFollow(manifest, { root: recordRoot, maxBytes: 1024 * 1024 }) === null) return { id: name, status: 'unavailable', message: 'Joint check manifest lacks controller authority or is unsafe' };
-    extraEnv = { HARNESS_DOMAIN_REVISION_MANIFEST: manifest };
-  }
   const finish = (result) => (proof == null ? result : { ...result, proof });
   const invalid = validateCommand(name, config);
   if (invalid) return finish(resultCheck(name, 'unavailable', invalid));
-  let experiment = null;
-  if (isExperimentCheck(config) || experimentInvocation) {
-    try { experiment = consumeExperimentInvocation(experimentInvocation, { workspace, name, config, recordRoot }); }
-    catch (error) { return finish(resultCheck(name, 'unavailable', error.message)); }
-  }
 
   const timeoutSeconds = config.timeout_seconds ?? CHECK_TIMEOUT_DEFAULT_SECONDS;
 
@@ -164,29 +151,24 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
   const stdout = observeCheckOutput(onStdout, redactText, overlap);
   const stderr = observeCheckOutput(onStderr, redactText, overlap);
   let artifactRoot = null;
-  try { if (config.artifacts) artifactRoot = allocateCheckArtifacts(recordRoot, name); }
+  try { if (config.artifacts) artifactRoot = allocateCheckArtifacts(recordRoot, name, { home: harnessHome }); }
   catch (error) { return finish(resultCheck(name, 'unavailable', error.message)); }
-  let isolated = null;
-  if (experiment) {
-    try { isolated = experiment.prepare({ artifactRoot: path.join(recordRoot, artifactRoot) }); }
-    catch (error) { if (artifactRoot) discardCheckArtifacts(recordRoot, artifactRoot); return finish(resultCheck(name, 'unavailable', error.message)); }
-  }
   // A named check is a new run, not a worker of an enclosing node:test process.
   // Inheriting this private marker makes `node --test` skip its assertions.
-  const checkEnv = isolated ? { ...isolated.env } : { ...(envReport ? envReport.env : process.env), ...(artifactRoot ? { HARNESS_CHECK_ARTIFACT_DIR: path.join(recordRoot, artifactRoot) } : {}), ...extraEnv };
+  const artifactDir = artifactRoot ? path.join(checkoutRuntimeDir(recordRoot, { home: harnessHome }), artifactRoot) : null;
+  const checkEnv = { ...(envReport ? envReport.env : process.env), ...(artifactDir ? { HARNESS_CHECK_ARTIFACT_DIR: artifactDir } : {}) };
   delete checkEnv.NODE_TEST_CONTEXT;
   const execution = await runProcess({
-    argv: isolated?.argv || [...networkWrapper, ...config.command],
+    argv: [...networkWrapper, ...config.command],
     cwd: workspace,
     env: checkEnv,
-    timeoutMs: isolated?.timeoutMs ?? timeoutSeconds * 1000,
+    timeoutMs: timeoutSeconds * 1000,
     signal,
-    ...(process.platform === 'win32' && artifactRoot && !experiment ? { cancellationFile: path.join(recordRoot, artifactRoot, '.harness-cancel.json') } : {}),
+    ...(process.platform === 'win32' && artifactDir ? { cancellationFile: path.join(artifactDir, '.harness-cancel.json') } : {}),
     onStdout: chunk => stdout.push(chunk),
     onStderr: chunk => stderr.push(chunk),
     maxBuffer: CHECK_OUTPUT_MAX_CHARS,
     bufferMode: 'head-tail',
-    ...(experiment ? { onSpawn: experiment.onSpawn } : {}),
   });
 
     const sink = typeof events?.withCommand === 'function' ? events.withCommand('exec') : events;
@@ -201,14 +183,14 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
       argv: config.command,
             cwd: canonicalPath(workspace),
       timeoutSeconds,
-      env: isolated ? { sanitized: true, allowed: Object.keys(isolated.env), droppedCount: Object.keys(process.env).filter(key => !Object.hasOwn(isolated.env, key)).length } : envReport
+      env: envReport
         ? { allowed: envReport.allowed, droppedCount: envReport.dropped.length, refused: envReport.refused }
         : { inherited: true },
       signal: execution.signalName,
       truncated: execution.truncated,
       outputTruncation: execution.outputTruncation,
-      controls: isolated ? [{ id: 'fixed-evaluator-isolation', declared: 'read-only/no-network', realized: 'read-only/no-network' }] : controls,
-      degraded: isolated ? [] : degraded.map((c) => ({ id: c.id, declared: c.declared, realized: c.realized, reason: c.reason })),
+      controls,
+      degraded: degraded.map((c) => ({ id: c.id, declared: c.declared, realized: c.realized, reason: c.reason })),
     },
   });
   const output = {
@@ -217,15 +199,15 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
     truncated: execution.truncated,
     outputTruncation: execution.outputTruncation,
     durationMs: execution.durationMs,
-    ...(experiment || execution.cancellationNotice ? { execution: { status: execution.status, pid: execution.pid, groupId: execution.groupId, groupReaped: execution.groupReaped, provenanceError: execution.provenanceError,
-      ...(execution.cancellationNotice ? { cancellationNotice: execution.cancellationNotice, treeTermination: execution.treeTermination } : {}) } } : {}),
+    ...(execution.cancellationNotice ? { execution: { status: execution.status, pid: execution.pid, groupId: execution.groupId, groupReaped: execution.groupReaped, provenanceError: execution.provenanceError,
+      cancellationNotice: execution.cancellationNotice, treeTermination: execution.treeTermination } } : {}),
     ...(artifactRoot ? { artifactRoot } : {}),
   };
 
   if (artifactRoot) {
-    try { output.artifacts = captureCheckArtifacts(recordRoot, artifactRoot, config.artifacts, redactValue, experiment?.validateRaw); }
+    try { output.artifacts = captureCheckArtifacts(recordRoot, artifactRoot, config.artifacts, redactValue, null, { home: harnessHome }); }
     catch (error) {
-      discardCheckArtifacts(recordRoot, artifactRoot);
+      discardCheckArtifacts(recordRoot, artifactRoot, { home: harnessHome });
       if (execution.status === 'ok') return finish(resultCheck(name, 'failed', error.message, { ...output, exitCode: execution.exitCode }));
       output.artifactError = error.message;
     }
@@ -235,7 +217,7 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
     return finish(resultCheck(name, 'unavailable', 'Cancelled — verification was interrupted', { ...output, cancelled: true }));
   }
   if (execution.status === 'timed-out') {
-    return finish(resultCheck(name, 'timeout', isolated ? `Experiment invocation timed out after ${isolated.timeoutMs}ms within its remaining wall budget` : `Timed out after ${timeoutSeconds}s`, output));
+    return finish(resultCheck(name, 'timeout', `Timed out after ${timeoutSeconds}s`, output));
   }
   if (execution.status === 'failed' && execution.exitCode === null) {
     const detail = execution.signalName ? `Terminated by signal ${execution.signalName}` : 'Named check could not be spawned';

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { runNamedCheck, validateCommand } from '../lib/checks.mjs';
 import { validateCheckArtifacts, allocateCheckArtifacts, captureCheckArtifacts } from '../lib/check-artifacts.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { tempDir } from './helpers/temp.mjs';
 
 function fixture(t) {
@@ -26,9 +27,10 @@ test('check invocations bind distinct JSON artifacts and detect later tampering'
     assert.equal(validateCheckArtifacts(workspace, config, result).pass, true);
   }
   assert.notEqual(first.artifacts[0].path, second.artifacts[0].path);
-  fs.writeFileSync(path.join(workspace, first.artifacts[0].path), '{"result":"forged"}');
+  const rt = checkoutRuntimeDir(workspace);
+  fs.writeFileSync(path.join(rt, first.artifacts[0].path), '{"result":"forged"}');
   assert.equal(validateCheckArtifacts(workspace, config, first).pass, false);
-  fs.rmSync(path.join(workspace, second.artifacts[0].path));
+  fs.rmSync(path.join(rt, second.artifacts[0].path));
   assert.equal(validateCheckArtifacts(workspace, config, second).pass, false);
 });
 
@@ -51,7 +53,7 @@ test('artifact collection rejects non-JSON and oversized output', async t => {
     const command = [process.execPath, '-e', `require('node:fs').writeFileSync(require('node:path').join(process.env.HARNESS_CHECK_ARTIFACT_DIR,'receipt.json'),${value.length > 1024 * 1024 ? "'x'.repeat(1048577)" : JSON.stringify(value)})`];
     const result = await runNamedCheck(workspace, 'proof', { command, artifacts: ['receipt.json'] }, { copilotHome: home });
     assert.equal(result.status, 'failed');
-    assert.equal(fs.existsSync(path.join(workspace, result.artifactRoot)), false);
+    assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(workspace), result.artifactRoot)), false);
   }
 });
 
@@ -68,8 +70,9 @@ test('another check invocation cannot replace the retained directory through a s
   const { workspace, home } = fixture(t), config = { command: [process.execPath, '-e', writer], artifacts: ['receipt.json'] };
   const first = await runNamedCheck(workspace, 'proof', config, { copilotHome: home });
   const second = await runNamedCheck(workspace, 'proof', config, { copilotHome: home });
-  fs.rmSync(path.join(workspace, first.artifactRoot), { recursive: true });
-  fs.symlinkSync(path.join(workspace, second.artifactRoot), path.join(workspace, first.artifactRoot));
+  const rt = checkoutRuntimeDir(workspace);
+  fs.rmSync(path.join(rt, first.artifactRoot), { recursive: true });
+  fs.symlinkSync(path.join(rt, second.artifactRoot), path.join(rt, first.artifactRoot));
   assert.equal(validateCheckArtifacts(workspace, config, first).pass, false);
 });
 
@@ -79,7 +82,7 @@ test('redaction-sensitive artifact filenames are rejected before launch', () => 
 
 test('internal raw validator runs before duplicate fields can disappear during JSON capture', t => {
   const { workspace } = fixture(t); const root = allocateCheckArtifacts(workspace, 'strict');
-  const raw = '{"version":1,"version":2}'; fs.writeFileSync(path.join(workspace, root, 'receipt.json'), raw);
+  const raw = '{"version":1,"version":2}'; fs.writeFileSync(path.join(checkoutRuntimeDir(workspace), root, 'receipt.json'), raw);
   assert.throws(() => captureCheckArtifacts(workspace, root, ['receipt.json'], value => value, (name, bytes) => { assert.equal(name, 'receipt.json'); assert.equal(bytes.toString(), raw); throw new Error('duplicate identity'); }), /duplicate identity/);
-  assert.equal(fs.readFileSync(path.join(workspace, root, 'receipt.json'), 'utf8'), raw);
+  assert.equal(fs.readFileSync(path.join(checkoutRuntimeDir(workspace), root, 'receipt.json'), 'utf8'), raw);
 });

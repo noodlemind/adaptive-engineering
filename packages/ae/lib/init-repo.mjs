@@ -1,19 +1,18 @@
 import fs from 'fs';
 import path from 'path';
-import { ensureHarnessDir } from './session.mjs';
-import { writeHarnessRunner } from './resolve-harness-bin.mjs';
 import { writeCodebaseMap } from './repo-map/index.mjs';
 import { ensureStore, storeDir, readLedger } from './knowledge/store.mjs';
 import { collectEpisodes, consolidateStatus, splitLedger } from './knowledge/consolidate.mjs';
 import { fileURLToPath } from 'node:url';
-import { plansWriteTarget, projectStoreDir } from './project-layout.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, plansWriteTarget, projectStoreDir } from './project-layout.mjs';
 import { harnessGlobalHome } from './paths.mjs';
 import { runMigrateLayout } from './migrate-layout.mjs';
 import { loadConfiguredChecks } from './plan-readiness.mjs';
 import { validateCommand } from './checks.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
-import { resolveProjectAuthority, promoteProjectAuthority, PROJECT_AUTHORITY_FILES, assertExternalStateHome } from './project-authority.mjs';
+import { resolveProjectAuthority, promoteProjectAuthority, PROJECT_AUTHORITY_FILES, SHARED_AUTHORITY_REL, assertExternalStateHome } from './project-authority.mjs';
 import { readFileNoFollow, writeFileContained } from './fs-safe.mjs';
+import { approveProject, trustStatus } from './trust.mjs';
 
 const AGENT_CONTEXT_STUB = `# Agent Context
 
@@ -53,7 +52,7 @@ export function runInitRepo({ workspace, flags, log, copilotHome }) {
   if (flags.shared) stats.promotion = promoteProjectAuthority(workspace, { home: flags.home || harnessGlobalHome(), dryRun: Boolean(flags.dryRun) });
   let authority;
   if (flags.shared && flags.dryRun) {
-    const directory = path.join(workspace, '.github', 'harness');
+    const directory = path.join(workspace, SHARED_AUTHORITY_REL);
     authority = { mode: 'shared', root: workspace, directory, files: Object.fromEntries(PROJECT_AUTHORITY_FILES.map(name => [name, path.join(directory, name)])) };
   } else {
     authority = resolveProjectAuthority(workspace, { home: stateHome, mode: flags.shared ? 'shared' : undefined });
@@ -83,14 +82,14 @@ export function runInitRepo({ workspace, flags, log, copilotHome }) {
     }
   }
   const inventory = PROJECT_AUTHORITY_FILES.filter(name => name !== 'config.yaml' || fs.lstatSync(authority.files[name], { throwIfNoEntry: false }) || stats.promotion?.files.includes(name));
-  stats.authority = { mode: authority.mode, directory: authority.directory, commit: authority.mode === 'shared', files: inventory.map(name => authority.mode === 'shared' ? `.github/harness/${name}` : authority.files[name]) };
+  stats.authority = { mode: authority.mode, directory: authority.directory, commit: authority.mode === 'shared', files: inventory.map(name => authority.mode === 'shared' ? `${SHARED_AUTHORITY_REL}/${name}` : authority.files[name]) };
   log(`${authority.mode} configuration: ${authority.directory}; ${authority.mode === 'shared' ? 'review and commit these project files before locking product work' : 'private to this AE home; no product configuration needs committing'}`);
 
   if (!flags.dryRun) {
-    if (!ensureHarnessDir(workspace, false)) throw Object.assign(new Error('Unsafe or unavailable local runtime state or Git exclude metadata'), { code: 'E_INIT_REPO', exit: 1 });
+    if (!ensureCheckoutRuntimeDir(workspace, { home: stateHome, dryRun: false })) throw Object.assign(new Error('Unsafe or unavailable local runtime state'), { code: 'E_INIT_REPO', exit: 1 });
     fs.mkdirSync(plansDir, { recursive: true });
   } else {
-    ensureHarnessDir(workspace, true);
+    ensureCheckoutRuntimeDir(workspace, { home: stateHome, dryRun: true });
   }
   const gitkeep = path.join(plansDir, '.gitkeep');
   if (!fs.existsSync(gitkeep)) {
@@ -110,19 +109,9 @@ export function runInitRepo({ workspace, flags, log, copilotHome }) {
     log(`skip ${agentRel} (exists)`);
   }
 
-  stats.ignoreMetadata = 'Git-local excludes for .harness/; non-Git workspaces use .harness/.gitignore';
-  log('ensured private .harness/ runtime state');
-
-  const runner = writeHarnessRunner(workspace, flags.dryRun);
-  if (runner.created) {
-    stats.created.push('.harness/run.mjs');
-    log('created .harness/run.mjs (local harness runner)');
-  } else if (runner.updated) {
-    stats.created.push('.harness/run.mjs');
-    log('updated .harness/run.mjs (refreshed stale runner)');
-  } else {
-    log('skip .harness/run.mjs (exists)');
-  }
+  stats.runtimeDir = checkoutRuntimeDir(workspace, { home: stateHome });
+  stats.ignoreMetadata = 'External checkout runtime state under AE home (no .harness/ created in workspace)';
+  log(`ensured external runtime state: ${stats.runtimeDir}`);
 
   for (const [name, content] of [
     ['checks.yaml', CHECKS_STUB],
@@ -133,7 +122,7 @@ export function runInitRepo({ workspace, flags, log, copilotHome }) {
       if (!flags.dryRun) {
         if (!writeFileContained(authority.root, path.relative(authority.root, configPath), content, { exclusive: true })) throw Object.assign(new Error(`Could not create project configuration: ${configPath}`), { code: 'E_INIT_REPO', exit: 1 });
       }
-      stats.created.push(authority.mode === 'shared' ? `.github/harness/${name}` : configPath);
+      stats.created.push(authority.mode === 'shared' ? `${SHARED_AUTHORITY_REL}/${name}` : configPath);
       log(`created ${configPath}`);
     }
   }
@@ -145,14 +134,14 @@ export function runInitRepo({ workspace, flags, log, copilotHome }) {
       if (!flags.dryRun) {
         if (!writeFileContained(authority.root, path.relative(authority.root, routingPath), fs.readFileSync(seed), { exclusive: true })) throw Object.assign(new Error(`Could not create project routing: ${routingPath}`), { code: 'E_INIT_REPO', exit: 1 });
       }
-      stats.created.push(authority.mode === 'shared' ? '.github/harness/routing.yaml' : routingPath);
+      stats.created.push(authority.mode === 'shared' ? `${SHARED_AUTHORITY_REL}/routing.yaml` : routingPath);
       log(`created ${routingPath}`);
     }
   }
 
   // Committed cold-start orientation — advisory: never fail init on it.
   try {
-    const map = writeCodebaseMap({ workspace, dryRun: flags.dryRun, local: true });
+    const map = writeCodebaseMap({ workspace, dryRun: flags.dryRun, local: true, home: flags?.home || harnessGlobalHome() });
     if (map) {
       stats.created.push(map.path);
       log(`wrote ${map.path} (private orientation map, ~${map.tokens} tokens)`);
@@ -201,5 +190,11 @@ export function runInitRepo({ workspace, flags, log, copilotHome }) {
     log(message);
   }
   stats.checkReadiness = inspectCheckReadiness({ workspace, copilotHome, home: flags.home });
+  if (flags.trust && !flags.dryRun) {
+    stats.trust = approveProject({ workspace, copilotHome, home: stateHome });
+    log(`trusted project policy and checks (${stats.trust.digest.slice(0, 12)})`);
+  } else {
+    stats.trust = trustStatus({ workspace, copilotHome, home: stateHome, readOnly: true });
+  }
   return stats;
 }

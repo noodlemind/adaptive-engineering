@@ -9,7 +9,6 @@ import { test } from 'node:test';
 import { runApply, preflightApply } from '../lib/apply-cmd.mjs';
 import { runEdit, runWrite, syntaxCheckContent, sha256 } from '../lib/edit-cmd.mjs';
 import { hasCommand } from '../lib/registry.mjs';
-import { dispatchToolCall } from '../lib/agent-loop.mjs';
 
 const tempDir = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 
@@ -66,23 +65,6 @@ test('apply write path requires expect for existing files', () => {
   assert.equal(good.status, 'ok');
 });
 
-test('agent apply tool dispatches to kernel apply', async () => {
-  const ws = tempDir('apply-agent-');
-  fs.mkdirSync(path.join(ws, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, 'x.txt'), 'old\n');
-  const outcome = await dispatchToolCall(
-    {
-      id: '1',
-      name: 'apply',
-      input: { changes: [{ path: 'x.txt', old: 'old', new: 'new' }] },
-    },
-    { workspace: ws },
-  );
-  assert.equal(outcome.dispatched, true);
-  assert.equal(outcome.result.status, 'ok');
-  assert.equal(fs.readFileSync(path.join(ws, 'x.txt'), 'utf8'), 'new\n');
-});
-
 test('lint-on-edit refuses invalid JSON and skips markdown (AC18)', () => {
   assert.match(syntaxCheckContent('cfg.json', '{not json'), /JSON syntax/);
   assert.equal(syntaxCheckContent('cfg.json', '{"ok":true}'), null);
@@ -98,4 +80,76 @@ test('lint-on-edit refuses invalid JSON and skips markdown (AC18)', () => {
 
   const md = runWrite({ workspace: ws, path: 'note.md', content: 'hello {' });
   assert.equal(md.status, 'ok', 'non-code must not be blocked by lint');
+});
+
+test('apply preflight computes literal $&, $$, $ replacement tokens without JS String.replace distortion', () => {
+  const ws = tempDir('apply-dollar-');
+  const home = tempDir('apply-dollar-home-');
+  fs.writeFileSync(path.join(ws, 'a.txt'), 'before VALUE after\n');
+  try {
+    const pre = preflightApply(ws, [{ path: 'a.txt', old: 'VALUE', new: "$& $$ $' $1" }]);
+    assert.equal(pre.ok, true);
+    assert.equal(pre.prepared[0].after, "before $& $$ $' $1 after\n");
+    assert.equal(pre.prepared[0].sha256After, sha256("before $& $$ $' $1 after\n"));
+
+    const res = runApply({
+      workspace: ws,
+      home,
+      changes: [{ path: 'a.txt', old: 'VALUE', new: "$& $$ $' $1" }],
+    });
+    assert.equal(res.status, 'ok');
+    assert.equal(res.applied[0].sha256After, pre.prepared[0].sha256After);
+    assert.equal(fs.readFileSync(path.join(ws, 'a.txt'), 'utf8'), "before $& $$ $' $1 after\n");
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('apply preflight rejects normalized duplicate paths, no-change edits, invalid syntax, short expect, and suspicious shrink without partial writes', () => {
+  const ws = tempDir('apply-preflight-');
+  const home = tempDir('apply-preflight-home-');
+  const firstBefore = 'first file original\n';
+  const bigBefore = 'A'.repeat(5000);
+  fs.writeFileSync(path.join(ws, 'a.txt'), firstBefore);
+  fs.writeFileSync(path.join(ws, 'cfg.json'), '{"ok":true}\n');
+  fs.writeFileSync(path.join(ws, 'big.txt'), bigBefore);
+
+  try {
+    const dup = preflightApply(ws, [
+      { path: 'a.txt', old: 'first', new: 'FIRST' },
+      { path: './a.txt', old: 'original', new: 'CHANGED' },
+    ]);
+    assert.equal(dup.ok, false);
+    assert.match(dup.reason, /duplicate path/);
+
+    const cases = [
+      [
+        { path: 'a.txt', old: 'first', new: 'FIRST' },
+        { path: 'cfg.json', old: 'true', new: 'true' },
+      ],
+      [
+        { path: 'a.txt', old: 'first', new: 'FIRST' },
+        { path: 'cfg.json', old: '{"ok":true}', new: '{broken' },
+      ],
+      [
+        { path: 'a.txt', old: 'first', new: 'FIRST' },
+        { path: 'cfg.json', content: '{"ok":false}\n', expect: 'abc' },
+      ],
+      [
+        { path: 'a.txt', old: 'first', new: 'FIRST' },
+        { path: 'big.txt', content: 'tiny\n', expect: sha256(bigBefore).slice(0, 12) },
+      ],
+    ];
+
+    for (const changes of cases) {
+      const res = runApply({ workspace: ws, home, changes });
+      assert.equal(res.status, 'failed');
+      assert.equal(res.reason, 'preflight', `expected preflight failure for ${JSON.stringify(changes)}, got ${res.reason}`);
+      assert.equal(fs.readFileSync(path.join(ws, 'a.txt'), 'utf8'), firstBefore, 'preflight failure must leave first file untouched');
+    }
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

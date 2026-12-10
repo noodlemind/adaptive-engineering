@@ -13,7 +13,6 @@ import { loadPlan } from '../lib/plan-parse.mjs';
 import { createEvidenceBinding, readEvidence, validateEvidence, writeEvidence } from '../lib/evidence.mjs';
 import { ensureHarnessDir } from '../lib/session.mjs';
 import { installGlobalHarnessShim, globalHarnessShimPath, INSTALL_FIX_HINT } from '../lib/global-bin.mjs';
-import { harnessRunnerSource, RUNNER_VERSION, writeHarnessRunner } from '../lib/resolve-harness-bin.mjs';
 import { installHarnessBin } from '../lib/install-harness-bin.mjs';
 import { recordSkillUsage } from '../lib/telemetry.mjs';
 import { mergeVSCodeSettings, parseVSCodeSettings } from '../lib/vscode-settings.mjs';
@@ -24,6 +23,7 @@ import { HELP_COMMAND_ORDER } from '../bin/ae.mjs';
 import YAML from 'yaml';
 import { approveProject } from '../lib/trust.mjs';
 import { resolveIndexDir } from '../lib/recall-config.mjs';
+import { eventPath } from '../lib/events.mjs';
 import { tempDir, runHarness, writePlan, packageRoot, binPath, cliHarnessHome } from './helpers/index.mjs';
 import {
   writeKnowledgeSolution,
@@ -40,7 +40,7 @@ import {
 } from './helpers/cli-fixtures.mjs';
 
 function readEvents(workspace) {
-  const eventsPath = path.join(workspace, '.harness', 'events.jsonl');
+  const eventsPath = eventPath(workspace, { home: cliHarnessHome() });
   if (!fs.existsSync(eventsPath)) return [];
   return fs
     .readFileSync(eventsPath, 'utf8')

@@ -43,9 +43,9 @@ cd ~/code/your-project
 ae init-repo
 ```
 
-`init-repo` creates a private project configuration under `~/.ae/projects/<repo-id>/` and a `.harness/` runtime folder that Git ignores locally. Nothing new needs committing. To share policy and checks with your team instead, use `ae init-repo --shared`, which writes `.github/harness/` for review.
+`init-repo` creates a private project configuration under `~/.ae/projects/<repo-id>/` and a `.harness/` runtime folder that Git ignores locally. Nothing new needs committing. To share policy and checks with your team instead, use `ae init-repo --shared`, which writes `.ae-project/` for review. Run `ae trust approve` (or pass `--trust` to `init-repo`) after reviewing the initialized policy and checks.
 
-If the repository has no written spec yet, `ae prepare` adds starter files at `docs/specs/overview.md` and `docs/adr/0000-architecture.md`. Fill them in; the Engineer treats them as the intent a change must honor.
+If you want starter spec and ADR templates for a repository with none yet, you can optionally run `ae prepare` to create `docs/specs/overview.md` and `docs/adr/0000-architecture.md`.
 
 ## 4. Run a first task
 

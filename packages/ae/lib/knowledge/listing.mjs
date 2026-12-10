@@ -6,10 +6,10 @@ import { verifiedAndPlans, isPromotionEligible, consolidateStatus } from './cons
 import { APPLICABILITY_VERSION, learningApplicability } from './applicability.mjs';
 import { feedbackState, feedbackColumns, columnsFor, emptyFeedbackColumns } from '../learning-feedback.mjs';
 
-function failureCounts(workspace) {
+function failureCounts(workspace, { home } = {}) {
   const counts = new Map();
   try {
-    for (const e of readEvents(workspace, { failures: true, limit: EVENTS_MAX_LIMIT })) {
+    for (const e of readEvents(workspace, { home, failures: true, limit: EVENTS_MAX_LIMIT })) {
       if (e.type === 'verify' && e.result === 'fail' && Array.isArray(e.learnings)) {
         for (const id of e.learnings) counts.set(id, (counts.get(id) || 0) + 1);
       }
@@ -54,7 +54,7 @@ export function listingView({ workspace, copilotHome, domain, home }) {
     if (!fs.existsSync(dir)) return { learnings: [], counts: { active: 0, total: 0 }, quarantined: [] };
   const all = listLearnings(dir);
   const scoped = domain ? all.filter((l) => l.domain === domain) : all;
-  const failures = failureCounts(workspace);
+  const failures = failureCounts(workspace, { home });
   const repository = scoped.some(learning => String(learning.fm.applicability_version) === String(APPLICABILITY_VERSION)) ? repoId(workspace) : null;
   const sourceCache = new Map();
   // Feedback columns appear only under `suggest` or `on`, so `off` output is byte-identical.
@@ -98,7 +98,7 @@ export function whyView({ workspace, id, home }) {
   const { fm, body } = learning;
   const { verified, plans } = verifiedAndPlans(fm);
     const claimLine = inertLine(redactSecrets((body.split('\n').find((line) => line.trim()) || '').trim())).slice(0, 140);
-  const failures = failureCounts(workspace).get(id) || 0;
+  const failures = failureCounts(workspace, { home }).get(id) || 0;
   const repository = String(fm.applicability_version) === String(APPLICABILITY_VERSION) ? repoId(workspace) : null;
 
   return {

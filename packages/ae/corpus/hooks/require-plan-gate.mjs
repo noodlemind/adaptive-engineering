@@ -11,7 +11,7 @@ import { readProductDiff } from './lib/product-diff.mjs';
 import { callProofAuthority } from './lib/proof-authority.mjs';
 import { resolveAcceptedPlan, externalPlansDir, projectStoreDir, harnessHome } from './lib/external-plans.mjs';
 import { writeHookEvent } from './lib/events.mjs';
-import { syncSessionIdentity } from './lib/session-state.mjs';
+import { sessionStatePath, syncSessionIdentity } from './lib/session-state.mjs';
 import { skillActivationSourceCurrent } from './lib/skill-activation.mjs';
 import { preToolDenyOutput } from './lib/hook-output.mjs';
 import { inspectHostIntent } from './lib/host-intent.mjs';
@@ -359,7 +359,7 @@ if (decisionInputStaging(payload, normalized)) {
 try { syncSessionIdentity(normalized.workspace, normalized.sessionId); }
 catch (error) { deny('invalid-session-identity', error.message, 'invalid'); }
 if (normalized.command) {
-    const sessionPath = path.join(normalized.workspace, '.harness', 'session.json');
+    const sessionPath = sessionStatePath(normalized.workspace);
     try {
       const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
       const activePlan = session.gatedPlan || session.activePlan;
@@ -433,7 +433,7 @@ if (governed.length === 0 && !opaque) {
   process.exit(0);
 }
 
-const sessionPath = path.join(normalized.workspace, '.harness', 'session.json');
+const sessionPath = sessionStatePath(normalized.workspace);
 if (!fs.existsSync(sessionPath)) {
   deny('missing-implement-gate', RECOVER_MISSING_GATE);
 }

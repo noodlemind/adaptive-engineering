@@ -162,8 +162,35 @@ export const SESSION_AGENT_CTX_REL = '.harness/agent-context.md';
 
 const PLAN_FILE = /^\d{4}-\d{2}-\d{2}-(?:feat|fix|docs|refactor|chore)-[a-z0-9]+(?:-[a-z0-9]+)*-plan\.(?:md|hplan)$/;
 
+export const CHECKOUTS_REL = 'checkouts';
+
 export function projectStoreDir(workspace, { home } = {}) {
   return path.join(home || harnessGlobalHome(), 'projects', workspaceStorageId(workspace, { home }));
+}
+
+export function checkoutRuntimeId(workspace) {
+  const resolved = path.resolve(workspace);
+  const canonical = fs.existsSync(resolved) ? canonicalPath(resolved) : resolved;
+  return createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+}
+
+export function checkoutRuntimeDir(workspace, { home } = {}) {
+  return path.join(path.resolve(home || harnessGlobalHome()), CHECKOUTS_REL, checkoutRuntimeId(workspace));
+}
+
+export function ensureCheckoutRuntimeDir(workspace, { home, dryRun = false } = {}) {
+  const stateHome = path.resolve(home || harnessGlobalHome());
+  const dir = checkoutRuntimeDir(workspace, { home: stateHome });
+  const rel = path.relative(stateHome, dir);
+  if (!assertNoSymlinkAncestors(stateHome, rel)) return null;
+  if (!dryRun) fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function stripRuntimePrefix(rel) {
+  const normalized = String(rel || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (normalized === '.harness') return '';
+  return normalized.startsWith('.harness/') ? normalized.slice('.harness/'.length) : normalized;
 }
 
 export function dirExists(root, rel) {

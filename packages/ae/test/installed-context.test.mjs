@@ -87,10 +87,6 @@ test('clean installed package expands current context and rejects stale source r
   assert.equal(current.coverage.sourceState, 'validated');
   assert.ok(current.evidence.some(row => row.location === 'new.mjs' && row.state === 'readable'));
   assert.notEqual(current.contextId, context.contextId);
-  const policy = ok('agent', 'repair item', '--dry-run', '--context-policy', 'selective', '--retention-policy', 'structured', '--file', 'a.mjs', '--file', 'new.mjs');
-  assert.equal(policy.contextPolicy, 'selective');
-  assert.ok(policy.context.files.some(row => row.location === 'new.mjs'));
-  assert.ok(policy.context.bytes <= 16000);
   const largeBody = `export const marker = 1;\n${' '.repeat(200_000)}`;
   fs.writeFileSync(path.join(workspace, 'large.mjs'), largeBody);
   const large = ok('orient', '--read', '--context-version', '2', '--query', 'repair the large file', '--file', './large.mjs');

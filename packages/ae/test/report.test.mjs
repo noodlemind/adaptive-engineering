@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { buildReport, loadReportEvents, renderReport, recoveryLoops, trendRegression, budgetBreaches, hasBudgetBreach, knowledgeSlos } from '../lib/report.mjs';
 import { usageFields } from '../lib/token-meter.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const binPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ae.mjs');
 
@@ -110,9 +111,10 @@ test('budget breaches flag an oversized SKILL.md and hasBudgetBreach reflects it
 
 test('ae report CLI prints answer-first text and --json is compact', () => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-report-cli-'));
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
+  const eventsFile = eventPath(workspace);
+  fs.mkdirSync(path.dirname(eventsFile), { recursive: true });
   const events = [ev('orient', 's1', 300), ev('gate', 's1', 40)];
-  fs.writeFileSync(path.join(workspace, '.harness', 'events.jsonl'), `${events.map(JSON.stringify).join('\n')}\n`);
+  fs.writeFileSync(eventsFile, `${events.map(JSON.stringify).join('\n')}\n`);
 
   const human = spawnSync(process.execPath, [binPath, 'report', '--workspace', workspace], { encoding: 'utf8' });
   assert.equal(human.status, 0, human.stderr);
@@ -290,9 +292,9 @@ test('report does not render a partial host usage event as a measured zero', () 
 
 test('ae report leaves events.jsonl byte-identical — no self-observed command.start/command.result rows', () => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-report-noinstr-'));
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
+  const eventsFile = eventPath(workspace);
+  fs.mkdirSync(path.dirname(eventsFile), { recursive: true });
   const events = [ev('orient', 's1', 300), ev('gate', 's1', 40)];
-  const eventsFile = path.join(workspace, '.harness', 'events.jsonl');
   fs.writeFileSync(eventsFile, `${events.map(JSON.stringify).join('\n')}\n`);
   const before = fs.readFileSync(eventsFile, 'utf8');
 

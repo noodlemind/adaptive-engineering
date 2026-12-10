@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { writeRecheckConfig } from '../lib/knowledge/store.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -102,8 +104,8 @@ Run the relevant test command.
   return planPath;
 }
 
-function lastEvent(ws) {
-  const p = path.join(ws, '.harness', 'events.jsonl');
+function lastEvent(c) {
+  const p = eventPath(c.ws, { home: c.harnessHome });
   const lines = fs
     .readFileSync(p, 'utf8')
     .trim()
@@ -129,7 +131,7 @@ test('due debt with no active plan: hint pushed, knowledgeDebt reported, surface
   assert.equal(out.learnings.length, 1);
   const learningId = out.learnings[0].id;
 
-  const event = lastEvent(c.ws);
+  const event = lastEvent(c);
   assert.equal(event.type, 'orient');
   assert.deepEqual(event.learnings, [learningId]);
 });
@@ -232,7 +234,7 @@ test('when re-check makes consolidation due, the orient hint asks for the rechec
   assert.equal(writeRecheckConfig(c.ws, { home: c.harnessHome, recheck: 'on' }).pass, true);
   for (const [n, plan] of ['docs/plans/a.md', 'docs/plans/b.md', 'docs/plans/c.md'].entries()) {
     const record = { plan, outcome: 'failed', verifiedAt: `2026-11-0${n + 1}T00:00:00.000Z`, checks: [{ id: 'unit', status: 'failed', exitCode: 1, stderr: 'boom' }] };
-    const file = path.join(c.ws, '.harness/evidence/history', `${crypto.createHash('sha256').update(JSON.stringify(record)).digest('hex')}.json`);
+    const file = path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'evidence/history', `${crypto.createHash('sha256').update(JSON.stringify(record)).digest('hex')}.json`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(record));
   }

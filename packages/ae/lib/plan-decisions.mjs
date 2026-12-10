@@ -9,9 +9,9 @@ import { readSession } from './session.mjs';
 import { readFileNoFollow } from './fs-safe.mjs';
 import { bindPlaybook, validatePlaybookBinding } from './playbook-binding.mjs';
 import { locateVerification } from './verification-location.mjs';
-import { validateExperimentContract } from './experiment-contract.mjs';
 import { currentSkillActivation } from './skill-provenance.mjs';
 import { inspectHostIntent } from './host-intent.mjs';
+import { planHome } from './plan-authority.mjs';
 
 export const PLAN_ACTIONS = Object.freeze(['start', 'amend', 'progress', 'finding', 'gap', 'complete']);
 export const MAX_PLAN_TASKS_PER_PHASE = 1000;
@@ -62,7 +62,7 @@ export function planState(plan) {
 }
 const DECISION_INPUTS = Object.freeze({ start: [], amend: ['rationale'], progress: ['progress'], finding: ['finding'], gap: ['rationale', 'gap'], complete: [] });
 export function planWorkflow(plan, { workspace, missing = [], evaluatedAction = null } = {}) {
-  const observedIntent = workspace ? inspectHostIntent({ workspace, planPath: plan?.path, revision: plan ? planRevision(plan.text) : undefined }) : { source: 'unobserved', state: 'unavailable' };
+  const observedIntent = workspace ? inspectHostIntent({ workspace, home: plan ? planHome(workspace, plan) : undefined, planPath: plan?.path, revision: plan ? planRevision(plan.text) : undefined }) : { source: 'unobserved', state: 'unavailable' };
   if (!plan) return { version: 1, plan: null, mutationAuthority: 'none', observedIntent, actions: [{ action: 'create', tool: 'ae_plan_new', command: 'plan-new', arguments: { decision: { version: 1, format: 'full' } }, required: ['goal', 'acceptance'], prerequisites: { state: 'not-evaluated', missing: [] } }] };
   const revision = planRevision(plan.text);
   const prerequisites = [...new Set(missing)];
@@ -184,39 +184,13 @@ export function applyPlanDecision(workspace, plan, input, { applyUpdate, recorde
     }
   }
   if (input.changes !== undefined) {
-    fields(input.changes, ['scope', 'goal', 'constraints', 'criteria', 'reviews', 'notes', 'phases', 'gaps', 'verificationRecipe', 'playbook', 'workflowNotApplicable', 'skillsUsed', 'domainBinding', 'domainParent', 'domainChild', 'experiment'], 'changes');
+    fields(input.changes, ['scope', 'goal', 'constraints', 'criteria', 'reviews', 'notes', 'phases', 'gaps', 'verificationRecipe', 'playbook', 'workflowNotApplicable', 'skillsUsed'], 'changes');
     const changes = input.changes, record = readPlanRecord(plan.text);
-    if (changes.experiment !== undefined) {
-      if (record || Number(fm.plan_schema) !== 4 || !fm.experiment || input.authority?.scope !== 'experiment-intent') fail('Experiment amendments require an existing full experiment and explicit experiment-intent authority');
-      validateExperimentContract(changes.experiment);
-      if (changes.experiment.budget.max_invocations < fm.experiment.budget.max_invocations || changes.experiment.budget.max_seconds < fm.experiment.budget.max_seconds) fail('Experiment global budget limits cannot decrease');
-      fm.experiment = changes.experiment;
-    }
-    const domainChanges = ['domainBinding', 'domainParent', 'domainChild'].filter(key => changes[key] !== undefined);
-    if (domainChanges.length) {
-      if (record || Number(fm.plan_schema) < 3 || input.authority?.scope !== 'domain-intent') fail('Domain amendments require a full extended plan and explicit domain-intent authority');
-      const oldMembers = fm.domain_binding?.logical?.repos?.map(repo => repo.id).sort();
-      if (changes.domainBinding !== undefined) {
-        const nextMembers = changes.domainBinding?.logical?.repos?.map(repo => repo.id).sort();
-        if (JSON.stringify(oldMembers) !== JSON.stringify(nextMembers)) fail('Membership changes require a fresh domain parent; existing child obligations cannot be removed or silently created');
-        fm.domain_binding = changes.domainBinding;
-      }
-      if (changes.domainParent !== undefined) {
-        if (!fm.domain_parent || changes.domainChild !== undefined) fail('Only a parent can amend its parent obligations');
-        const identity = repos => repos?.map(repo => [repo.id, repo.child_plan_id, repo.child_plan_path]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-        if (JSON.stringify(identity(fm.domain_parent.repos)) !== JSON.stringify(identity(changes.domainParent.repos))) fail('An amendment must preserve every reserved child obligation and identity');
-        fm.domain_parent = changes.domainParent;
-      }
-      if (changes.domainChild !== undefined) {
-        if (!fm.domain_child || changes.domainParent !== undefined || changes.domainChild.repoId !== fm.domain_child.repoId || changes.domainChild.parent_plan_id !== fm.domain_child.parent_plan_id || changes.domainChild.parent_plan_path !== fm.domain_child.parent_plan_path) fail('A child amendment cannot change its reserved parent or repository identity');
-        fm.domain_child = changes.domainChild;
-      }
-    }
     let criterionIds = extractAcceptanceCriteria(plan);
     if (changes.skillsUsed !== undefined) {
       if (record || !Array.isArray(changes.skillsUsed) || !changes.skillsUsed.length || changes.skillsUsed.length > 32 || changes.skillsUsed.some(name => typeof name !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))) fail('skillsUsed requires bounded skill names on a full plan');
       if (fm.skills_used !== undefined && !Array.isArray(fm.skills_used)) fail('existing skill provenance is malformed');
-      const session = readSession(workspace);
+      const session = readSession(workspace, { home });
       if (typeof session?.sessionId !== 'string' || !session.sessionId) fail('skill provenance requires a current session identity');
       for (const name of changes.skillsUsed) {
         const activation = session.activatedSkills?.[name], at = Date.parse(activation?.activatedAt || '');

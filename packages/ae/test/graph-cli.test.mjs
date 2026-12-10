@@ -5,7 +5,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { harnessControlCommand } from '../corpus/hooks/lib/tool-payload.mjs';
-import { beforeDeliveryTool } from '../lib/agent-delivery.mjs';
 import { createTreesitterExtract, packageGrammarRoots } from '../lib/repo-map/treesitter-extractor.mjs';
 import { prepareGraph } from '../lib/graph.mjs';
 import { readStructuralIndex } from '../lib/repo-map/structural-index.mjs';
@@ -13,12 +12,12 @@ import { readStructuralIndex } from '../lib/repo-map/structural-index.mjs';
 const bin = path.resolve(import.meta.dirname, '../bin/ae.mjs');
 const extractor = await createTreesitterExtract({ grammarRoots: packageGrammarRoots() });
 
-function fixture(t, files = {}, { timeout = 10000 } = {}) {
+function fixture(t, files = {}, { timeout = 10000, extraEnv = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-graph-cli-'));
   const workspace = path.join(root, 'repo');
   const home = path.join(root, 'home');
   fs.mkdirSync(workspace);
-  const env = { ...process.env, HARNESS_HOME: home, HARNESS_NO_EVENTS: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+  const env = { ...process.env, HARNESS_HOME: home, HARNESS_NO_EVENTS: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', ...extraEnv };
   for (const args of [['init', '-q'], ['config', 'user.name', 'Fixture'], ['config', 'user.email', 'fixture@example.invalid']]) assert.equal(spawnSync('git', args, { cwd: workspace, env }).status, 0);
   const write = (rel, body) => {
     fs.mkdirSync(path.dirname(path.join(workspace, rel)), { recursive: true });
@@ -107,7 +106,6 @@ test('invalid queries fail at the boundary and graph commands are available to a
   }
   const argv = ['graph', 'deps', 'a.mjs'];
   assert.equal(harnessControlCommand(['harness', ...argv], f.workspace), 'graph');
-  assert.equal(beforeDeliveryTool({ name: 'harness', input: { argv } }, { workspace: f.workspace }).pass, true);
 });
 
 test('explain and impact use source evidence while named generations stay historical in every lane', t => {
@@ -147,7 +145,7 @@ test('cold graph dry runs never publish an index in JSON or envelope output', t 
 test('over-budget AST publication keeps small CLI queries available with labelled lexical evidence', t => {
   const body = Array.from({ length: 150 }, (_, i) => `export function f${i}() { return ${i}; }`).join('\n');
   const files = Object.fromEntries(Array.from({ length: 450 }, (_, i) => [`m${i}.mjs`, `${i === 0 ? "import './m1.mjs';\n" : ''}${body}\n`]));
-  const f = fixture(t, files, { timeout: 60000 });
+  const f = fixture(t, files, { timeout: 60000, extraEnv: { AE_STRUCTURAL_BACKEND: 'json' } });
   const result = f.json('graph', 'deps', 'm0.mjs');
   assert.deepEqual(result.edges.map(edge => edge.to), ['m1.mjs']);
   assert.equal(result.preparation.degraded, true);

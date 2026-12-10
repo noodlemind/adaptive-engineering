@@ -182,14 +182,6 @@ test('standalone source and its offline-installed archive validate and pack with
   assert.match(corruptParser.stdout + corruptParser.stderr, /bundled parser integrity mismatch/);
   fs.writeFileSync(grammarPath, grammarBytes);
 
-  const wasm = path.join(installed, 'node_modules/@d2lang/d2/dist/node-esm/d2.wasm');
-  fs.renameSync(wasm, `${wasm}-missing`);
-  try {
-    const missingRenderer = run(installed, ['run', 'prepack']);
-    assert.notEqual(missingRenderer.status, 0, 'prepack must reject a missing bundled renderer runtime');
-    assert.match(missingRenderer.stdout + missingRenderer.stderr, /renderer.*asset|asset.*renderer/i);
-  } finally { fs.renameSync(`${wasm}-missing`, wasm); }
-
   const lockPath = path.join(source, 'package-lock.json'), lockBytes = fs.readFileSync(lockPath);
   const lock = JSON.parse(lockBytes);
   lock.version = '0.0.0';
@@ -214,12 +206,4 @@ test('standalone source and its offline-installed archive validate and pack with
   assert.notEqual(missing.status, 0, 'archive repacking must reject missing shipped assets');
   assert.match(missing.stdout + missing.stderr, /corpus/i);
   fs.renameSync(`${corpus}-missing`, corpus);
-
-  const bridgePath = path.join(installed, 'vscode-extension/package.json');
-  const bridge = JSON.parse(fs.readFileSync(bridgePath, 'utf8'));
-  bridge.version = 'invalid';
-  fs.writeFileSync(bridgePath, JSON.stringify(bridge));
-  const invalid = run(installed, ['run', 'prepack']);
-  assert.notEqual(invalid.status, 0, 'archive validation must reject an invalid release manifest');
-  assert.match(invalid.stdout + invalid.stderr, /version/i);
 });

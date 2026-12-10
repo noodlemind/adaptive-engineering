@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { makeScopes, writeVersionedPlan, initGit } from './helpers/index.mjs';
 import { writeSession, readSession } from '../lib/session.mjs';
 import { runGet } from '../lib/get-cmd.mjs';
-import { compactMessages } from '../lib/agent-loop.mjs';
 import { buildTaskHandoff, validateContextSnapshot } from '../lib/task-handoff.mjs';
 import { policyDigest } from '../lib/trust.mjs';
 import { captureWorkingSources } from '../lib/repo-map/working-sources.mjs';
@@ -103,26 +102,6 @@ test('handoff reloads the plan and marks changed evidence for refresh', (t) => {
   assert.notEqual(resumed.contractDigest, first.contractDigest);
 });
 
-test('structured compaction retains the task, unresolved failures and mutation receipts', () => {
-  const hash = 'a'.repeat(64);
-  const messages = [
-    { role: 'user', text: 'Keep the accepted constraint.' },
-    { role: 'user', toolResults: [{ id: 'read-old', output: 'stale body', source: { path: 'a.mjs', sha256: hash } }] },
-    { role: 'user', toolResults: [{ id: 'failure', output: 'check failed for a real reason', isError: true }] },
-    { role: 'user', toolResults: [{ id: 'mutation', output: 'edited a.mjs successfully' }] },
-    { role: 'user', toolResults: [{ id: 'recent', output: 'current source' }] },
-  ];
-  const result = compactMessages(messages, { mode: 'structured', keepTurns: 1, handoff: { contract: { constraints: ['Keep the accepted constraint.'] }, notes: 'Open question remains unresolved.' } });
-  assert.equal(result[0].text, 'Keep the accepted constraint.');
-  assert.match(result.find(message => message.contextCategory === 'handoff').text, /Open question remains unresolved/);
-  const outputs = result.flatMap(message => message.toolResults || []);
-  assert.match(outputs.find(item => item.id === 'read-old').output, new RegExp(`a.mjs@sha256:${hash}`));
-  assert.doesNotMatch(outputs.find(item => item.id === 'read-old').output, /stale body/);
-  assert.equal(outputs.find(item => item.id === 'failure').output, 'check failed for a real reason');
-  assert.equal(outputs.find(item => item.id === 'mutation').output, 'edited a.mjs successfully');
-  assert.equal(outputs.find(item => item.id === 'recent').output, 'current source');
-});
-
 test('a version two edit requires evidence for each target and rejects changed bytes', (t) => {
   const { workspace, copilotHome } = makeScopes();
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
@@ -158,16 +137,6 @@ test('a changed dependency invalidates a target whose own bytes are unchanged', 
   assert.equal(validateContextSnapshot({ workspace, snapshot, targets: ['a.mjs'] }).pass, false);
   writeSession(workspace, { contextSnapshot: snapshot });
   assert.equal(buildTaskHandoff({ workspace, task: 'Continue' }).requiresRead, true);
-});
-
-test('domain recovery cannot substitute a local plan for the selected coordinator contract', (t) => {
-  const { workspace, copilotHome } = makeScopes();
-  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
-  t.after(() => fs.rmSync(copilotHome, { recursive: true, force: true }));
-  const result = buildTaskHandoff({ workspace, task: 'Continue domain delivery', domainPlan: { name: 'example', path: 'coordinator.hplan' } });
-  assert.equal(result.contract, null);
-  assert.equal(result.requiresRead, true);
-  assert.deepEqual(result.next.slice(0, 3), ['harness', 'domain', 'status']);
 });
 
 test('the source generation catches a dependency omitted from the bounded evidence list', (t) => {

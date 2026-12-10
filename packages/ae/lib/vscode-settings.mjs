@@ -90,7 +90,10 @@ function stripTrailingCommas(text) {
 }
 
 export function parseVSCodeSettings(text) {
-  const value = JSON.parse(stripTrailingCommas(stripJsonComments(text)));
+  const clean = String(text ?? '').replace(/^\uFEFF/, '');
+  const stripped = stripTrailingCommas(stripJsonComments(clean)).trim();
+  if (!stripped) return {};
+  const value = JSON.parse(stripped);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('settings must be a JSON object');
   return value;
 }

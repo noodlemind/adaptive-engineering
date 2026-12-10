@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained, DEFAULT_MAX_BYTES } from '../fs-safe.mjs';
+import { SQLITE_FILE, sqliteAvailable, publishSqliteSnapshot, readSqliteSnapshot } from './sqlite-store.mjs';
 
 const TABLES = ['meta.json', 'files.json', 'symbols.json', 'graph.json'];
 const GENERATION = /^[a-f0-9]{32}$/;
@@ -39,6 +40,7 @@ function manifest(root) {
 }
 
 export function currentSnapshotDir(root) {
+  if (fs.lstatSync(path.join(root, SQLITE_FILE), { throwIfNoEntry: false })) return root;
   const current = manifest(root);
   return current.value ? path.join(root, 'generations', current.value.generation) : root;
 }
@@ -89,6 +91,10 @@ function withSnapshotLock(root, fn) {
 
 export function readSnapshot(root, { expectedSha = null, generation: selectedGeneration = null } = {}) {
   if (!fs.existsSync(root)) return null;
+  if (sqliteAvailable()) {
+    const sqliteResult = readSqliteSnapshot(root, { expectedSha, generation: selectedGeneration });
+    if (sqliteResult !== undefined) return sqliteResult;
+  }
   const broken = (error) => ({ root, dir: root, meta: null, files: {}, symbols: {}, graph: {}, unreadable: [error], generation: null, legacy: false });
   try {
     return withSnapshotLock(root, () => {
@@ -131,6 +137,9 @@ function discard(root, rel) {
 }
 
 export function publishSnapshot(root, writes) {
+  if (sqliteAvailable() && process.env.AE_STRUCTURAL_BACKEND !== 'json') {
+    return publishSqliteSnapshot(root, writes);
+  }
   const generation = randomUUID().replaceAll('-', '');
   const stagingRel = `.staging-${process.pid}-${generation}`;
   const staging = path.join(root, stagingRel);

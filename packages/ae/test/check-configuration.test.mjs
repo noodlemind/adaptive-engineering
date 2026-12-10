@@ -19,7 +19,7 @@ function fixture(t, bytes = 'version: 1\nchecks: {}\n') {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const workspace = path.join(root, 'product'), home = path.join(root, 'ae'), copilotHome = path.join(root, 'copilot');
   fs.mkdirSync(workspace); fs.mkdirSync(home); fs.mkdirSync(copilotHome);
-  const source = path.join(workspace, '.github/harness/checks.yaml');
+  const source = path.join(workspace, '.ae-project/checks.yaml');
   if (bytes !== null) { fs.mkdirSync(path.dirname(source), { recursive: true }); fs.writeFileSync(source, bytes); }
   const input = { schema: 1, expectedDigest: bytes === null ? null : digest(bytes), checks: { behavior }, rationale: 'Register the existing behavior assertions before delivery.' };
   return { root, workspace, home, copilotHome, source, input };
@@ -41,7 +41,7 @@ test('configuration prepares concrete checks, preserves unrelated YAML and inval
   assert.equal(result.trust.state, 'stale');
   assert.deepEqual(result.trust, trustStatus(f));
   assert.equal(result.trust.cause, 'stale-approval');
-  assert.deepEqual(result.trust.binding, { workspace: f.workspace, home: f.home, copilotHome: f.copilotHome, store: path.join(f.home, 'trust.yaml') });
+  assert.deepEqual(result.trust.binding, { workspace: f.workspace, home: f.home, copilotHome: f.copilotHome, store: trustStatus(f).store });
   assert.equal(result.trust.recovery.owner, 'person');
   assert.equal(result.trust.recovery.kind, 'review-and-approve');
   assert.deepEqual(result.trust.recovery.command.slice(2), ['trust', 'approve', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
@@ -162,7 +162,7 @@ test('CLI stdin preparation returns the exact changed commands and never execute
   const output = JSON.parse(result.stdout);
   assert.equal(output.changed, true); assert.equal(output.approvalRequired, true); assert.equal(output.trust.trusted, false);
   assert.deepEqual(output.changes[0].current.command, f.input.checks.behavior.command);
-  assert.equal(fs.existsSync(marker), false); assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.equal(fs.existsSync(marker), false); assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
   const listed = spawnSync(process.execPath, [bin, 'checks', 'list', '--json', '--workspace', f.workspace, '--ae-home', f.home], { encoding: 'utf8', timeout: 15000 });
   assert.equal(listed.status, 0, listed.stderr);
   assert.equal(JSON.parse(listed.stdout).sourceDigest, output.sourceDigest);

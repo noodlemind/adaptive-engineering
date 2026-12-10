@@ -209,3 +209,39 @@ test('finding prepare inputs and learning decisions with feedback fields stage i
   }
   assert.equal(f.allowed(f.payload({ ...inputs[1], approved: true })), false, 'the learning allowlist stays closed');
 });
+
+test('external checkout runtime decisions directory admits bounded staging without touching product tree', async t => {
+  const f = fixture(t);
+  const aeHome = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-ext-staging-home-')));
+  t.after(() => fs.rmSync(aeHome, { recursive: true, force: true }));
+  const prevAeHome = process.env.AE_HOME, prevHarnessHome = process.env.HARNESS_HOME;
+  process.env.AE_HOME = aeHome;
+  process.env.HARNESS_HOME = aeHome;
+  try {
+    const { sessionStatePath } = await import('../corpus/hooks/lib/session-state.mjs');
+    const runtimeDecisionsDir = path.join(path.dirname(sessionStatePath(f.workspace, { home: aeHome })), 'decisions');
+    const targetFile = path.join(runtimeDecisionsDir, 'request.json');
+    const valid = { schema: 1, operation: 'status', taskId: 'work' };
+    const payload = { workspace: f.workspace, session_id: 'stage-session', tool_name: 'Write', tool_input: { file_path: targetFile, content: JSON.stringify(valid) } };
+    assert.equal(decisionInputStaging(payload, normalizeToolPayload(payload)), true);
+    assert.equal(guardDecisionTool({ workspace: f.workspace, home: aeHome, policy: { enabled: true, revision: 'staging-consent', tools: [] }, payload }).mediation, 'bounded-decision-input-staging');
+    for (const script of ['guard-critical-files.mjs', 'require-plan-gate.mjs']) {
+      const result = spawnSync(process.execPath, [path.join(hooks, script)], { cwd: f.workspace, env: { ...process.env, AE_HOME: aeHome, HARNESS_HOME: aeHome, HARNESS_NO_EVENTS: '1' }, input: JSON.stringify(payload), encoding: 'utf8', timeout: 15000 });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout.trim().split('\n').at(-1)).continue, true, `${script}: ${result.stdout}`);
+    }
+    assert.equal(fs.existsSync(runtimeDecisionsDir), false, 'external staging predicate must not create directories');
+
+    // Traversal, session.json overwrite, and extra authority remain denied.
+    for (const bad of [
+      { ...payload, tool_input: { file_path: path.join(path.dirname(runtimeDecisionsDir), 'session.json'), content: JSON.stringify(valid) } },
+      { ...payload, tool_input: { file_path: path.join(runtimeDecisionsDir, '../session.json'), content: JSON.stringify(valid) } },
+      { ...payload, tool_input: { file_path: targetFile, content: JSON.stringify({ ...valid, approved: true }) } },
+    ]) {
+      assert.equal(decisionInputStaging(bad, normalizeToolPayload(bad)), false);
+    }
+  } finally {
+    if (prevAeHome === undefined) delete process.env.AE_HOME; else process.env.AE_HOME = prevAeHome;
+    if (prevHarnessHome === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = prevHarnessHome;
+  }
+});

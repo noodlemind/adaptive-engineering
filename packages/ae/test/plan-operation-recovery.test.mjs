@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { tempDir } from './helpers/temp.mjs';
 import { initGit, writeChecks } from './helpers/cli-fixtures.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const bin = path.resolve(import.meta.dirname, '../bin/ae.mjs');
 
@@ -70,7 +71,7 @@ fs.renameSync = function (from, to) {
     assert.equal(replay.current, true);
     assert.equal(replay.operation, recovered.operation);
     assert.equal(fs.readFileSync(created.path, 'utf8'), text);
-    const receipt = JSON.parse(fs.readFileSync(path.join(workspace, recovered.operationPath), 'utf8'));
+    const receipt = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(workspace, { home }), recovered.operationPath), 'utf8'));
     assert.equal(receipt.state, 'completed');
     assert.equal(receipt.value.action, 'finding');
     fs.writeFileSync(decision, JSON.stringify({ ...input, finding: { ...input.finding, text: 'Different payload.' } }));

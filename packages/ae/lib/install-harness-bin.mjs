@@ -8,10 +8,7 @@ import { readFileNoFollow, writeFileContained } from './fs-safe.mjs';
 import { withPlanUpdateLock } from './plan-update.mjs';
 
 const require = createRequire(import.meta.url);
-// Dependency builds the runtime never loads. D2 ships the same 42 MB wasm for CommonJS and
-// ESM plus a browser bundle; lib/diagrams imports only dist/node-esm (see check-release).
-const RUNTIME_DEPENDENCY_SKIP = Object.freeze({ '@d2lang/d2': ['dist/node-cjs/', 'dist/browser/'] });
-const COPY_DIRS = ['bin', 'lib', 'config', 'corpus', 'vscode-extension'];
+const COPY_DIRS = ['bin', 'lib', 'config', 'corpus'];
 const COPY_FILES = ['package.json', 'retired.json'];
 
 /**
@@ -46,8 +43,7 @@ function installRuntime(pkgRoot, copilotHome, flags, log) {
   const manifest = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'package.json'), 'utf8'));
   for (const dependency of Object.keys(manifest.dependencies || {})) {
     const src = resolveDependencyRoot(dependency);
-    const skip = RUNTIME_DEPENDENCY_SKIP[dependency] || [];
-    collectFiles(src, `node_modules/${dependency}`, sources, rel => skip.some(prefix => rel.startsWith(`node_modules/${dependency}/${prefix}`)));
+    collectFiles(src, `node_modules/${dependency}`, sources);
   }
 
   // Refuse unsafe targets before replacing any part of the current runtime.

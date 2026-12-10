@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { mergeVSCodeSettings } from '../lib/vscode-settings.mjs';
+import { mergeVSCodeSettings, parseVSCodeSettings } from '../lib/vscode-settings.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(packageRoot, 'bin/ae.mjs');
@@ -103,4 +103,9 @@ for (const malformed of ['{ broken', '[]', 'null']) test(`install refuses invali
   const doctor = spawnSync(process.execPath, [bin, 'doctor', '--host', 'vscode', '--json', ...shared], { cwd: workspace, env, encoding: 'utf8', timeout: 120_000 });
   const discovery = JSON.parse(doctor.stdout).checks.find(check => check.id === 'V3');
   assert.equal(discovery.pass, false, JSON.stringify(discovery));
+});
+
+test('parseVSCodeSettings treats empty and comment-only settings files as empty objects', () => {
+  assert.deepEqual(parseVSCodeSettings(''), {});
+  assert.deepEqual(parseVSCodeSettings('\uFEFF\n// user settings\n/* block */\n'), {});
 });

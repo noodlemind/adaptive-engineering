@@ -16,7 +16,7 @@ function fixture(t, grants = {}) {
   fs.mkdirSync(options.workspace); fs.mkdirSync(options.copilotHome);
   configureDiscovery({ ...options, input: { schema: 1, roots: [{ path: options.copilotHome, kind: 'config', included: true }], ongoing: false,
     grants: { memory: true, decision: true, tools: ['read', 'search'], ...grants } } });
-  writeSession(options.workspace, { sessionId: 'native-memory-session' });
+  writeSession(options.workspace, { sessionId: 'native-memory-session' }, false, { home: options.home });
   const flags = { title: 'Retry policy follows the transaction owner', body: 'Keep retry ownership with the transaction boundary.', captureDate: '2026-11-06' };
   return { ...options, flags };
 }

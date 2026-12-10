@@ -209,7 +209,7 @@ test('bare upgrade refreshes legacy configured profiles without changing product
   const approvals = { 'chat.tools.terminal.autoApprove': { node: false } };
   fs.writeFileSync(settingsPath, JSON.stringify({ ...approvals, 'chat.agentFilesLocations': { [path.join(f.copilotHome, 'agents').replace(/\\/g, '/')]: true } }));
   fs.writeFileSync(path.join(f.users[1], 'settings.json'), untouched);
-  const policy = path.join(f.workspace, '.github/harness/policy.yaml');
+  const policy = path.join(f.workspace, '.ae-project/policy.yaml');
   fs.mkdirSync(path.dirname(policy), { recursive: true });
   const policyBytes = 'enforcement: enforce\n# Keep authored policy unchanged.\n';
   fs.writeFileSync(policy, policyBytes);

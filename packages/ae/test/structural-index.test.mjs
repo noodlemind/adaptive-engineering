@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
@@ -113,7 +114,7 @@ test('an abandoned staging directory from a crashed build is removed on the next
   fs.utimesSync(junk, old, old);
   await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor(), log: () => {} });
   assert.equal(fs.existsSync(junk), false);
-  assert.equal(fs.existsSync(path.join(first.dir, 'meta.json')), true);
+  assert.equal(fs.existsSync(path.join(first.dir, 'structural.sqlite')), true);
   fs.rmSync(ws, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
 });
@@ -131,9 +132,7 @@ test('build + read round-trip: four tables, generation stamp, HARNESS_HOME-style
 
   const index = readStructuralIndex(ws, { home });
   assert.ok(index, 'index reads back');
-  for (const name of ['files.json', 'symbols.json', 'graph.json', 'meta.json']) {
-    assert.ok(fs.existsSync(path.join(index.dir, name)), `${name} written`);
-  }
+  assert.ok(fs.existsSync(path.join(index.dir, 'structural.sqlite')), 'structural.sqlite written');
   const entry = index.files['src/pay.mjs'];
   assert.ok(entry.hash && entry.mtime && entry.size, 'per-file hash/mtime/size recorded');
   assert.ok(entry.symbols.includes('charge'));
@@ -327,7 +326,7 @@ test('readStructuralIndexIfCurrent gates on the generation sha', async () => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-test('a stale index is rejected from meta.json alone — the tables are never parsed', async (t) => {
+test('a stale index is rejected from meta alone — corrupted tables are never parsed on expectedSha mismatch', async (t) => {
   const { ws, git } = gitRepo(FIXTURE);
   const home = tempHome();
   t.after(() => {
@@ -335,28 +334,18 @@ test('a stale index is rejected from meta.json alone — the tables are never pa
     fs.rmSync(home, { recursive: true, force: true });
   });
   await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
+  const dir = structuralIndexDir(ws, { home });
+  const db = new DatabaseSync(path.join(dir, 'structural.sqlite'));
+  try {
+    db.exec("UPDATE generations SET files_json = '{corrupt', symbols_json = '{corrupt', graph_json = '{corrupt'");
+  } finally {
+    db.close();
+  }
   fs.writeFileSync(path.join(ws, 'later.mjs'), 'export const later = 1;\n');
   git(['add', '.']);
   git(['commit', '-qm', 'advance head']);
 
-    const opened = [];
-  const realOpen = fs.openSync;
-  fs.openSync = (target, ...rest) => {
-    opened.push(String(target));
-    return realOpen(target, ...rest);
-  };
-  try {
-    assert.equal(readStructuralIndexIfCurrent(ws, { home }), null, 'stale index is not served');
-  } finally {
-    fs.openSync = realOpen;
-  }
-  assert.ok(
-    opened.some((name) => name.endsWith('meta.json')),
-    'the generation stamp is read'
-  );
-  for (const table of ['files.json', 'symbols.json', 'graph.json']) {
-    assert.ok(!opened.some((name) => name.endsWith(table)), `${table} must not be parsed for a stale index: ${opened}`);
-  }
+  assert.equal(readStructuralIndexIfCurrent(ws, { home }), null, 'stale index is rejected from meta without touching table payloads');
 });
 
 test('an existing-but-unreadable table is loud, never silently empty', async (t) => {
@@ -368,7 +357,12 @@ test('an existing-but-unreadable table is loud, never silently empty', async (t)
   });
   await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
   const dir = structuralIndexDir(ws, { home });
-  fs.writeFileSync(path.join(dir, 'symbols.json'), '{ "truncated": ');
+  const db = new DatabaseSync(path.join(dir, 'structural.sqlite'));
+  try {
+    db.exec(`UPDATE generations SET symbols_json = '{ "truncated": '`);
+  } finally {
+    db.close();
+  }
 
   const index = readStructuralIndex(ws, { home });
   assert.deepEqual(
@@ -395,10 +389,16 @@ test('a hand-edited or partial prior entry is discarded and rebuilt, never a cra
   });
   await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
   const dir = structuralIndexDir(ws, { home });
-  const files = JSON.parse(fs.readFileSync(path.join(dir, 'files.json'), 'utf8'));
   const stat = fs.statSync(path.join(ws, 'svc.py'));
+  const db = new DatabaseSync(path.join(dir, 'structural.sqlite'));
+  try {
+    const row = db.prepare('SELECT generation, files_json FROM generations LIMIT 1').get();
+    const files = JSON.parse(row.files_json);
     files['svc.py'] = { hash: 'c'.repeat(64), mtime: stat.mtimeMs, size: stat.size };
-  fs.writeFileSync(path.join(dir, 'files.json'), JSON.stringify(files));
+    db.prepare('UPDATE generations SET files_json = ? WHERE generation = ?').run(JSON.stringify(files), row.generation);
+  } finally {
+    db.close();
+  }
 
   const ext = countingExtractor();
   const rebuilt = await buildStructuralIndex({ workspace: ws, home, extractor: ext });
@@ -445,14 +445,17 @@ test('an index written by a NEWER version is skipped by both readers', async (t)
   });
   await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
   const dir = structuralIndexDir(ws, { home });
-  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
-  assert.equal(meta.version, 2, 'the immutable snapshot schema is written');
-  const body = JSON.stringify({ ...meta, version: 99 });
-  fs.writeFileSync(path.join(dir, 'meta.json'), body);
-  const manifestPath = path.join(structuralCacheDir(ws, { home }), 'current.json');
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  manifest.tables['meta.json'] = createHash('sha256').update(body).digest('hex');
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  const db = new DatabaseSync(path.join(dir, 'structural.sqlite'));
+  try {
+    const row = db.prepare('SELECT generation, meta_json FROM generations LIMIT 1').get();
+    const meta = JSON.parse(row.meta_json);
+    assert.equal(meta.version, 2, 'the immutable snapshot schema is written');
+    const body = JSON.stringify({ ...meta, version: 99 });
+    const sha = createHash('sha256').update(body).digest('hex');
+    db.prepare('UPDATE generations SET meta_json = ?, meta_sha = ? WHERE generation = ?').run(body, sha, row.generation);
+  } finally {
+    db.close();
+  }
 
   assert.equal(readStructuralIndex(ws, { home }), null, 'a future index shape is not half-read');
   assert.equal(readStructuralIndexIfCurrent(ws, { home }), null);
@@ -489,8 +492,14 @@ test('atomic writes: no temp residue, every table is valid JSON, dry-run writes 
   const dir = structuralIndexDir(ws, { home });
   const leftovers = fs.readdirSync(dir).filter((n) => n.startsWith('.tmp-'));
   assert.deepEqual(leftovers, [], 'temp+rename leaves no partial files behind');
-  for (const name of fs.readdirSync(dir)) {
-    JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); // throws on a torn write
+  const db = new DatabaseSync(path.join(dir, 'structural.sqlite'));
+  try {
+    const row = db.prepare('SELECT meta_json, files_json, symbols_json, graph_json FROM generations LIMIT 1').get();
+    for (const body of [row.meta_json, row.files_json, row.symbols_json, row.graph_json]) {
+      JSON.parse(body);
+    }
+  } finally {
+    db.close();
   }
   fs.rmSync(ws, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
@@ -504,11 +513,17 @@ test('secret-shaped extracted names are redacted at index-write time', async () 
   const home = tempHome();
   await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
   const dir = structuralIndexDir(ws, { home });
-  for (const name of ['files.json', 'symbols.json', 'graph.json']) {
-    const body = fs.readFileSync(path.join(dir, name), 'utf8');
-    assert.ok(!body.includes('AKIAABCDEFGHIJKLMNOP'), `${name} must not carry the raw secret-shaped name`);
+  const db = new DatabaseSync(path.join(dir, 'structural.sqlite'));
+  let files;
+  try {
+    const row = db.prepare('SELECT files_json, symbols_json, graph_json FROM generations LIMIT 1').get();
+    for (const [name, body] of [['files.json', row.files_json], ['symbols.json', row.symbols_json], ['graph.json', row.graph_json]]) {
+      assert.ok(!body.includes('AKIAABCDEFGHIJKLMNOP'), `${name} must not carry the raw secret-shaped name`);
+    }
+    files = JSON.parse(row.files_json);
+  } finally {
+    db.close();
   }
-  const files = JSON.parse(fs.readFileSync(path.join(dir, 'files.json'), 'utf8'));
   assert.ok(
     files['leak.ts'].symbols.some((s) => s.includes('[redacted: aws-access-key]')),
     'the redaction marker replaces the secret-shaped symbol'
@@ -524,7 +539,14 @@ test('symbols named after Object.prototype members index as ordinary own keys', 
   const home = tempHome();
   const first = await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
   assert.equal(first.written, true, 'indexing survives prototype-named symbols');
-  const symbols = JSON.parse(fs.readFileSync(path.join(structuralIndexDir(ws, { home }), 'symbols.json'), 'utf8'));
+  const db = new DatabaseSync(path.join(structuralIndexDir(ws, { home }), 'structural.sqlite'));
+  let symbols;
+  try {
+    const row = db.prepare('SELECT symbols_json FROM generations LIMIT 1').get();
+    symbols = JSON.parse(row.symbols_json);
+  } finally {
+    db.close();
+  }
   for (const name of ['constructor', '__proto__', 'toString']) {
     assert.ok(Object.hasOwn(symbols, name), `${name} recorded as an own key`);
     assert.equal(symbols[name].defs.length, 1, `${name} carries exactly its own def`);
@@ -544,7 +566,7 @@ test('graph preserves unresolved edges explicitly and never fabricates targets',
   });
   const home = tempHome();
   await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
-  const graph = JSON.parse(fs.readFileSync(path.join(structuralIndexDir(ws, { home }), 'graph.json'), 'utf8'));
+  const { graph } = readStructuralIndex(ws, { home });
   assert.ok(graph.modules.some((e) => e.from === 'a.mjs' && e.to === 'b.mjs'), 'resolved module edge present');
   assert.ok(
     graph.unresolvedImports.some((e) => e.from === 'a.mjs' && e.import.includes('nowhere')),
@@ -658,17 +680,18 @@ test('a refused table write never leaves a mixed generation on disk', async (t) 
   git(['add', '.']);
   git(['commit', '-qm', 'add extra']);
 
-    fs.rmSync(path.join(dir, 'graph.json'), { force: true });
-  fs.mkdirSync(path.join(dir, 'graph.json'));
+  fs.rmSync(path.join(dir, 'structural.sqlite-wal'), { force: true });
+  fs.mkdirSync(path.join(dir, 'structural.sqlite-wal'));
 
-  await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
+  const refused = await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
+  assert.equal(refused.written, false);
+  fs.rmdirSync(path.join(dir, 'structural.sqlite-wal'));
 
-  const files = JSON.parse(fs.readFileSync(path.join(dir, 'files.json'), 'utf8'));
-  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+  const index = readStructuralIndex(ws, { home });
   assert.equal(
-    Object.keys(files).length,
-    meta.filesIndexed,
-    'files.json and meta.json must always describe the SAME generation'
+    Object.keys(index.files).length,
+    index.meta.filesIndexed,
+    'files and meta must always describe the SAME generation'
   );
 });
 
@@ -682,12 +705,18 @@ test('a null or primitive prior symbol entry rebuilds instead of crashing the bu
   await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
   const dir = structuralIndexDir(ws, { home });
 
-  const symbols = JSON.parse(fs.readFileSync(path.join(dir, 'symbols.json'), 'utf8'));
-  const names = Object.keys(symbols);
-  assert.ok(names.length >= 2, `precondition: at least two symbols, got ${names.length}`);
-  symbols[names[0]] = null;
-  symbols[names[1]] = 'truncated';
-  fs.writeFileSync(path.join(dir, 'symbols.json'), JSON.stringify(symbols));
+  const db = new DatabaseSync(path.join(dir, 'structural.sqlite'));
+  try {
+    const row = db.prepare('SELECT generation, symbols_json FROM generations LIMIT 1').get();
+    const symbols = JSON.parse(row.symbols_json);
+    const names = Object.keys(symbols);
+    assert.ok(names.length >= 2, `precondition: at least two symbols, got ${names.length}`);
+    symbols[names[0]] = null;
+    symbols[names[1]] = 'truncated';
+    db.prepare('UPDATE generations SET symbols_json = ? WHERE generation = ?').run(JSON.stringify(symbols), row.generation);
+  } finally {
+    db.close();
+  }
 
   const rebuilt = await buildStructuralIndex({ workspace: ws, home, extractor: countingExtractor() });
   assert.equal(rebuilt.written, true, 'the build completes over a corrupt prior symbol table');

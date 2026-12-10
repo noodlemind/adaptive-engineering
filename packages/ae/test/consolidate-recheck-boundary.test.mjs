@@ -11,7 +11,7 @@ import { prepareConsolidationPacket, applyConsolidationProposal } from '../lib/k
 import { runInsightCompound } from '../lib/compound.mjs';
 import { ensureStore, readLedger, readRecheckConfig, repoId, serializeLearning, writeRecheckConfig, writeStoreConfig } from '../lib/knowledge/store.mjs';
 import { loadLayeredLearnings } from '../lib/knowledge/overlay.mjs';
-import { solutionsScanRoots } from '../lib/project-layout.mjs';
+import { solutionsScanRoots, checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { purgeEpisode } from '../lib/knowledge/admin.mjs';
 import { failureClusterId } from '../lib/learning-recheck.mjs';
 
@@ -25,11 +25,13 @@ function fixture(t) {
   const ws = path.join(root, 'ws'), home = path.join(root, 'home'), copilotHome = path.join(root, 'copilot');
   fs.mkdirSync(ws, { recursive: true });
   initGit(ws);
+  const rt = checkoutRuntimeDir(ws, { home });
   const put = (rel, value) => {
-    const target = path.join(ws, rel);
+    const clean = rel.replace(/^\.harness\//, '');
+    const target = clean.startsWith('evidence/') ? path.join(rt, clean) : path.join(ws, rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`);
-    return rel;
+    return clean;
   };
   const { dir } = ensureStore(ws, { home });
   assert.equal(writeStoreConfig(ws, { home, mode: 'on' }).pass, true);
@@ -38,7 +40,7 @@ function fixture(t) {
     return put(`.harness/evidence/history/${sha(JSON.stringify(record))}.json`, record);
   });
   const cli = (args, env = {}) => spawnSync(process.execPath, [bin, ...args, '--workspace', ws, '--copilot-home', copilotHome, '--json'], { encoding: 'utf8', env: { ...process.env, HARNESS_HOME: home, HARNESS_NO_EVENTS: '1', ...env } });
-  return { root, ws, home, copilotHome, dir, put, evidence, cli };
+  return { root, ws, rt, home, copilotHome, dir, put, evidence, cli };
 }
 
 function snapshot(dir) {
@@ -83,7 +85,7 @@ test('re-check reads only Harness-owned records, never host transcripts', t => {
   }
   assert.equal(packet.recheck.failure_clusters.length, 1, 'the recheck pass ran');
   assert.equal(status.recheck.state, 'suggest');
-  assert.ok(touched.some(file => file.includes(`${path.sep}.harness${path.sep}evidence${path.sep}`)), 'evidence records are read');
+  assert.ok(touched.some(file => file.includes(`${path.sep}evidence${path.sep}`)), 'evidence records are read');
   const leaked = touched.filter(file => file.startsWith(userHome) || file.includes(`${path.sep}.claude${path.sep}`) || file.includes(`${path.sep}.codex${path.sep}`) || /transcript/i.test(file));
   assert.deepEqual(leaked, []);
 });
@@ -142,7 +144,7 @@ test('a derived_from insight is traceable from the applied learning back to the 
   const traced = before.recheck.failure_clusters.find(c => `failure-cluster:${c.id}` === derived);
   // The cluster counts the evidence records it was built from, by their own timestamps, without naming their paths.
   assert.equal(traced.evidence_count, f.evidence.length, 'the cited cluster counts the evidence records it was built from');
-  assert.deepEqual(traced.failure_records.map(r => r.at).toSorted(), f.evidence.map(rel => JSON.parse(fs.readFileSync(path.join(f.ws, rel), 'utf8')).verifiedAt).toSorted());
+  assert.deepEqual(traced.failure_records.map(r => r.at).toSorted(), f.evidence.map(rel => JSON.parse(fs.readFileSync(path.join(f.rt, rel), 'utf8')).verifiedAt).toSorted());
 
   // Consuming the citing episode answers the cluster: it clears until the failure recurs.
   const cleared = consolidateCandidates({ workspace: f.ws, home: f.home, recheck: true }).recheck.failure_clusters;
@@ -154,7 +156,7 @@ test('a derived_from insight is traceable from the applied learning back to the 
   const reopened = consolidateCandidates({ workspace: f.ws, home: f.home, recheck: true }).recheck.failure_clusters.find(c => c.id === cluster.id);
   assert.ok(reopened, 'failures after the consolidation reopen the cluster');
   assert.equal(reopened.evidence_count, recurred.length, 'only failures after the answer count');
-  assert.deepEqual(reopened.failure_records.map(r => r.at).toSorted(), recurred.map(rel => JSON.parse(fs.readFileSync(path.join(f.ws, rel), 'utf8')).verifiedAt).toSorted());
+  assert.deepEqual(reopened.failure_records.map(r => r.at).toSorted(), recurred.map(rel => JSON.parse(fs.readFileSync(path.join(f.rt, rel), 'utf8')).verifiedAt).toSorted());
 });
 
 /** Capture an insight answering the fixture's cluster and consume it with one op. */

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { snapshotExperimentCheckSource } from '../lib/experiment-measurement.mjs';
 import { addIsolatedWorktree } from '../lib/worktree.mjs';
 import { buildFactualReport } from '../lib/report-facts.mjs';
 import { resolveProjectAuthority } from '../lib/project-authority.mjs';
@@ -43,7 +42,7 @@ test('operation-scoped identity reuse never caches policy bytes, competing sourc
     assert.notEqual(policyDigest(f.workspace), before);
     const other = path.join(path.dirname(f.home), 'another-home');
     assert.notEqual(resolveProjectAuthority(f.workspace, { home: other }).directory, local);
-    write(path.join(f.workspace, '.github/harness'), 'policy.yaml', 'version: 1\nenforcement: enforce\n');
+    write(path.join(f.workspace, '.ae-project'), 'policy.yaml', 'version: 1\nenforcement: enforce\n');
     assert.throws(() => resolveProjectAuthority(f.workspace), /both local and shared/i);
   });
 });
@@ -62,11 +61,11 @@ test('personal authority has one external source for checks, readiness, policy, 
   assert.equal(loadPolicy(f.workspace).enforcement, 'warn');
   assert.equal(loadRoutingPolicy(f.workspace).missing, false);
   assert.equal(resolveConfig({ ...f, projectTrusted: true }).values['exec.timeout_seconds'], 50);
-  assert.equal(fs.existsSync(path.join(f.workspace, '.github')), false);
+  assert.equal(fs.existsSync(path.join(f.workspace, '.ae-project')), false);
 });
 
 test('shared authority remains selected and preserves the historical digest', t => {
-  const f = fixture(t), directory = path.join(f.workspace, '.github', 'harness');
+  const f = fixture(t), directory = path.join(f.workspace, '.ae-project');
   write(directory, 'checks.yaml', 'version: 1\nchecks: {}\n');
   assert.equal(resolveProjectAuthority(f.workspace).mode, 'shared');
   const historical = createHash('sha256');
@@ -87,7 +86,7 @@ test('a subfolder refuses to hide enclosing shared checks behind an empty privat
   const f = fixture(t), nested = path.join(f.workspace, 'src');
   initRepository(f.workspace);
   fs.mkdirSync(nested);
-  write(path.join(f.workspace, '.github/harness'), 'checks.yaml', 'version: 1\nchecks:\n  unit-tests:\n    command: [node, --test]\n');
+  write(path.join(f.workspace, '.ae-project'), 'checks.yaml', 'version: 1\nchecks:\n  unit-tests:\n    command: [node, --test]\n');
   assert.deepEqual(loadNamedChecks(f.workspace).checks['unit-tests'].command, ['node', '--test']);
   assert.throws(() => resolveProjectAuthority(nested), error => {
     assert.equal(error.code, 'E_PROJECT_WORKSPACE');
@@ -105,9 +104,9 @@ test('a subfolder refuses to hide enclosing shared checks behind an empty privat
 test('a nested shared project keeps its explicitly configured authority', t => {
   const f = fixture(t), nested = path.join(f.workspace, 'packages/app');
   initRepository(f.workspace);
-  write(path.join(f.workspace, '.github/harness'), 'checks.yaml', 'version: 1\nchecks:\n  root-tests:\n    command: [node, root.test.mjs]\n');
-  write(path.join(nested, '.github/harness'), 'checks.yaml', 'version: 1\nchecks:\n  app-tests:\n    command: [node, app.test.mjs]\n');
-  assert.equal(resolveProjectAuthority(nested).directory, path.join(nested, '.github/harness'));
+  write(path.join(f.workspace, '.ae-project'), 'checks.yaml', 'version: 1\nchecks:\n  root-tests:\n    command: [node, root.test.mjs]\n');
+  write(path.join(nested, '.ae-project'), 'checks.yaml', 'version: 1\nchecks:\n  app-tests:\n    command: [node, app.test.mjs]\n');
+  assert.equal(resolveProjectAuthority(nested).directory, path.join(nested, '.ae-project'));
   assert.deepEqual(Object.keys(loadNamedChecks(nested).checks), ['app-tests']);
 });
 
@@ -115,9 +114,9 @@ test('an explicit nested shared setup can establish a separate project', t => {
   const f = fixture(t), nested = path.join(f.workspace, 'packages/app');
   initRepository(f.workspace);
   fs.mkdirSync(nested, { recursive: true });
-  write(path.join(f.workspace, '.github/harness'), 'checks.yaml', 'version: 1\nchecks: {}\n');
+  write(path.join(f.workspace, '.ae-project'), 'checks.yaml', 'version: 1\nchecks: {}\n');
   const selected = resolveProjectAuthority(nested, { mode: 'shared' });
-  assert.equal(selected.directory, path.join(nested, '.github/harness'));
+  assert.equal(selected.directory, path.join(nested, '.ae-project'));
   assert.equal(selected.present, false);
 });
 
@@ -127,7 +126,7 @@ test('an existing private source is not replaced by an enclosing shared project 
   fs.mkdirSync(nested);
   const privateSource = resolveProjectAuthority(nested).directory;
   write(privateSource, 'checks.yaml', 'version: 1\nchecks:\n  personal-tests:\n    command: [node, personal.test.mjs]\n');
-  write(path.join(f.workspace, '.github/harness'), 'checks.yaml', 'version: 1\nchecks: {}\n');
+  write(path.join(f.workspace, '.ae-project'), 'checks.yaml', 'version: 1\nchecks: {}\n');
   assert.equal(resolveProjectAuthority(nested).directory, privateSource);
   assert.deepEqual(Object.keys(loadNamedChecks(nested).checks), ['personal-tests']);
 });
@@ -135,7 +134,7 @@ test('an existing private source is not replaced by an enclosing shared project 
 test('an independent nested repository never consults its parent shared authority', t => {
   const f = fixture(t), nested = path.join(f.workspace, 'independent');
   initRepository(f.workspace);
-  write(path.join(f.workspace, '.github/harness'), 'checks.yaml', 'version: 1\nchecks: {}\n');
+  write(path.join(f.workspace, '.ae-project'), 'checks.yaml', 'version: 1\nchecks: {}\n');
   fs.mkdirSync(nested);
   initRepository(nested);
   assert.equal(resolveProjectAuthority(nested).mode, 'local');
@@ -152,7 +151,7 @@ test('a registered nested worktree keeps its hook boundary while CLI diagnoses m
     const result = spawnSync('git', args, { cwd: f.workspace, encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 0, result.stderr);
   }
-  write(path.join(f.workspace, '.github/harness'), 'checks.yaml', 'version: 1\nchecks: {}\n');
+  write(path.join(f.workspace, '.ae-project'), 'checks.yaml', 'version: 1\nchecks: {}\n');
   assert.equal(fs.lstatSync(path.join(nested, '.git')).isFile(), true);
   assert.equal(selectProjectAuthority(nested, projectStoreDir(nested, { home: f.home }), { home: f.home }).mode, 'local');
   assert.throws(() => resolveProjectAuthority(nested), { code: 'E_PROJECT_AUTHORITY' });
@@ -163,14 +162,14 @@ test('enclosing shared authority diagnosis refuses redirected configuration dire
   const f = fixture(t), nested = path.join(f.workspace, 'src'), outside = path.join(path.dirname(f.workspace), 'outside');
   initRepository(f.workspace);
   fs.mkdirSync(nested);
-  write(path.join(outside, 'harness'), 'checks.yaml', 'version: 1\nchecks: {}\n');
-  fs.symlinkSync(outside, path.join(f.workspace, '.github'), process.platform === 'win32' ? 'junction' : 'dir');
+  write(outside, 'checks.yaml', 'version: 1\nchecks: {}\n');
+  fs.symlinkSync(outside, path.join(f.workspace, '.ae-project'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => resolveProjectAuthority(nested), /unsafe or nonregular/);
 });
 
 test('non-Git parent configuration is not inferred as the selected project', t => {
   const f = fixture(t), nested = path.join(f.workspace, 'unrelated');
-  write(path.join(f.workspace, '.github/harness'), 'checks.yaml', 'version: 1\nchecks: {}\n');
+  write(path.join(f.workspace, '.ae-project'), 'checks.yaml', 'version: 1\nchecks: {}\n');
   fs.mkdirSync(nested);
   assert.equal(resolveProjectAuthority(nested).mode, 'local');
 });
@@ -178,7 +177,7 @@ test('non-Git parent configuration is not inferred as the selected project', t =
 test('both local and shared configuration refuse instead of overlaying or silently switching', t => {
   const f = fixture(t), local = resolveProjectAuthority(f.workspace).directory;
   write(local, 'checks.yaml', 'version: 1\nchecks: {}\n');
-  write(path.join(f.workspace, '.github', 'harness'), 'policy.yaml', 'version: 1\nenforcement: observe\n');
+  write(path.join(f.workspace, '.ae-project'), 'policy.yaml', 'version: 1\nenforcement: observe\n');
   assert.throws(() => resolveProjectAuthority(f.workspace), /both local and shared/i);
   assert.equal(policyDigest(f.workspace), null);
   assert.ok(loadNamedChecks(f.workspace).error);
@@ -245,19 +244,6 @@ test('an array is not a named check mapping in either authoritative reader', t =
 });
 
 
-test('personal checks provenance and frozen experiment source bind the selected file', t => {
-  const f = fixture(t), authority = resolveProjectAuthority(f.workspace);
-  const bytes = 'version: 1\nchecks:\n  behavior:\n    command: [node, test.mjs]\n';
-  write(authority.directory, 'checks.yaml', bytes);
-  const captured = snapshotExperimentCheckSource(f.workspace, { home: f.home });
-  assert.equal(captured.binding.path, authority.files['checks.yaml']);
-  assert.equal(captured.bytes.toString('utf8'), bytes);
-  const report = buildFactualReport(f);
-  assert.equal(report.checks[0].source.path, authority.files['checks.yaml']);
-  assert.equal(report.checks[0].source.sha256, captured.binding.sha256);
-});
-
-
 test('registered linked worktrees share personal configuration while separate clones retain their own approval boundary', t => {
   const f = fixture(t);
   const git = (cwd, args) => {
@@ -276,12 +262,12 @@ test('registered linked worktrees share personal configuration while separate cl
   const linked = addIsolatedWorktree({ workspace: f.workspace, slug: 'personal-authority', from: 'HEAD' });
   assert.equal(resolveProjectAuthority(linked.path).directory, selected.directory);
   assert.equal(trustStatus({ ...f, workspace: linked.path }).inherited, true);
-  assert.equal(fs.existsSync(path.join(linked.path, '.github')), false);
+  assert.equal(fs.existsSync(path.join(linked.path, '.ae-project')), false);
   const clone = path.join(path.dirname(f.workspace), 'clone');
   git(path.dirname(f.workspace), ['clone', '-q', '--no-hardlinks', f.workspace, clone]);
   git(clone, ['remote', 'set-url', 'origin', 'https://example.invalid/personal-product.git']);
   assert.equal(resolveProjectAuthority(clone).directory, selected.directory);
   assert.equal(trustStatus({ ...f, workspace: clone }).trusted, false);
-  write(path.join(linked.path, '.github/harness'), 'policy.yaml', 'version: 1\nenforcement: observe\n');
+  write(path.join(linked.path, '.ae-project'), 'policy.yaml', 'version: 1\nenforcement: observe\n');
   assert.equal(trustStatus({ ...f, workspace: linked.path }).trusted, false);
 });

@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { parseLearningFrontmatter, serializeLearning } from '../lib/knowledge/store.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -196,7 +198,7 @@ test('orient explains a new bound learning with a missing source as visible appl
   assert.equal(candidate.applicability.bindings[0].reason, 'source-missing');
   assert.equal(surfaced.applicability.state, 'needs-review');
   assert.equal(surfaced.status, 'provisional', 'applicability does not alter historical claim status');
-  const pack = fs.readFileSync(path.join(c.ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /\[widgetd\/stale-one\].*\[applicability: needs-review; source bindings only\]/);
 });
 
@@ -221,7 +223,7 @@ test('orient records learningsBytes on the event, and report tallies an injected
   assert.equal(second.status, 0, second.stderr || second.stdout);
 
   const events = fs
-    .readFileSync(path.join(c.ws, '.harness', 'events.jsonl'), 'utf8')
+    .readFileSync(eventPath(c.ws, { home: c.harnessHome }), 'utf8')
     .split('\n')
     .filter(Boolean)
     .map((l) => JSON.parse(l));
@@ -266,7 +268,7 @@ function singleLearningContext() {
 }
 
 function writePaddedActivePlan(ws, n) {
-  writeFile(ws, '.github/harness/checks.yaml', 'version: 1\nchecks:\n  behavior:\n    command: [node, -e, process.exit(0)]\n');
+  writeFile(ws, '.ae-project/checks.yaml', 'version: 1\nchecks:\n  behavior:\n    command: [node, -e, process.exit(0)]\n');
   const plansDir = path.join(ws, 'docs', 'plans');
   fs.mkdirSync(plansDir, { recursive: true });
   const planPath = path.join(plansDir, '2026-05-22-fix-example-plan.md');
@@ -278,9 +280,9 @@ function writePaddedActivePlan(ws, n) {
   return planPath;
 }
 
-function lastOrientEvent(ws) {
+function lastOrientEvent(c) {
   const events = fs
-    .readFileSync(path.join(ws, '.harness', 'events.jsonl'), 'utf8')
+    .readFileSync(eventPath(c.ws, { home: c.harnessHome }), 'utf8')
     .trim()
     .split('\n')
     .filter(Boolean)
@@ -303,7 +305,7 @@ test('learningsBytes equals the actual section bytes persisted in context-pack.m
   const out = JSON.parse(res.stdout);
   assert.equal(out.learnings.length, 1);
 
-  const pack = fs.readFileSync(path.join(c.ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /## Learnings \(memory\)/);
   assert.doesNotMatch(pack, /truncated to 2KB budget/);
 
@@ -321,14 +323,14 @@ test('large optional plan memory is omitted while learning bytes match the actua
   const out = JSON.parse(res.stdout);
   assert.equal(out.learnings.length, 1, 'learnings are still ranked/surfaced in the JSON result');
 
-  const pack = fs.readFileSync(path.join(c.ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /## Learnings \(memory\)/, 'omitting optional plan memory leaves room for the relevant learning');
   assert.match(pack, /truncated to 2KB budget/);
   const expected = locateLearningsSectionBytes(pack);
   assert.ok(expected > 0);
   assert.equal(out.learningsBytes, expected);
   assert.match(pack, /coverage:/);
-  const event = lastOrientEvent(c.ws);
+  const event = lastOrientEvent(c);
   assert.equal(event.learningsBytes, expected, JSON.stringify(event));
 });
 
@@ -346,7 +348,7 @@ test('context shortening preserves whole learning rows and accounts for delivere
   assert.equal(res.status, 0, res.stderr || res.stdout);
   const out = JSON.parse(res.stdout);
 
-  const pack = fs.readFileSync(path.join(c.ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /## Learnings \(memory\)/, 'the section header itself must survive for this to be a partial-cut case');
   assert.match(pack, /## Gate \(preview\)/);
   assert.match(pack, /coverage:/);

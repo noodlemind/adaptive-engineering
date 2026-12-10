@@ -1,7 +1,6 @@
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
-import { flowMaintenance } from './flow-model.mjs';
 import { gitMetadataEnvironment } from '../corpus/hooks/lib/product-diff.mjs';
-import { planRecordRoot, planHome, planTrustHome, validateDomainContext } from './domain-context.mjs';
+import { planRecordRoot, planHome, planTrustHome } from './plan-authority.mjs';
 import fs from 'fs';
 import path from 'path';
 import tty from 'tty';
@@ -23,7 +22,7 @@ import { deriveGitContext } from './git-context.mjs';
 import { assertNoSymlinkAncestors, writeFileContainedExclusive, readFileNoFollow, readBoundedInput } from './fs-safe.mjs';
 import { withPlanUpdateLock } from './plan-update.mjs';
 import { proofPrerequisites } from './completion.mjs';
-import { recordHash, readReviewRecord, publishReviewRecord } from './review.mjs';
+import { recordHash, readReviewRecord, publishReviewRecord, runtimeRecordPath } from './review.mjs';
 import { learningPointerRel, publicationTarget, learningPublicationCurrent } from './learning-record.mjs';
 import { validateFeedbackFields, publishFeedbackRecord, acceptedFeedbackRecord } from './learning-feedback.mjs';
 import { capabilityOptions, capabilityContext, adaptationContext, loadedResourceUses } from './adaptive-context.mjs';
@@ -105,7 +104,7 @@ function memoryPublicationAuthority({ workspace, copilotHome, home, kind, scope,
   if (scope !== 'private') return { ...base, authorized: false, reason: 'Standing memory authority covers private project learning; shared or corpus publication requires explicit authority' };
   if (!consent.policy.grants.decision) return { ...base, authorized: false, reason: 'Memory publication requires the native decision agent under standing decision authority' };
   if (!consume) return { ...base, authorized: true };
-  const sessionId = readSession(recordRoot || workspace)?.sessionId;
+  const sessionId = readSession(recordRoot || workspace, { home })?.sessionId;
   if (!sessionId) return { ...base, authorized: false, reason: 'Memory decision requires a current native task session' };
   return { ...base, ...inspectMemoryDecision({ ...options, policy: decisionPolicyFromDiscovery(consent), sessionId, memory, consume: true }) };
 }
@@ -135,11 +134,11 @@ function yamlQuote(value) {
  * gate on the verified lane is untouched — insights are a separate episode
  * kind, ranked below verified fixes and barred from promotion.
  */
-export function runInsightCompound({ workspace, copilotHome, flags, log = () => {}, kind = 'insight', home, domainContext = null, authorizedPlan = null }) {
+export function runInsightCompound({ workspace, copilotHome, flags, log = () => {}, kind = 'insight', home, authorizedPlan = null }) {
   let verifiedProof = null;
   let publicationPlan = authorizedPlan;
   if (kind === 'fix') {
-    const selected = authorizedPlan ? { plan: authorizedPlan } : selectPlan(workspace, { planPath: flags.plan, home, domainContext, requireUnique: true });
+    const selected = authorizedPlan ? { plan: authorizedPlan } : selectPlan(workspace, { planPath: flags.plan, home, requireUnique: true });
     if (!selected.plan) return { pass: false, exitCode: 2, kind, path: null, blockedReason: 'Verified fix requires a selected plan' };
     const checked = proofPrerequisites({ workspace, plan: selected.plan, copilotHome });
     if (!checked.pass) return { pass: false, exitCode: 2, kind, path: null, blockedReason: checked.message };
@@ -267,11 +266,10 @@ export function runInsightCompound({ workspace, copilotHome, flags, log = () => 
       nextTools: ['remove or replace the symlinked docs/solutions directory and re-run'],
     };
   }
-  const privateParent = publicationPlan?.fm?.domain_parent && scope === 'private' ? publicationPlan : null;
   const memoryFor = rel => ({ operation: 'publish', kind, scope, destination: path.resolve(target.base, rel), contentDigest: `sha256-${createHash('sha256').update(doc).digest('hex')}`, proofIdentity: verifiedProof?.verificationIdentity || null });
-  const authorizeMemory = (rel, consume) => memoryPublicationAuthority({ workspace, copilotHome, home, kind, scope, recordRoot: privateParent ? planRecordRoot(workspace, privateParent) : workspace, memory: memoryFor(rel), consume });
-  const knowledgeRoot = privateParent ? path.join(planRecordRoot(workspace, privateParent), '.harness/knowledge') : copilotHome ? path.join(copilotHome, 'knowledge') : null;
-  return withKnowledgeIndexLock({ knowledgeRoot, workspace, copilotHome, flags, log, home, plan: privateParent }, rebuild => {
+  const authorizeMemory = (rel, consume) => memoryPublicationAuthority({ workspace, copilotHome, home, kind, scope, recordRoot: workspace, memory: memoryFor(rel), consume });
+  const knowledgeRoot = copilotHome ? path.join(copilotHome, 'knowledge') : null;
+  return withKnowledgeIndexLock({ knowledgeRoot, workspace, copilotHome, flags, log, home }, rebuild => {
     let rel;
     let replayed = false;
     let memoryAuthority;
@@ -329,7 +327,7 @@ export function runInsightCompound({ workspace, copilotHome, flags, log = () => 
     // just-written episode and restore all of it so retrieval state is exactly
     // pre-write, then return a clean, recoverable failure the caller handles.
     const manifestPath = path.join(knowledgeRoot || path.join(workspace, 'knowledge'), 'manifest.yaml');
-    const indexDir = privateParent ? path.join(planRecordRoot(workspace, privateParent), '.harness/knowledge-index') : resolveIndexDir(copilotHome || '', workspace, home);
+    const indexDir = resolveIndexDir(copilotHome || '', workspace, home);
     const snapshots = [
       [manifestPath, snapshotFile(manifestPath)],
       [path.join(indexDir, 'postings.json'), snapshotFile(path.join(indexDir, 'postings.json'))],
@@ -400,7 +398,7 @@ export function runInsightCompound({ workspace, copilotHome, flags, log = () => 
   });
 }
 
-async function runLearningDecision({ workspace, copilotHome, flags, log, domainContext = null }) {
+async function runLearningDecision({ workspace, copilotHome, flags, log }) {
   if (flags.insight) throw new Error('A verified learning decision cannot be combined with --insight');
   // A decision may carry the evidence line, so a terminal is never read.
   if (flags.learningDecision === '-') refuseTerminalStdin('--learning-decision');
@@ -431,15 +429,16 @@ async function runLearningDecision({ workspace, copilotHome, flags, log, domainC
     const fingerprint = evidenceFingerprint(line);
     decision = { ...rest, evidence_sha256: fingerprint.sha256, evidence_bytes: fingerprint.bytes };
   }
-  const selected = selectPlan(workspace, { planPath: flags.plan, session: readSession(workspace), requireUnique: true, home: flags.harnessHome, domainContext });
+  const sessionHome = flags.harnessHome || flags.home;
+  const selected = selectPlan(workspace, { planPath: flags.plan, session: readSession(workspace, { home: sessionHome }), requireUnique: true, home: flags.harnessHome });
   if (!selected.plan) throw new Error('Learning decision requires an unambiguous plan');
   const recordRoot = planRecordRoot(workspace, selected.plan);
   const home = planHome(workspace, selected.plan, flags.harnessHome || process.env.HARNESS_HOME);
   // Exposure is mutable bookkeeping: only new work is judged against it. An
   // exact replay of a completed operation reuses the feedback it accepted.
   let feedback = null, feedbackError = null;
-  try { feedback = validateFeedbackFields(decision, { recordRoot, planPath: selected.plan.path }); } catch (error) { feedbackError = error; }
-  if (feedbackError && readReviewRecord(recordRoot, `.harness/learning/${recordHash(decision.operation)}.json`)?.state !== 'done') throw feedbackError;
+  try { feedback = validateFeedbackFields(decision, { recordRoot, planPath: selected.plan.path, home }); } catch (error) { feedbackError = error; }
+  if (feedbackError && readReviewRecord(recordRoot, `learning/${recordHash(decision.operation)}.json`, { home })?.state !== 'done') throw feedbackError;
   const recordFeedback = record => {
     if (!feedback && !feedbackError) return {};
     try {
@@ -465,15 +464,15 @@ async function runLearningDecision({ workspace, copilotHome, flags, log, domainC
     const legacy = !record.destination && record.digest === recordHash({ decision, proof: checked.value.verificationIdentity });
     if (record.digest !== digest && !legacy) throw new Error('Learning operation identity conflicts with a different decision, destination or proof');
   };
-  const rel = `.harness/learning/${operation}.json`;
-  const existing = readReviewRecord(recordRoot, rel);
+  const rel = `learning/${operation}.json`;
+  const existing = readReviewRecord(recordRoot, rel, { home });
   compatible(existing);
-  const publish = captureDate => runInsightCompound({ workspace, copilotHome, flags: { ...flags, plan: selected.plan.path, title: decision.title, body: decision.body, category: decision.category, tags: Array.isArray(decision.tags) ? decision.tags.join(',') : '', trigger: decision.trigger, claim: decision.claim, evidenceQuote: null, evidenceFingerprint: decision.evidence_sha256 ? { sha256: decision.evidence_sha256, bytes: decision.evidence_bytes } : null, captureDate, operationSuffix: operation.slice(0, 16), publicationScope: decision.scope || 'private' }, log, kind: 'fix', home, domainContext, authorizedPlan: selected.plan });
+  const publish = captureDate => runInsightCompound({ workspace, copilotHome, flags: { ...flags, plan: selected.plan.path, title: decision.title, body: decision.body, category: decision.category, tags: Array.isArray(decision.tags) ? decision.tags.join(',') : '', trigger: decision.trigger, claim: decision.claim, evidenceQuote: null, evidenceFingerprint: decision.evidence_sha256 ? { sha256: decision.evidence_sha256, bytes: decision.evidence_bytes } : null, captureDate, operationSuffix: operation.slice(0, 16), publicationScope: decision.scope || 'private' }, log, kind: 'fix', home, authorizedPlan: selected.plan });
   if (flags.dryRun) return decision.decision === 'publish' ? { ...publish(existing?.captureDate), dryRun: true } : { pass: true, exitCode: 0, dryRun: true, decision: decision.decision, path: null, indexed: null };
-  publishReviewRecord(recordRoot, '.harness/learning/.ready.json', { version: 1 });
+  publishReviewRecord(recordRoot, 'learning/.ready.json', { version: 1 }, { home });
   const pointer = learningPointerRel(selected.plan.path);
-  return withPlanUpdateLock(path.join(recordRoot, pointer), () => withPlanUpdateLock(path.join(recordRoot, rel), () => {
-    const prior = readReviewRecord(recordRoot, rel);
+  return withPlanUpdateLock(runtimeRecordPath(recordRoot, pointer, { home }), () => withPlanUpdateLock(runtimeRecordPath(recordRoot, rel, { home }), () => {
+    const prior = readReviewRecord(recordRoot, rel, { home });
     compatible(prior);
     const priorPublicationCurrent = !prior || learningPublicationCurrent(recordRoot, prior, { workspace, copilotHome, home, plan: selected.plan });
     if (prior?.state === 'done' && priorPublicationCurrent) {
@@ -483,29 +482,29 @@ async function runLearningDecision({ workspace, copilotHome, flags, log, domainC
         if (authority && !authority.authorized) return { pass: false, exitCode: 2, kind: 'fix', path: null, indexed: null,
           blockedReason: `Memory decision required: ${authority.reason}`, memoryDecision: memory, learningRecord: rel };
       }
-      publishReviewRecord(recordRoot, pointer, { version: 1, operation, record: rel });
+      publishReviewRecord(recordRoot, pointer, { version: 1, operation, record: rel }, { home });
       return { ...prior.result, learningRecord: rel, replayed: true, ...recordFeedback(prior) };
     }
     if (feedbackError) throw feedbackError;
     const pending = prior ? { ...prior, digest, ...(destination ? { destination } : {}) } : { version: 1, operation, digest, decision, ...(destination ? { destination } : {}), proof: checked.value, captureDate: new Date().toISOString().slice(0, 10), state: 'pending' };
     const fresh = proofPrerequisites({ workspace, plan: selected.plan, copilotHome });
     if (!fresh.pass || fresh.id !== checked.id) throw new Error('Work changed before learning publication');
-    publishReviewRecord(recordRoot, pointer, { version: 1, operation, record: rel });
-    publishReviewRecord(recordRoot, rel, pending);
+    publishReviewRecord(recordRoot, pointer, { version: 1, operation, record: rel }, { home });
+    publishReviewRecord(recordRoot, rel, pending, { home });
     const result = decision.decision === 'no-learning'
       ? { pass: true, exitCode: 0, decision: 'no-learning', path: null, indexed: null, plan: selected.plan.path, verificationEvidence: checked.value.evidencePath }
       : publish(pending.captureDate);
     const completed = { ...pending, state: result.pass ? 'done' : result.partialRecovery ? 'blocked' : 'pending', result };
-    publishReviewRecord(recordRoot, rel, completed);
+    publishReviewRecord(recordRoot, rel, completed, { home });
     let retainedEvidence;
-    if (result.pass && !selected.plan.fm.domain_parent && decision.decision === 'publish' && (!decision.scope || decision.scope === 'private')
+    if (result.pass && decision.decision === 'publish' && (!decision.scope || decision.scope === 'private')
       && capabilityContext({ workspace, copilotHome, home, limit: 1 })) {
       try {
         retainedEvidence = retainVerifiedPublication({ workspace: recordRoot, home, record: completed });
         if (!retainedEvidence.retained) throw new Error('Verified learning proof could not be retained outside the worktree');
       } catch (error) {
         const failure = { ...result, pass: false, exitCode: 2, blockedReason: `Learning evidence retention failed: ${error.message}` };
-        publishReviewRecord(recordRoot, rel, { ...completed, state: 'blocked', result: failure });
+        publishReviewRecord(recordRoot, rel, { ...completed, state: 'blocked', result: failure }, { home });
         return { ...failure, learningRecord: rel };
       }
     }
@@ -598,7 +597,7 @@ export function runEvidenceMatch({ workspace, flags }) {
   };
 }
 
-async function runCompoundCore({ workspace, copilotHome, flags, log = () => {}, domainContext = null }) {
+async function runCompoundCore({ workspace, copilotHome, flags, log = () => {} }) {
   // A failure-cluster reference belongs only to an insight. Beside a learning decision it would be published late,
   // after a pending record is written, or dropped without a word, so it is refused before anything is read or written.
   if (flags.derivedFrom != null) {
@@ -625,7 +624,7 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {}, 
     flags = { ...flags, evidenceQuote: piped.replace(/\r?\n$/, '') };
   }
   if (flags.learningDecision) {
-    const result = await runLearningDecision({ workspace, copilotHome, flags, log, domainContext });
+    const result = await runLearningDecision({ workspace, copilotHome, flags, log });
     if (result.pass) {
       try {
         const home = flags.harnessHome || flags.home;
@@ -634,10 +633,9 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {}, 
     }
     return result;
   }
-  if (domainContext && flags.insight) throw new Error('Domain learning requires a selected verified parent and an authored learning decision');
   if (flags.insight) return runInsightCompound({ workspace, copilotHome, flags, log, home: flags.harnessHome || flags.home });
-  const session = readSession(domainContext ? validateDomainContext(domainContext, workspace).root : workspace);
-  const selected = selectPlan(workspace, { planPath: flags.plan, session, requireUnique: true, home: flags.harnessHome, domainContext });
+  const session = readSession(workspace, { home: flags.harnessHome || flags.home });
+  const selected = selectPlan(workspace, { planPath: flags.plan, session, requireUnique: true, home: flags.harnessHome });
   if (!selected.plan) {
     return {
       pass: false,
@@ -650,7 +648,7 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {}, 
     };
   }
 
-  const evidence = readEvidence(planRecordRoot(workspace, selected.plan), selected.plan.path);
+  const evidence = readEvidence(planRecordRoot(workspace, selected.plan), selected.plan.path, { home: planHome(workspace, selected.plan, flags.harnessHome || flags.home) });
   const freshness = validateEvidence({
     workspace,
     plan: selected.plan,
@@ -670,7 +668,7 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {}, 
     };
   }
 
-  const knowledgeRoot = selected.plan.fm.domain_parent ? path.join(planRecordRoot(workspace, selected.plan), '.harness/knowledge') : copilotHome ? path.join(copilotHome, 'knowledge') : null;
+  const knowledgeRoot = copilotHome ? path.join(copilotHome, 'knowledge') : null;
 
   const indexed = runIndexKnowledge({
     knowledgeRoot,
@@ -721,7 +719,8 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {}, 
   });
 
   const recordRoot = planRecordRoot(workspace, selected.plan);
-  const sessionState = readSession(recordRoot) || {};
+  const sessionHome = planHome(workspace, selected.plan, flags.harnessHome || flags.home);
+  const sessionState = readSession(recordRoot, { home: sessionHome }) || {};
   writeSession(
     recordRoot,
     {
@@ -729,7 +728,8 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {}, 
       lastCompoundAt: new Date().toISOString(),
       lastIndexEntries: indexed.entries,
     },
-    flags.dryRun
+    flags.dryRun,
+    { home: sessionHome }
   );
 
   return {
@@ -746,15 +746,6 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {}, 
   };
 }
 
-// Optional main-generation maintenance is advisory after the existing proof path.
 export async function runCompound(options) {
-  const result = await runCompoundCore(options);
-  const { flags = {}, workspace, domainContext } = options;
-  if (result.pass && !flags.insight && !flags.dryRun && !domainContext) {
-    try {
-      const maintenance = flowMaintenance({ workspace, home: flags.harnessHome || flags.home });
-      if (maintenance) return { ...result, flowMaintenance: maintenance };
-    } catch { /* Descriptive context cannot overturn verified delivery. */ }
-  }
-  return result;
+  return runCompoundCore(options);
 }

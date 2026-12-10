@@ -135,9 +135,20 @@ export function queryGraph({ workspace, home, operation = 'deps', files = [], de
     facts = read.facts; reused = read.reused;
     const stored = compatible && !cached.unreadable.length && source.state.digest === cached.meta.sourceState.digest
       && cached.meta.fileFactsVersion === FILE_FACTS_VERSION && [...facts].every(([rel, fact]) => fact.hash === cached.files[rel]?.hash);
-    graph = stored ? storedGraph(cached) : buildImportGraph(facts, new Set(inventory.files), { workspace });
-    if (stored) currentGeneration = cached.generation;
-    adjacencyReused = Boolean(stored && graph.adjacency);
+    if (stored) {
+      try {
+        const candidateGraph = storedGraph(cached);
+        indexedAdjacency(candidateGraph, operation === 'dependents' || operation === 'impact');
+        graph = candidateGraph;
+        currentGeneration = cached.generation;
+      } catch {
+        graph = buildImportGraph(facts, new Set(inventory.files), { workspace });
+        currentGeneration = null;
+      }
+    } else {
+      graph = buildImportGraph(facts, new Set(inventory.files), { workspace });
+    }
+    adjacencyReused = Boolean(currentGeneration && graph.adjacency);
     const finalInventory = trackedSourceFiles(workspace);
     const finalHashes = readSourceHashes(workspace, inventory.files);
     const finalSource = captureWorkingSources(workspace, { allowUnborn: true });
@@ -186,6 +197,7 @@ export function queryGraph({ workspace, home, operation = 'deps', files = [], de
   const visited = new Map([[roots[0], { distance: 0, parent: null, edge: null }]]);
   const queue = [roots[0]], selected = [];
   for (let at = 0; at < queue.length; at += 1) {
+    if (routeOperation(operation) && visited.has(roots[1])) break;
     const from = queue[at], distance = visited.get(from).distance, edges = adjacency.get(from) || [];
     if (distance >= depth) {
       if (edges.some(edge => !visited.has(reverse ? edge.from : edge.to))) result.depthLimitReached = true;
@@ -197,7 +209,11 @@ export function queryGraph({ workspace, home, operation = 'deps', files = [], de
         if (selected.length < limit) selected.push(edge);
         else result.omitted.edges += 1;
       }
-      if (!visited.has(to)) { visited.set(to, { distance: distance + 1, parent: from, edge }); queue.push(to); }
+      if (!visited.has(to)) {
+        visited.set(to, { distance: distance + 1, parent: from, edge });
+        queue.push(to);
+        if (routeOperation(operation) && to === roots[1]) break;
+      }
     }
   }
   if (routeOperation(operation)) {

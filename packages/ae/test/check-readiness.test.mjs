@@ -5,14 +5,14 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { inspectCheckReadiness } from '../lib/check-readiness.mjs';
 import { trustResultOf } from '../lib/trust-cmd.mjs';
-import { approveProject } from '../lib/trust.mjs';
+import { approveProject, trustStorePath } from '../lib/trust.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-check-readiness-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const workspace = path.join(root, 'product'), home = path.join(root, 'ae'), copilotHome = path.join(root, 'copilot');
   fs.mkdirSync(workspace);
-  const source = path.join(workspace, '.github/harness/checks.yaml');
+  const source = path.join(workspace, '.ae-project/checks.yaml');
   const write = text => { fs.mkdirSync(path.dirname(source), { recursive: true }); fs.writeFileSync(source, text); };
   return { workspace, home, copilotHome, source, write };
 }
@@ -29,7 +29,7 @@ test('an empty shared config reports concrete check preparation independently of
   assert.deepEqual(result.remediation.command.slice(2, 6), ['checks', 'configure', '--file', '-']);
   assert.ok(result.remediation.command.includes(f.workspace));
   assert.ok(result.remediation.command.includes(f.home));
-  assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
 });
 
 test('missing private configuration is recoverable without creating files', t => {
@@ -39,7 +39,7 @@ test('missing private configuration is recoverable without creating files', t =>
   assert.ok(result.source.startsWith(f.home + path.sep));
   assert.equal(result.sourceDigest, null);
   assert.equal(fs.existsSync(f.home), false);
-  assert.equal(fs.existsSync(path.join(f.workspace, '.github')), false);
+  assert.equal(fs.existsSync(path.join(f.workspace, '.ae-project')), false);
 });
 
 test('configured checks are not executed or confused with passed verification', t => {
@@ -95,6 +95,6 @@ test('trust and readiness use the same explicitly selected home through the call
   approveProject(f); // Simulated person approval in this disposable fixture only.
   const result = await trustResultOf(['status', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome]);
   assert.equal(result.trusted, true);
-  assert.equal(result.store, path.join(f.home, 'trust.yaml'));
+  assert.equal(result.store, trustStorePath(f));
   assert.equal(result.checkReadiness.source, f.source);
 });

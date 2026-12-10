@@ -9,6 +9,7 @@ import { redactRecallEntry } from '../lib/secret-scan.mjs';
 import { rankLearnings } from '../lib/knowledge/retrieve.mjs';
 import { buildContextPack } from '../lib/context-pack.mjs';
 import { ensureStore, storeDir, serializeLearning } from '../lib/knowledge/store.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const AWS = 'AKIAIOSFODNN7EXAMPLE'; // canonical \bAKIA[0-9A-Z]{16}\b shape
 const CONN = 's3://user:AKIAIOSFODNN7EXAMPLE@host'; // \w+://[^:@/]+:[^@/]+@… shape
@@ -86,8 +87,8 @@ test('runOrient redacts every untrusted recall field in BOTH the written pack an
 
     assertNoRawSecret(JSON.stringify(result), 'ae orient --json');
 
-  const pack = fs.readFileSync(path.join(workspace, result.contextPack), 'utf8');
-  assertNoRawSecret(pack, '.harness/context-pack.md');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(workspace), result.contextPack), 'utf8');
+  assertNoRawSecret(pack, 'context-pack.md');
 
   const leak = result.recall.find((r) => r.docid === '[redacted: aws-access-key]');
   assert.ok(leak, 'the leak entry docid is redacted in the orient result');

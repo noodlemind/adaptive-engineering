@@ -5,7 +5,7 @@ import { tokenize, FIELD_BOOSTS } from './tokenize.mjs';
 import { readFileNoFollow, writeFileContained } from './fs-safe.mjs';
 
 // Persist tokenizer/shape compatibility, not only the manifest date.
-export const POSTINGS_INDEX_VERSION = 2;
+export const POSTINGS_INDEX_VERSION = 3;
 
 // Calendar dates cannot distinguish same-day rebuilds in a shared Copilot home.
 export const manifestFingerprint = (content) => crypto.createHash('sha256').update(content).digest('hex');
@@ -33,6 +33,8 @@ function indexEntry(termMap, entry) {
   length += addFieldTokens(termMap, docId, entry.module, FIELD_BOOSTS.module);
   length += addFieldTokens(termMap, docId, entry.summary, FIELD_BOOSTS.summary);
   length += addFieldTokens(termMap, docId, entry.excerpt, FIELD_BOOSTS.excerpt);
+  length += addFieldTokens(termMap, docId, entry.trigger, FIELD_BOOSTS.symptom);
+  length += addFieldTokens(termMap, docId, entry.claim, FIELD_BOOSTS.summary);
   return Math.max(length, 1);
 }
 

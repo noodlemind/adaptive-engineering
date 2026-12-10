@@ -5,8 +5,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { assertNoSymlinkAncestors, readFileNoFollow } from '../fs-safe.mjs';
+import { acquireFileLock, releaseFileLock } from '../file-lock.mjs';
 import { harnessGlobalHome } from '../paths.mjs';
 import { projectHostCorpus } from './projection.mjs';
+import { HOST_COMPILER_VERSION, detectHostEnvironment } from './host-profiles.mjs';
 import { nativeHookConfig } from './native-hook.mjs';
 
 const MANIFEST = '.ae-host.json';
@@ -118,7 +120,7 @@ function atomicWrite(full, value) {
   finally { fs.rmSync(temporary, { force: true }); }
 }
 
-function applyChanges(roots, changes, snapshots, validatePublication) {
+function applyChanges(roots, changes, snapshots, validatePublication, { lockWaitMs = 150, lockStaleMs } = {}) {
   const locks = [path.join(roots.configHome, '.ae-host.lock'), path.join(roots.skillsHome, '.ae-host-skills.lock')].sort();
   const acquired = [];
   const completed = [];
@@ -133,11 +135,22 @@ function applyChanges(roots, changes, snapshots, validatePublication) {
   try {
     for (const lock of locks) {
       const root = lock.startsWith(roots.skillsHome + path.sep) ? roots.skillsHome : roots.configHome;
-      if (!assertNoSymlinkAncestors(root, path.relative(root, lock))) throw new Error('Refusing redirected host setup lock');
+      const recovery = `${lock}.recovery`;
+      if (!assertNoSymlinkAncestors(root, path.relative(root, lock)) || !assertNoSymlinkAncestors(root, path.relative(root, recovery))) throw new Error('Refusing redirected host setup lock');
       fs.mkdirSync(path.dirname(lock), { recursive: true });
-      try { fs.mkdirSync(lock); }
-      catch (error) { if (error.code === 'EEXIST') throw new Error(`Host setup is already locked: ${lock}`); throw error; }
-      acquired.push(lock);
+      try {
+        const handle = acquireFileLock(lock, {
+          waitMs: lockWaitMs,
+          ...(lockStaleMs !== undefined ? { staleMs: lockStaleMs } : {}),
+        });
+        acquired.push(handle);
+      } catch (error) {
+        if (error.code === 'E_USAGE') {
+          if (/unsafe/i.test(error.message)) throw new Error('Refusing redirected host setup lock');
+          if (/busy|locked/i.test(error.message)) throw new Error(`Host setup is already locked: ${lock}`);
+        }
+        throw error;
+      }
     }
     // Revalidate the exact observations that authorized this plan, including
     // unchanged ownership records and absent destinations.
@@ -165,11 +178,11 @@ function applyChanges(roots, changes, snapshots, validatePublication) {
     }
     if (failures.length) error.message += `; rollback preserved changed paths: ${failures.join(', ')}`;
     throw error;
-  } finally { for (const lock of acquired.reverse()) fs.rmdirSync(lock); }
+  } finally { for (const handle of acquired.reverse()) releaseFileLock(handle, { waitMs: Math.max(lockWaitMs, 1000) }); }
 }
 
-function statusOf(roots, manifest, expectedVersion) {
-  if (!manifest) return { configured: false, assetState: 'absent', changed: [] };
+function statusOf(roots, manifest, expectedVersion, expectedCorpusDigest = null) {
+  if (!manifest) return { configured: false, assetState: 'absent', compileState: 'absent', changed: [] };
   const changed = [];
   for (const file of manifest.files) {
     const full = filename(roots, file.root, file.path), current = bytes(full);
@@ -179,7 +192,13 @@ function statusOf(roots, manifest, expectedVersion) {
     const { document, full } = hookDocument(roots, manifest.hooks.path);
     for (const { event, group } of manifest.hooks.groups) if (!(document.hooks?.[event] || []).some(item => equivalent(item, group))) changed.push(full);
   }
-  return { configured: true, assetState: changed.length ? 'changed' : manifest.packageVersion !== expectedVersion ? 'outdated' : 'current', changed: [...new Set(changed)] };
+  const compilerDrifted =
+    (manifest.compilerVersion !== undefined && manifest.compilerVersion !== HOST_COMPILER_VERSION) ||
+    (expectedCorpusDigest && manifest.corpusDigest && manifest.corpusDigest !== expectedCorpusDigest);
+  const outdated = manifest.packageVersion !== expectedVersion || compilerDrifted;
+  const assetState = changed.length ? 'changed' : outdated ? 'outdated' : 'current';
+  const compileState = changed.length ? 'drifted' : outdated ? 'stale' : 'current';
+  return { configured: true, assetState, compileState, changed: [...new Set(changed)] };
 }
 
 /** Install only the selected integration. Configuration is never native proof or trust. */
@@ -208,7 +227,33 @@ export function runHostSetup(options = {}) {
       result.conflicts.push(filename(roots, 'skills', SKILLS_OWNER));
       return { ...result, status: 'conflict', exitCode: 1, reason: 'The skills home belongs to another AE integration' };
     }
-    if (result.verb === 'status') return { ...result, ...statusOf(roots, manifest, packageVersion), capabilities: manifest?.capabilities || {}, limitations: manifest?.limitations || [] };
+    if (result.verb === 'status') {
+      let expectedCorpusDigest = null;
+      if (manifest?.corpusDigest) {
+        try {
+          expectedCorpusDigest = projectHostCorpus({
+            packageRoot,
+            host: result.host,
+            configHome: roots.configHome,
+            skillsHome: roots.skillsHome,
+            home: manifest.home ?? roots.home,
+            personalAgents: options.personalAgents || [],
+          }).corpusDigest;
+        } catch {
+          expectedCorpusDigest = null;
+        }
+      }
+      const detected = detectHostEnvironment({ host: result.host, configHome: roots.configHome, skillsHome: roots.skillsHome, probe: Boolean(options.probe) });
+      return {
+        ...result,
+        ...statusOf(roots, manifest, packageVersion, expectedCorpusDigest),
+        compilerVersion: HOST_COMPILER_VERSION,
+        ...(manifest?.corpusDigest ? { corpusDigest: manifest.corpusDigest } : {}),
+        detected,
+        capabilities: manifest?.capabilities || {},
+        limitations: manifest?.limitations || [],
+      };
+    }
     if (result.verb === 'remove' && !manifest) return { ...result, assetState: 'absent' };
     const changes = [];
     if (result.verb === 'setup') {
@@ -258,10 +303,14 @@ export function runHostSetup(options = {}) {
       }
       if (result.conflicts.length) return { ...result, status: 'conflict', exitCode: 1, reason: 'Unowned or modified host assets were preserved', actions: [] };
       addChange(changes, ownerFile, ownerRaw, json({ schema: 1, host: result.host, configHome: roots.configHome, skillsHome: roots.skillsHome }));
-      const next = { schema: 1, host: result.host, ...roots, packageRoot, packageVersion, capabilities: projection.capabilities, limitations: projection.limitations, files: nextFiles, hooks: hookRecord };
+      const next = { schema: 1, host: result.host, ...roots, packageRoot, packageVersion, compilerVersion: projection.compilerVersion, corpusDigest: projection.corpusDigest, capabilities: projection.capabilities, limitations: projection.limitations, files: nextFiles, hooks: hookRecord };
       addChange(changes, manifestFile, manifestRaw, json(next));
       result.configured = true;
       result.assetState = 'current';
+      result.compileState = 'current';
+      result.compilerVersion = projection.compilerVersion;
+      result.corpusDigest = projection.corpusDigest;
+      result.profile = projection.profile;
     } else {
       for (const file of manifest.files) {
         const full = filename(roots, file.root, file.path), current = read(full);
@@ -282,7 +331,7 @@ export function runHostSetup(options = {}) {
     }
     result.actions = changes.map(change => ({ kind: change.next === null ? 'remove' : change.previous === null ? 'create' : 'update', path: change.full }));
     result.dryRun = Boolean(options.dryRun);
-    if (!options.dryRun) applyChanges(roots, changes, snapshots, options.validatePublication);
+    if (!options.dryRun) applyChanges(roots, changes, snapshots, options.validatePublication, { lockWaitMs: options.lockWaitMs, lockStaleMs: options.lockStaleMs });
     return result;
   } catch (error) {
     return { ...result, status: 'failed', exitCode: 2, configured: false, reason: error.message, actions: [] };

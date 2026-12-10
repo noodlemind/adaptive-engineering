@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { getCorpusRoot } from '../lib/assets.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -156,10 +157,14 @@ function assertColdSlice(slice, { contextVersion = 1 } = {}) {
   }
 }
 
-function assertNoOrientWrites(ws) {
+function assertNoOrientWrites(ws, home = null) {
+  const rtDir = checkoutRuntimeDir(ws, home ? { home } : {});
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'repo-map.md')), false);
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'context-pack.md')), false);
+  assert.equal(fs.existsSync(path.join(rtDir, 'repo-map.md')), false);
+  assert.equal(fs.existsSync(path.join(rtDir, 'context-pack.md')), false);
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'session.json')), false);
+  assert.equal(home ? fs.existsSync(path.join(rtDir, 'session.json')) : false, false);
   assert.equal(fs.existsSync(path.join(ws, 'docs', 'plans')), false);
   assert.equal(fs.existsSync(path.join(ws, '.harness', 'plans')), false);
 }
@@ -244,15 +249,17 @@ test('ae orient --read --json on a cold repo prints neighborhood null and writes
 test('an empty orient --read leaves an existing session file unchanged', () => {
   const c = coldRepo();
   try {
-    const sessionPath = path.join(c.ws, '.harness', 'session.json');
-    fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
+    const sp = path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'session.json');
+    fs.mkdirSync(path.dirname(sp), { recursive: true });
     const body = '{"version":1,"lastQuery":"keep"}\n';
-    fs.writeFileSync(sessionPath, body);
+    fs.writeFileSync(sp, body);
     const result = orient(c, ['--read']);
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.equal(fs.readFileSync(sessionPath, 'utf8'), body);
+    assert.equal(fs.readFileSync(sp, 'utf8'), body);
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'repo-map.md')), false);
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'context-pack.md')), false);
+    assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'repo-map.md')), false);
+    assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md')), false);
   } finally {
     removeRepo(c);
   }
@@ -261,17 +268,19 @@ test('an empty orient --read leaves an existing session file unchanged', () => {
 test('orient --read with a query stores the query and the file list only', () => {
   const c = coldRepo();
   try {
-    const sessionPath = path.join(c.ws, '.harness', 'session.json');
-    fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
-    fs.writeFileSync(sessionPath, `${JSON.stringify({ version: 1, activePlan: 'docs/plans/keep.md' }, null, 2)}\n`);
+    const sp = path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'session.json');
+    fs.mkdirSync(path.dirname(sp), { recursive: true });
+    fs.writeFileSync(sp, `${JSON.stringify({ version: 1, activePlan: 'docs/plans/keep.md' }, null, 2)}\n`);
     const result = orient(c, ['--read', '--query', 'save skips the audit stamp', '--file', 'src/example.js']);
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+    const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
     assert.equal(session.lastQuery, 'save skips the audit stamp');
     assert.deepEqual(session.files, ['src/example.js']);
     assert.equal(session.activePlan, 'docs/plans/keep.md');
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'repo-map.md')), false);
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'context-pack.md')), false);
+    assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'repo-map.md')), false);
+    assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md')), false);
   } finally {
     removeRepo(c);
   }
@@ -281,6 +290,7 @@ test('orient --read on a read-only workspace still returns the slice', { skip: r
   const c = coldRepo();
   try {
     fs.chmodSync(c.ws, 0o555);
+    fs.chmodSync(c.harnessHome, 0o555);
     const result = orient(c, ['--read', '--query', 'save skips the audit stamp']);
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const slice = JSON.parse(result.stdout);
@@ -289,7 +299,11 @@ test('orient --read on a read-only workspace still returns the slice', { skip: r
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'session.json')), false);
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'repo-map.md')), false);
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'context-pack.md')), false);
+    assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'session.json')), false);
+    assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'repo-map.md')), false);
+    assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md')), false);
   } finally {
+    fs.chmodSync(c.harnessHome, 0o755);
     fs.chmodSync(c.ws, 0o755);
     removeRepo(c);
   }
@@ -308,10 +322,11 @@ test('intent detail retrieves an omitted long path and orientation does not prep
   assert.equal(current.intentDiscovery.candidateCount, 1);
   assert.equal(current.intentDiscovery.omittedCount, 1);
   assert.equal(current.nextTools.some(tool => tool.startsWith('ae prepare')), false);
-  const priorSession = fs.readFileSync(path.join(c.ws, '.harness/session.json'), 'utf8');
+  const sp = path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'session.json');
+  const priorSession = fs.readFileSync(sp, 'utf8');
   const page = orient(c, ['--read', '--intent-page', '1', '--intent-page-size', '1']);
   assert.equal(page.status, 0, page.stderr);
   assert.equal(JSON.parse(page.stdout).intentDetail.paths[0].path, rel);
-  assert.equal(fs.readFileSync(path.join(c.ws, '.harness/session.json'), 'utf8'), priorSession);
+  assert.equal(fs.readFileSync(sp, 'utf8'), priorSession);
   for (const bad of [['--intent-page', '0'], ['--intent-page-size', '33']]) assert.equal(orient(c, ['--read', ...bad]).status, 2);
 });

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { readFileNoFollow, readFileTailNoFollow, readPrefixNoFollow, writeFileContained, assertRealpathContained, realpathParentContained, copyFileContainedExclusive } from '../lib/fs-safe.mjs';
+import { readFileNoFollow, readFileTailNoFollow, readPrefixNoFollow, writeFileContained, assertNoSymlinkAncestors, assertRealpathContained, realpathParentContained, copyFileContainedExclusive } from '../lib/fs-safe.mjs';
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const SENTINEL = 'OUTSIDE_SECRET_SENTINEL must never be read through a swapped ancestor.\n';
@@ -294,4 +294,56 @@ test('readFileTailNoFollow: returns the last bytes with a truncated flag, and re
   fs.symlinkSync(outside, path.join(ws, 'away'));
   assert.equal(readFileTailNoFollow(path.join(ws, 'away', 'secret.jsonl'), { root: ws }), null, 'an ancestor escaping the root is refused');
   assert.equal(readFileTailNoFollow(path.join(ws, 'logs'), { root: ws }), null, 'a directory is not a regular file');
+});
+
+test('assertNoSymlinkAncestors allows double-dot filename prefixes, rejects NUL bytes, and rejects non-ENOENT lstat errors', () => {
+  const ws = tmp('toctou-dotdot-');
+  const dotFoo = assertNoSymlinkAncestors(ws, '..foo');
+  assert.equal(dotFoo, path.join(path.resolve(ws), '..foo'));
+  assert.equal(assertNoSymlinkAncestors(ws, 'bad\0file.txt'), null);
+  assert.equal(assertNoSymlinkAncestors('bad\0root', 'file.txt'), null);
+  assert.equal(assertNoSymlinkAncestors(ws, '../escape.txt'), null);
+
+  fs.writeFileSync(path.join(ws, 'regular'), 'not a dir\n');
+  assert.equal(assertNoSymlinkAncestors(ws, 'regular/child.txt'), null, 'ENOTDIR on ancestor must fail closed');
+});
+
+test('writeFileContained rejects writing onto the root itself and catches mkdir ENOTDIR cleanly', () => {
+  const parent = tmp('toctou-rootwrite-');
+  const ws = path.join(parent, 'ws');
+  fs.mkdirSync(ws);
+
+  assert.equal(writeFileContained(ws, '.', 'escape'), null);
+  assert.equal(
+    fs.readdirSync(parent).filter((f) => f.startsWith('.tmp-')).length,
+    0,
+    'must not create temp files outside the root when rel resolves to root',
+  );
+
+  fs.writeFileSync(path.join(ws, 'blocker'), 'file');
+  assert.equal(writeFileContained(ws, 'blocker/child.txt', 'data'), null);
+});
+
+test('copyFileContainedExclusive returns null on a FIFO without blocking', { timeout: 5000 }, () => {
+  if (process.platform === 'win32') return;
+  const srcRoot = tmp('copy-fifo-src-');
+  const destRoot = tmp('copy-fifo-dest-');
+  const fifo = path.join(srcRoot, 'pipe.bin');
+  const lib = new URL('../lib/fs-safe.mjs', import.meta.url).href;
+  assert.equal(spawnSync('mkfifo', [fifo]).status, 0);
+  const probe = `
+    const { copyFileContainedExclusive } = await import(process.argv[1]);
+    const started = Date.now();
+    const got = copyFileContainedExclusive(process.argv[2], 'pipe.bin', process.argv[3], 'out.bin');
+    process.stdout.write(JSON.stringify({ got, elapsed: Date.now() - started }));
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', probe, lib, srcRoot, destRoot], {
+    encoding: 'utf8',
+    timeout: 2000,
+  });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  const body = JSON.parse(result.stdout);
+  assert.equal(body.got, null);
+  assert.ok(body.elapsed < 1000, `elapsed=${body.elapsed}`);
+  assert.equal(fs.existsSync(path.join(destRoot, 'out.bin')), false);
 });

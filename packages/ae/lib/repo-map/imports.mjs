@@ -1,16 +1,83 @@
 import path from 'node:path';
 import { builtinModules } from 'node:module';
 import { createHash } from 'node:crypto';
+import { assertNoSymlinkAncestors, readFileNoFollow } from '../fs-safe.mjs';
 import { SOURCE_EXTENSIONS } from './lexical-extractor.mjs';
 import { loadResolverConfigs, configuredTargets } from './resolver-config.mjs';
 
 export const IMPORT_RESOLVER_VERSION = 2;
-const IMPORT_SUFFIX = /\.(?:js|jsx|mjs|cjs|ts|tsx|py|java)$/i;
+const IMPORT_SUFFIX = /\.(?:js|jsx|mjs|cjs|mts|cts|ts|tsx|py|java)$/i;
 const NODE_BUILTINS = new Set(builtinModules);
+const JAVA_STDLIB_PREFIXES = ['java.', 'javax.', 'jakarta.', 'jdk.'];
+const PYTHON_STDLIB = new Set([
+  '__future__', 'abc', 'argparse', 'array', 'ast', 'asyncio', 'base64', 'bisect', 'builtins',
+  'collections', 'concurrent', 'configparser', 'contextlib', 'copy', 'csv', 'ctypes',
+  'dataclasses', 'datetime', 'decimal', 'difflib', 'email', 'enum', 'errno', 'faulthandler',
+  'fcntl', 'fileinput', 'fnmatch', 'fractions', 'functools', 'gc', 'getopt', 'getpass', 'glob',
+  'gzip', 'hashlib', 'heapq', 'hmac', 'html', 'http', 'importlib', 'inspect', 'io', 'ipaddress',
+  'itertools', 'json', 'keyword', 'linecache', 'locale', 'logging', 'lzma', 'math', 'mimetypes',
+  'mmap', 'multiprocessing', 'numbers', 'operator', 'os', 'pathlib', 'pickle', 'pkgutil',
+  'platform', 'plistlib', 'posixpath', 'pprint', 'profile', 'pstats', 'queue', 'random', 're',
+  'readline', 'reprlib', 'resource', 'secrets', 'select', 'selectors', 'shelve', 'shlex',
+  'shutil', 'signal', 'site', 'smtplib', 'socket', 'socketserver', 'sqlite3', 'ssl', 'stat',
+  'statistics', 'string', 'struct', 'subprocess', 'sys', 'sysconfig', 'tarfile', 'tempfile',
+  'textwrap', 'threading', 'time', 'timeit', 'tkinter', 'tomllib', 'traceback', 'tracemalloc',
+  'types', 'typing', 'unicodedata', 'unittest', 'urllib', 'uuid', 'venv', 'warnings', 'weakref',
+  'webbrowser', 'xml', 'xmlrpc', 'zipfile', 'zipimport', 'zlib', 'zoneinfo',
+]);
 const edgeId = (...parts) => `edge:${createHash('sha256').update(JSON.stringify(parts)).digest('hex')}`;
 
+function languageFamily(rel) {
+  if (/\.[cm]?[jt]sx?$/i.test(rel)) return 'js';
+  if (/\.py$/i.test(rel)) return 'py';
+  if (/\.java$/i.test(rel)) return 'java';
+  return null;
+}
+
+function filterByLanguage(rels, fromRel) {
+  const family = languageFamily(fromRel);
+  const items = [...(rels || [])];
+  if (!family) return items;
+  return items.filter((rel) => languageFamily(rel) === family);
+}
+
+function loadPackageDependencies(workspace) {
+  const deps = new Set();
+  if (!workspace) return deps;
+  const full = assertNoSymlinkAncestors(workspace, 'package.json');
+  if (!full) return deps;
+  const text = readFileNoFollow(full, { root: workspace, maxBytes: 200_000 });
+  if (!text) return deps;
+  try {
+    const pkg = JSON.parse(text);
+    if (!pkg || typeof pkg !== 'object') return deps;
+    for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+      if (pkg[section] && typeof pkg[section] === 'object') {
+        for (const name of Object.keys(pkg[section])) deps.add(name);
+      }
+    }
+  } catch { /* malformed package.json contributes no deps */ }
+  return deps;
+}
+
+function isDeclaredNpmDep(specifier, deps) {
+  if (!deps?.size || specifier.startsWith('.') || specifier.startsWith('/')) return false;
+  const parts = specifier.split('/');
+  const pkgName = specifier.startsWith('@') ? (parts.length >= 2 ? `${parts[0]}/${parts[1]}` : '') : parts[0];
+  return Boolean(pkgName && deps.has(pkgName));
+}
+
+function isExternalImport(fromRel, cleaned, pkgDeps) {
+  if (!cleaned || cleaned.startsWith('node:') || NODE_BUILTINS.has(cleaned)) return true;
+  const family = languageFamily(fromRel);
+  if (family === 'py') return PYTHON_STDLIB.has(cleaned.split('.')[0]);
+  if (family === 'java') return JAVA_STDLIB_PREFIXES.some((prefix) => cleaned.startsWith(prefix));
+  if (family === 'js' && !cleaned.startsWith('.')) return isDeclaredNpmDep(cleaned, pkgDeps);
+  return false;
+}
+
 function uniqueOther(rels, fromRel) {
-  const hits = [...(rels || [])];
+  const hits = filterByLanguage(rels, fromRel);
   return hits.length === 1 && hits[0] !== fromRel ? hits : [];
 }
 
@@ -108,6 +175,7 @@ function targetsFor(fromRel, specifier, lookup, trackedSet) {
 export function importResolver(trackedSet, { workspace } = {}) {
   const lookup = moduleIndex(trackedSet);
   const configs = loadResolverConfigs(workspace);
+  const pkgDeps = loadPackageDependencies(workspace);
   return (from, specifier, { occurrence } = {}) => {
     const cleaned = String(specifier).replace(/['"]/g, '').trim();
     if (!cleaned || cleaned.startsWith('node:') || NODE_BUILTINS.has(cleaned)) return { targets: [], resolution: null, reason: 'external' };
@@ -121,14 +189,14 @@ export function importResolver(trackedSet, { workspace } = {}) {
     };
     if (/\.java$/i.test(from) && occurrence?.bindings?.some(binding => binding.kind === 'static')) {
       const owner = cleaned.slice(0, cleaned.lastIndexOf('.'));
-      const matches = [...(lookup.suffix.get(owner.split('.').join('/')) || [])].filter(file => file !== from);
-      if (matches.length === 1) return { targets: matches, resolution: 'unique-local', reason: null };
-      if (matches.length > 1) return { targets: [], candidates: matches, resolution: null, reason: 'ambiguous' };
+      const matches = filterByLanguage(lookup.suffix.get(owner.split('.').join('/')), from);
+      if (matches.length === 1 && matches[0] !== from) return { targets: matches, resolution: 'unique-local', reason: null };
+      if (matches.length > 1) return { targets: [], candidates: matches.filter(file => file !== from), resolution: null, reason: 'ambiguous' };
     }
     const targets = targetsFor(from, cleaned, lookup, trackedSet);
     const relative = cleaned.startsWith('.');
     if (targets.length) return { targets, resolution: relative ? 'relative' : 'unique-local', reason: null };
-    if (!cleaned || cleaned.startsWith('node:') || NODE_BUILTINS.has(cleaned)) return { targets, resolution: null, reason: 'external' };
+    if (isExternalImport(from, cleaned, pkgDeps)) return { targets: [], resolution: null, reason: 'external' };
     let candidates;
     if (relative) {
       const rel = cleaned.startsWith('./') || cleaned.startsWith('../') ? cleaned : dotsToRelative(cleaned);
@@ -136,11 +204,12 @@ export function importResolver(trackedSet, { workspace } = {}) {
       if (normalized === from) return { targets, resolution: null, reason: 'self' };
       candidates = pathCandidates(normalized, from, trackedSet);
     } else if (cleaned.includes('/')) {
-      candidates = lookup.exact.get(cleaned.replace(IMPORT_SUFFIX, ''));
+      candidates = filterByLanguage(lookup.exact.get(cleaned.replace(IMPORT_SUFFIX, '')), from);
     } else {
-      candidates = lookup.suffix.get(cleaned.replace(IMPORT_SUFFIX, '').split('.').filter(Boolean).join('/'));
+      candidates = filterByLanguage(lookup.suffix.get(cleaned.replace(IMPORT_SUFFIX, '').split('.').filter(Boolean).join('/')), from);
     }
-    return { targets, candidates: [...(candidates || [])].filter(file => file !== from).slice(0, 32), resolution: null, reason: (candidates?.size ?? candidates?.length ?? 0) > 1 ? 'ambiguous' : 'unresolved' };
+    const filtered = (candidates || []).filter(file => file !== from);
+    return { targets, candidates: filtered.slice(0, 32), resolution: null, reason: filtered.length > 1 ? 'ambiguous' : 'unresolved' };
   };
 }
 

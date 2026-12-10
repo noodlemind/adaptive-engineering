@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { EXIT } from '../lib/style.mjs';
 import { LOOKUP_KINDS, PENDING_KINDS, lookupEntity } from '../lib/retrieval/lookup.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -14,7 +15,7 @@ function fixtureWorkspace() {
   const ws = tempDir('lookup-ws-');
   fs.mkdirSync(path.join(ws, 'docs', 'plans'), { recursive: true });
   fs.mkdirSync(path.join(ws, '.github', 'skills', 'demo'), { recursive: true });
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
   fs.writeFileSync(
     path.join(ws, 'docs', 'plans', '2026-01-01-demo.md'),
     '---\nplan_schema: 1\ntitle: "Demo plan"\nstatus: review\nplan_lock: true\nphase: 2\n---\n\n# Demo plan\n\nbody line\n',
@@ -24,7 +25,7 @@ function fixtureWorkspace() {
     '---\nname: demo\ndescription: A demo skill\n---\n\nBody.\n',
   );
   fs.writeFileSync(
-    path.join(ws, '.github', 'harness', 'checks.yaml'),
+    path.join(ws, '.ae-project', 'checks.yaml'),
     'version: 1\nchecks:\n  harness-tests:\n    command: ["npm", "test"]\n    timeout_seconds: 600\n  build-assets:\n    command: ["npm", "run", "build:assets"]\n',
   );
   fs.writeFileSync(path.join(ws, 'README.md'), 'hello world\nsecond line\n');
@@ -121,7 +122,7 @@ test('lookup skill resolves from the Copilot home and check stays on workspace c
 
   const check = call('check', 'harness-tests', ws);
   assert.equal(check.id, 'harness-tests');
-  assert.equal(check.location, '.github/harness/checks.yaml');
+  assert.equal(check.location, '.ae-project/checks.yaml');
   assert.equal(check.metadata.timeoutSeconds, 600);
 });
 
@@ -158,9 +159,10 @@ test('lookup event reports the identifier it actually accepts', () => {
   const err = expectThrow(() => call('event', 'sess-1', ws));
   assert.equal(err.code, 'E_NOT_FOUND');
 
-  fs.mkdirSync(path.join(ws, '.harness'), { recursive: true });
+  const eventsFile = eventPath(ws);
+  fs.mkdirSync(path.dirname(eventsFile), { recursive: true });
   fs.writeFileSync(
-    path.join(ws, '.harness', 'events.jsonl'),
+    eventsFile,
     `${JSON.stringify({ type: 'command.start', session: 'sess-1' })}\n${JSON.stringify({ type: 'command.result', session: 'sess-1' })}\n`,
   );
   const out = call('event', 'sess-1', ws);
@@ -177,8 +179,9 @@ test('a secret in file content never reaches the preview', () => {
 
 test('a malformed events file does not crash the resolver', () => {
   const ws = fixtureWorkspace();
-  fs.mkdirSync(path.join(ws, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.harness', 'events.jsonl'), 'not json\n{"type":"x","session":"s"}\n');
+  const eventsFile = eventPath(ws);
+  fs.mkdirSync(path.dirname(eventsFile), { recursive: true });
+  fs.writeFileSync(eventsFile, 'not json\n{"type":"x","session":"s"}\n');
   const out = call('event', 's', ws);
   assert.equal(out.metadata.count, 1, 'unparseable lines are skipped, not fatal');
 });

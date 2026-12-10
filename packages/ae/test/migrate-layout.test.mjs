@@ -57,7 +57,7 @@ test('migrate moves gitignored docs/plans, solutions, and session files out of t
   writeSession(ws, {
     activePlan: 'docs/plans/2026-09-16-feat-legacy-plan.md',
     gatedPlan: 'docs/plans/2026-09-16-feat-legacy-plan.md',
-  });
+  }, false, { home: harnessHome });
 
   const res = run(['migrate'], { ws, home, harnessHome });
   assert.equal(res.status, 0, res.stderr + res.stdout);
@@ -74,7 +74,7 @@ test('migrate moves gitignored docs/plans, solutions, and session files out of t
   assert.ok(fs.existsSync(path.join(store, 'codebase-map.md')));
   const overlay = path.join(store, 'docs/solutions/perf/hot-table.md');
   assert.ok(fs.existsSync(overlay), `expected overlay episode at ${overlay}`);
-  const session = readSession(ws);
+  const session = readSession(ws, { home: harnessHome });
   const movedPlan = path.join(store, 'plans/2026-09-16-feat-legacy-plan.md');
   assert.equal(session.activePlan, movedPlan);
   assert.equal(session.gatedPlan, movedPlan);
@@ -87,12 +87,12 @@ test('migrate rewrites a session that points at .harness/plans and keeps untrack
   const harnessHome = temp('mig-sess-hh-');
   write(ws, '.harness/plans/2026-09-16-fix-session-plan.md', '---\ntitle: session\n---\n');
   write(ws, 'knowledge/solutions/java/draft.md', '---\ntitle: draft\n---\n\nlocal\n');
-  writeSession(ws, { activePlan: '.harness/plans/2026-09-16-fix-session-plan.md' });
+  writeSession(ws, { activePlan: '.harness/plans/2026-09-16-fix-session-plan.md' }, false, { home: harnessHome });
   const res = run(['migrate'], { ws, home, harnessHome });
   assert.equal(res.status, 0, res.stderr + res.stdout);
   const store = projectStoreDir(ws, { home: harnessHome });
   const moved = path.join(store, 'plans/2026-09-16-fix-session-plan.md');
-  assert.equal(readSession(ws).activePlan, moved);
+  assert.equal(readSession(ws, { home: harnessHome }).activePlan, moved);
   assert.ok(fs.existsSync(path.join(store, 'docs/solutions/java/draft.md')));
   assert.equal(fs.existsSync(path.join(store, 'knowledge/solutions/java/draft.md')), false);
 });
@@ -157,7 +157,7 @@ test('migrate reports a conflict instead of overwriting the destination', () => 
   writeSession(ws, {
     activePlan: 'docs/plans/2026-09-16-feat-clash-plan.md',
     gatedPlan: 'docs/plans/2026-09-16-feat-clash-plan.md',
-  });
+  }, false, { home: harnessHome });
   const res = run(['migrate'], { ws, home, harnessHome });
   assert.equal(res.status, 5, res.stderr + res.stdout);
   const out = JSON.parse(res.stdout);
@@ -165,7 +165,7 @@ test('migrate reports a conflict instead of overwriting the destination', () => 
   assert.equal(out.sessionRewritten, false);
   assert.equal(fs.readFileSync(path.join(ws, 'docs/plans/2026-09-16-feat-clash-plan.md'), 'utf8'), 'source\n');
   assert.equal(fs.readFileSync(path.join(projectStoreDir(ws, { home: harnessHome }), 'plans/2026-09-16-feat-clash-plan.md'), 'utf8'), 'destination\n');
-  const session = readSession(ws);
+  const session = readSession(ws, { home: harnessHome });
   assert.equal(session.activePlan, 'docs/plans/2026-09-16-feat-clash-plan.md');
 });
 

@@ -23,6 +23,7 @@ import { retrievalExclusion } from '../lib/knowledge/retrieve.mjs';
 import { writeRecheckConfig, writeStoreConfig } from '../lib/knowledge/store.mjs';
 import { consolidateCandidates } from '../lib/knowledge/consolidate.mjs';
 import { failureClusterId } from '../lib/learning-recheck.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const tempDir = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
@@ -97,13 +98,13 @@ test('promote emits a reviewable, digest-bound op-set and apply lands it golden 
   assert.equal(emitted.ops, 1);
   assert.equal(emitted.remaining, 0);
   assert.equal(emitted.bucketKey, key);
-  const opset = JSON.parse(fs.readFileSync(path.join(ws, PROMOTE_OPS_REL), 'utf8'));
+  const opset = JSON.parse(fs.readFileSync(emitted.opsPath, 'utf8'));
   assert.equal(opset.promotion.branchKey, key);
   assert.match(opset.promotion.digest, /^[0-9a-f]{64}$/);
   assert.equal(opset.ops[0].op, 'ADD');
   assert.equal(opset.ops[0].source.id, 'sql/claim-a');
 
-    const applied = applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home });
+    const applied = applyOps({ workspace: ws, opsPath: emitted.opsPath, home });
   assert.equal(applied.exitCode, 0, JSON.stringify(applied.rejected));
     assert.equal(applied.layer, 'golden');
   assert.equal(applied.bucketKey, null);
@@ -178,11 +179,11 @@ test('promotion of a shadowing claim maps to SUPERSEDE; a protected golden targe
 
   const emitted = buildPromotionOps({ workspace: ws, home, all: true });
   assert.equal(emitted.pass, true, emitted.blockedReason);
-  const opset = JSON.parse(fs.readFileSync(path.join(ws, PROMOTE_OPS_REL), 'utf8'));
+  const opset = JSON.parse(fs.readFileSync(emitted.opsPath, 'utf8'));
   assert.equal(opset.ops[0].op, 'SUPERSEDE', 'shadow-of-golden maps to SUPERSEDE');
   assert.equal(opset.ops[0].target, 'sql/guarded');
 
-  const applied = applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home });
+  const applied = applyOps({ workspace: ws, opsPath: emitted.opsPath, home });
   assert.equal(applied.exitCode, 0, 'dispute path exits 0 with E_DISPUTED rejection recorded');
   assert.equal(applied.rejected[0]?.code, 'E_DISPUTED');
   const golden = listLearnings(dir).find((l) => l.id === 'sql/guarded');
@@ -210,11 +211,11 @@ test('episodes-only overlap maps to STRENGTHEN; identical claims are skipped', (
 
   const emitted = buildPromotionOps({ workspace: ws, home, all: true });
   assert.equal(emitted.pass, true, emitted.blockedReason);
-  const opset = JSON.parse(fs.readFileSync(path.join(ws, PROMOTE_OPS_REL), 'utf8'));
+  const opset = JSON.parse(fs.readFileSync(emitted.opsPath, 'utf8'));
   assert.equal(opset.ops[0].op, 'STRENGTHEN', 'episodes-only overlap maps to STRENGTHEN');
   assert.deepEqual(opset.ops[0].episodes.map((e) => e.path), [branchEp.path]);
 
-  const applied = applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home });
+  const applied = applyOps({ workspace: ws, opsPath: emitted.opsPath, home });
   assert.equal(applied.exitCode, 0, JSON.stringify(applied.rejected));
   const golden = listLearnings(dir).find((l) => l.id === 'sql/same-claim');
   assert.equal(golden.fm.episodes.length, 2, 'golden gained the branch evidence');
@@ -234,14 +235,14 @@ test('--all chunks under MAX_OPS_PER_RUN with deterministic ordering and remaini
   assert.equal(emitted.pass, true, emitted.blockedReason);
   assert.equal(emitted.ops, 5, 'chunked at MAX_OPS_PER_RUN');
   assert.equal(emitted.remaining, 2);
-  const opset = JSON.parse(fs.readFileSync(path.join(ws, PROMOTE_OPS_REL), 'utf8'));
+  const opset = JSON.parse(fs.readFileSync(emitted.opsPath, 'utf8'));
   assert.deepEqual(
     opset.ops.map((o) => o.source.id),
     ['sql/chunk-00', 'sql/chunk-01', 'sql/chunk-02', 'sql/chunk-03', 'sql/chunk-04'],
     'deterministic id ordering is the cursor'
   );
 
-  const applied = applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home });
+  const applied = applyOps({ workspace: ws, opsPath: emitted.opsPath, home });
   assert.equal(applied.exitCode, 0, JSON.stringify(applied.rejected));
 
   // Next emission drains the remainder — the tombstoned five drop out.
@@ -249,7 +250,7 @@ test('--all chunks under MAX_OPS_PER_RUN with deterministic ordering and remaini
   assert.equal(next.pass, true, next.blockedReason);
   assert.equal(next.ops, 2);
   assert.equal(next.remaining, 0);
-  const nextSet = JSON.parse(fs.readFileSync(path.join(ws, PROMOTE_OPS_REL), 'utf8'));
+  const nextSet = JSON.parse(fs.readFileSync(next.opsPath, 'utf8'));
   assert.deepEqual(nextSet.ops.map((o) => o.source.id), ['sql/chunk-05', 'sql/chunk-06']);
 });
 
@@ -259,7 +260,7 @@ test('a tampered promote-ops file is rejected by the digest binding — and a re
   seedBucketLearning(ws, home, 'tampered');
   const emitted = buildPromotionOps({ workspace: ws, home, all: true });
   assert.equal(emitted.pass, true, emitted.blockedReason);
-  const opsFull = path.join(ws, PROMOTE_OPS_REL);
+  const opsFull = path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL);
   const pristine = fs.readFileSync(opsFull, 'utf8');
   const { dir } = ensureStore(ws, { home });
 
@@ -294,7 +295,7 @@ test('a re-digested promotion op cannot rename its destination, and a refused ru
   seedBucketLearning(ws, home, 'bound-claim');
   const { dir } = ensureStore(ws, { home });
   const key = branchKeyFor('feature/bind');
-  const opsFull = path.join(ws, PROMOTE_OPS_REL);
+  const opsFull = path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL);
 
   assert.equal(buildPromotionOps({ workspace: ws, home, all: true }).pass, true);
   const renamed = JSON.parse(fs.readFileSync(opsFull, 'utf8'));
@@ -325,7 +326,7 @@ test('a re-digested promotion op cannot rename its destination, and a refused ru
 test('a re-digested promotion STRENGTHEN cannot graft its source evidence onto an unrelated golden claim', () => {
   const ws = featureWorkspace('feature/graft');
   const home = tempDir('promo-home12-');
-  const opsFull = path.join(ws, PROMOTE_OPS_REL);
+  const opsFull = path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL);
 
   // A legitimately promoted golden claim — the graft victim.
   seedBucketLearning(ws, home, 'victim');
@@ -367,7 +368,7 @@ test('a re-digested promotion op cannot tombstone unrelated golden claims throug
   commitStore(dir, 'seed: unrelated golden claims');
 
   seedBucketLearning(ws, home, 'authentic');
-  const opsFull = path.join(ws, PROMOTE_OPS_REL);
+  const opsFull = path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL);
   assert.equal(buildPromotionOps({ workspace: ws, home, all: true }).pass, true);
   const pristine = fs.readFileSync(opsFull, 'utf8');
   const emitted = JSON.parse(pristine).ops[0];
@@ -501,7 +502,7 @@ test('prune removes buckets by key, by merged/tombstoned state, and by staleness
   // Promote everything → the bucket becomes fully tombstoned (prunable).
   const emitted = buildPromotionOps({ workspace: ws, home, all: true });
   assert.equal(emitted.pass, true, emitted.blockedReason);
-  assert.equal(applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home }).exitCode, 0);
+  assert.equal(applyOps({ workspace: ws, opsPath: emitted.opsPath, home }).exitCode, 0);
 
   // --merged sweeps the fully-tombstoned bucket.
   const merged = pruneBuckets({ workspace: ws, home, merged: true });
@@ -549,7 +550,7 @@ test('promotion carries a branch answer with its original time, so a cluster tha
   busyUntil(5);
   for (const plan of ['docs/plans/a.md', 'docs/plans/b.md']) {
     const record = { plan, outcome: 'failed', verifiedAt: new Date().toISOString(), checks: [{ id: 'unit', status: 'failed', exitCode: 1, stderr: 'again' }] };
-    const file = path.join(ws, '.harness/evidence/history', `${crypto.createHash('sha256').update(JSON.stringify(record)).digest('hex')}.json`);
+    const file = path.join(checkoutRuntimeDir(ws, { home }), 'evidence/history', `${crypto.createHash('sha256').update(JSON.stringify(record)).digest('hex')}.json`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(record));
   }
@@ -558,7 +559,7 @@ test('promotion carries a branch answer with its original time, so a cluster tha
 
   const emitted = buildPromotionOps({ workspace: ws, home, all: true });
   assert.equal(emitted.pass, true, emitted.blockedReason);
-  const applied = applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home });
+  const applied = applyOps({ workspace: ws, opsPath: path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL), home });
   assert.equal(applied.exitCode, 0, JSON.stringify(applied.rejected));
   const goldenAnswer = readLedger(dir).find((e) => e.learning === 'sql/unit-answer' && e.path === rel);
   assert.ok(goldenAnswer, 'the golden ledger consumed the episode');

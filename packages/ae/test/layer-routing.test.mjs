@@ -163,7 +163,7 @@ test('golden lane accepts default-branch-provenance episodes; branch lane accept
 test('orient-recorded branch disagreement produces the advisory warning', () => {
   const ws = clonedWorkspace();
   const home = tempDir('route-home4-');
-  writeSession(ws, { sessionId: 's1', gitBranch: 'main' });
+  writeSession(ws, { sessionId: 's1', gitBranch: 'main' }, false, { home });
   git(ws, ['checkout', '-qb', 'feature/drifted']);
   const warnings = [];
   const routing = resolveWriteLayer({ workspace: ws, home, log: (m) => warnings.push(m) });

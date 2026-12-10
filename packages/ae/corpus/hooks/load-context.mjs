@@ -2,8 +2,10 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'fs';
 import path from 'path';
-import { planDisplayPath, planRoots } from './lib/external-plans.mjs';
+import { checkoutRuntimeDir, planDisplayPath, planRoots } from './lib/external-plans.mjs';
+import { sessionStatePath } from './lib/session-state.mjs';
 import { resolveHookWorkspace } from './lib/tool-payload.mjs';
+import { runtimeHome } from './lib/runtime-identity.mjs';
 import { unwrapOrientSlice } from './lib/orient-slice.mjs';
 import { nodeAuthority } from './lib/authority-bin.mjs';
 
@@ -96,7 +98,7 @@ function planPriority(fm) {
 }
 
 function findActivePlan(workspace) {
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
+  const sessionPath = sessionStatePath(workspace);
   if (fs.existsSync(sessionPath)) {
     try {
       const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
@@ -153,9 +155,9 @@ const parts = [
   'Before planning or editing a skill, agent, instruction, check, reference, or solution, read <copilot-home>/skills/create-primitive/SKILL.md with the host read tool and follow it. A not-truncated read of that SKILL.md is activation. A plan label is not skill activation.',
   'During Deliver verification, run only checks named in the plan verification.required list. Report unrelated check failures; do not repair them or expand Impacted Files for them.',
 ];
-const pack = path.join(workspace, '.harness', 'context-pack.md');
+const pack = path.join(checkoutRuntimeDir(workspace, { home: runtimeHome() }), 'context-pack.md');
 if (fs.existsSync(pack)) {
-  parts.push(`Read harness context pack: .harness/context-pack.md`);
+  parts.push(`Read harness context pack: ae get --path context-pack.md`);
 }
 const plan = findActivePlan(workspace);
 if (plan) {

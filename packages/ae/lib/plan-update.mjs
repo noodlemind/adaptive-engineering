@@ -1,6 +1,5 @@
-import { planRecordRoot, planHome, domainPlanPath, validateDomainContext } from './domain-context.mjs';
+import { authorizeProjectPlan, planRecordRoot, planHome } from './plan-authority.mjs';
 import { planWithText } from './plan-parse.mjs';
-import { sharedIntentCheck } from './domain-bindings.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
@@ -22,12 +21,10 @@ import { validatePlanSchema } from './plan-schema.mjs';
 import { validatePlanReadiness, gapEvidenceCheck } from './plan-readiness.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
 import { validatePlanScope } from './plan-scope.mjs';
-import { readReviewRecord, publishReviewRecord, recordHash } from './review.mjs';
+import { readReviewRecord, publishReviewRecord, recordHash, runtimeRecordPath } from './review.mjs';
 import { reviewHash } from './review-preparation.mjs';
 import { readEvidence, planDigest } from './evidence.mjs';
 import { readPlanRecord } from './plan-record.mjs';
-import { authorizeProjectPlan } from './domain-context.mjs';
-import { domainLinkCheck, domainCoordinatorCheck, snapshotDomainCoordinator, validateCoordinatorBinding } from './domain-delivery.mjs';
 import { inspectHostIntent, validateObservedIntent, publishObservedIntent } from './host-intent.mjs';
 
 const PLAN_STATUSES = ['open', 'planned', 'in-progress', 'review', 'done', 'blocked-capability', 'needs-info'];
@@ -54,8 +51,7 @@ function realDirectory(dir) {
 }
 
 /** Directories a plan-update may write. The external store, plus legacy in-repo plans. */
-export function planUpdateRoots(workspace, { home, domainContext } = {}) {
-  if (domainContext) return [validateDomainContext(domainContext, workspace).plansDir];
+export function planUpdateRoots(workspace, { home } = {}) {
   return [
     externalPlansDir(workspace, { home }),
     ...LEGACY_PLAN_RELS.map((rel) => path.join(workspace, rel)),
@@ -85,15 +81,9 @@ export function withPlanUpdateLock(full, fn) {
  * A bare name may match one plan. An explicit path is used as given.
  * Symlinks are refused before any path is resolved through them.
  */
-export function resolvePlanUpdateFile(workspace, planArg, { home, domainContext } = {}) {
+export function resolvePlanUpdateFile(workspace, planArg, { home } = {}) {
   if (typeof planArg !== 'string' || !planArg.trim()) throw usage('plan-update: --plan is required');
   const raw = planArg.trim();
-  if (domainContext) {
-    validateDomainContext(domainContext, workspace);
-    const full = domainPlanPath(domainContext, raw);
-    if (!loadPlan(workspace, full, { home, domainContext })) throw usage('domain parent is unreadable or outside its authorized plan store');
-    return full;
-  }
   const bare = !raw.includes('/') && !raw.includes('\\');
   let listedPath;
   if (bare) {
@@ -314,50 +304,28 @@ function publishPlanFile(full, text) {
   }
 }
 
-export function planUpdateActorCheck({ workspace, plan, input }) {
-  if (!plan?.fm?.domain_parent) return { pass: true, message: 'No domain coordinator mutation authority' };
-  const next = input?.action === 'amend' && input.authority?.scope === 'domain-intent' ? input.changes?.domainParent?.coordinator : null;
-  if (!next) return domainCoordinatorCheck({ workspace, plan });
-  try {
-    const current = snapshotDomainCoordinator(workspace), accepted = plan.fm.domain_parent.coordinator;
-    if (reviewHash({ ...current, initial_head: null }) !== reviewHash({ ...accepted, initial_head: null })) return { pass: false, message: 'A coordinator refresh must be accepted by the original coordinator physical identity' };
-    return validateCoordinatorBinding(next.root, next);
-  } catch (error) { return { pass: false, message: error.message }; }
-}
-
-function proposedDomainLink({ workspace, original, proposed, input, copilotHome }) {
-  if (original.fm.domain_parent && input.action === 'amend' && input.authority?.scope === 'domain-intent' && input.changes?.domainParent?.coordinator) {
-    return validateCoordinatorBinding(proposed.fm.domain_parent.coordinator.root, proposed.fm.domain_parent.coordinator);
-  }
-  return domainLinkCheck({ workspace, plan: proposed, copilotHome, home: planHome(workspace, proposed) });
-}
-
-function structuredPlanUpdate({ workspace, full, input, flags, dryRun, domainContext = null, home }) {
+function structuredPlanUpdate({ workspace, full, input, flags, dryRun, home }) {
   validatePlanDecision(input);
   const copilotHome = resolveCopilotHome(flags.copilotHome);
-  const preview = loadPlan(workspace, full, { home, domainContext });
+  const preview = loadPlan(workspace, full, { home });
   if (!preview) throw usage('plan is unreadable');
-  const actor = planUpdateActorCheck({ workspace, plan: preview, input });
-  if (!actor.pass) throw usage(actor.message);
   return withPlanUpdateLock(full, () => {
-    const plan = loadPlan(workspace, full, { home, domainContext });
+    const plan = loadPlan(workspace, full, { home });
     if (!plan) throw usage('plan is unreadable');
-    const actor = planUpdateActorCheck({ workspace, plan, input });
-    if (!actor.pass) throw usage(actor.message);
     const recordRoot = planRecordRoot(workspace, plan);
-    const shared = () => sharedIntentCheck(workspace, plan, { home: planHome(workspace, plan) });
-    const rel = `.harness/operations/plans/${reviewHash({ plan: plan.path, operation: input.id })}.json`;
+    const recordHome = planHome(workspace, plan, home);
+    const rel = `operations/plans/${reviewHash({ plan: plan.path, operation: input.id })}.json`;
     const inputDigest = reviewHash(input);
-    const existing = readReviewRecord(recordRoot, rel);
-    if (!existing && fs.lstatSync(path.join(recordRoot, rel), { throwIfNoEntry: false })) throw usage('operation identity has a corrupt journal');
+    const existing = readReviewRecord(recordRoot, rel, { home: recordHome });
+    if (!existing && fs.lstatSync(runtimeRecordPath(recordRoot, rel, { home: recordHome }), { throwIfNoEntry: false })) throw usage('operation identity has a corrupt journal');
     const operation = reviewHash({ plan: plan.path, inputDigest });
     if (existing && (existing.version !== 1 || existing.operation !== operation || existing.inputDigest !== inputDigest || existing.plan !== plan.path || existing.value?.plan !== plan.path || existing.value?.before !== input.expect || existing.value?.action !== input.action || typeof existing.value?.text !== 'string' || planRevision(existing.value.text) !== existing.value.after || reviewHash(existing.value) !== existing.integrity)) throw usage('operation identity has different or corrupt payload');
-    if (existing?.state === 'completed') return { ...existing.result, workflow: planWorkflow(plan, { workspace }), replayed: true, currentRevision: planRevision(plan.text), current: planRevision(plan.text) === existing.value.after && inspectHostIntent({ workspace, planPath: plan.path, revision: planRevision(plan.text) }).state !== 'pending' && intentSourcesCheck(plan, workspace).pass && gapEvidenceCheck(workspace, plan).pass && validatePlanSchema(plan).pass && shared().pass && domainLinkCheck({ workspace, plan, copilotHome, home: planHome(workspace, plan) }).pass && (input.action !== 'complete' || validateCompletion({ workspace, plan, copilotHome }).pass), allowedNextActions: ['Inspect current state; a replay does not renew an expired gate'] };
+    if (existing?.state === 'completed') return { ...existing.result, workflow: planWorkflow(plan, { workspace }), replayed: true, currentRevision: planRevision(plan.text), current: planRevision(plan.text) === existing.value.after && inspectHostIntent({ workspace, home: recordHome, planPath: plan.path, revision: planRevision(plan.text) }).state !== 'pending' && intentSourcesCheck(plan, workspace).pass && gapEvidenceCheck(workspace, plan).pass && validatePlanSchema(plan).pass && (input.action !== 'complete' || validateCompletion({ workspace, plan, copilotHome }).pass), allowedNextActions: ['Inspect current state; a replay does not renew an expired gate'] };
     if (existing && existing.state !== 'pending') throw usage('operation state is invalid');
     const current = planRevision(plan.text);
     if (existing ? ![existing.value.before, existing.value.after].includes(current) : input.expect !== current) throw usage('stale plan revision; reread before accepting a new decision');
-    const capturedIntent = validateObservedIntent({ workspace, input });
-    if (input.action === 'complete' && inspectHostIntent({ workspace, planPath: plan.path, revision: current }).state === 'pending') throw usage('reconcile the current observed intent before completion');
+    const capturedIntent = validateObservedIntent({ workspace, home: recordHome, input });
+    if (input.action === 'complete' && inspectHostIntent({ workspace, home: recordHome, planPath: plan.path, revision: current }).state === 'pending') throw usage('reconcile the current observed intent before completion');
     const recordedAt = existing?.value.recordedAt || new Date().toISOString();
     const decision = existing ? { text: existing.value.text, amendments: existing.value.amendments, authority: existing.value.authority } : applyPlanDecision(workspace, plan, input, { applyUpdate: applyPlanUpdate, recordedAt, copilotHome, home: planHome(workspace, plan) });
     const proposed = planWithText(plan, decision.text);
@@ -372,11 +340,6 @@ function structuredPlanUpdate({ workspace, full, input, flags, dryRun, domainCon
       if (scope.status !== 'passed') missing.push(scope.message);
     }
     if (input.changes?.criteria) missing.push(...validatePlanReadiness(workspace, proposed, { copilotHome }).checks.filter(check => !check.pass).map(check => check.message));
-    if (plan.fm.domain_binding || proposed.fm.domain_binding) {
-      if (!sharedIntentCheck(workspace, proposed, { home: planHome(workspace, proposed) }).pass) missing.push('Accepted domain shared authority changed; explicitly amend it before publication');
-      const link = proposedDomainLink({ workspace, original: plan, proposed, input, copilotHome });
-      if (!link.pass) missing.push(link.message);
-    }
     if (input.action === 'complete') {
       const prerequisites = completionPrerequisites({ workspace, plan: proposed, copilotHome });
       if (!prerequisites.pass) missing.push(prerequisites.message);
@@ -392,112 +355,31 @@ function structuredPlanUpdate({ workspace, full, input, flags, dryRun, domainCon
     if (gate && !intentSourcesCheck(proposed, workspace).pass) throw usage('selected intent source changed before start publication');
     const completion = input.action === 'complete' ? completeWork({ workspace, plan: proposed, copilotHome, dryRun }) : null;
     const affectedEvidence = planDigest(plan.text) === planDigest(proposed.text) ? null : {
-      verification: readEvidence(recordRoot, plan.path)?.evidencePath || null,
-      review: readReviewRecord(recordRoot, `.harness/reviews/latest/${recordHash(plan.path)}.json`)?.id || null,
-      completion: readReviewRecord(recordRoot, `.harness/completions/${recordHash(plan.path)}.json`)?.id || null,
+      verification: readEvidence(recordRoot, plan.path, { home: recordHome })?.evidencePath || null,
+      review: readReviewRecord(recordRoot, `reviews/latest/${recordHash(plan.path)}.json`, { home: recordHome })?.id || null,
+      completion: readReviewRecord(recordRoot, `completions/${recordHash(plan.path)}.json`, { home: recordHome })?.id || null,
     };
     const value = existing?.value || { plan: plan.path, action: input.action, recordedAt, before: current, after: planRevision(decision.text), text: decision.text, amendments: decision.amendments, authority: decision.authority, affectedEvidence };
     const result = { version: 1, status: 'ok', path: full, operation, operationPath: rel, action: input.action, revision: value.after, planState: planState(proposed), workflow: planWorkflow(dryRun ? plan : proposed, { workspace }), amendments: value.amendments, authority: value.authority, affectedEvidence: value.affectedEvidence, completion: completion?.id || null, missing: [], allowedNextActions: input.action === 'start' ? ['Edit within the accepted scope', 'Run required review and verification'] : ['Inspect the updated contract', 'Start or refresh the implement gate before edits'], dryRun, updated: !dryRun && current !== value.after };
     const record = { version: 1, state: 'pending', plan: plan.path, inputDigest, operation, integrity: reviewHash(value), value, result };
     if (!dryRun) {
-      publishReviewRecord(recordRoot, rel, record);
+      publishReviewRecord(recordRoot, rel, record, { home: recordHome });
       planRecordRoot(workspace, proposed);
-      const actor = planUpdateActorCheck({ workspace, plan, input });
-      if (!actor.pass) throw usage(actor.message);
-      const link = proposedDomainLink({ workspace, original: plan, proposed, input, copilotHome });
-      if (!link.pass) throw usage(link.message);
-      if (proposed.fm.domain_binding && !sharedIntentCheck(workspace, proposed, { home: planHome(workspace, proposed) }).pass) throw usage('Domain shared authority changed before publication');
       if (readFileNoFollow(full) !== plan.text) throw usage('plan changed during the operation; reread before retry');
       if (current !== value.after) publishPlanFile(full, value.text);
-      if (gate) publishGateSession({ workspace, plan: proposed, result: gate, policy: loadPolicy(workspace, flags.enforcement, { copilotHome, home: planHome(workspace, proposed) }) });
-      publishObservedIntent({ workspace, captured: capturedIntent, input, planPath: proposed.path, beforeRevision: value.before, afterRevision: value.after, operationId: operation });
+      if (gate) publishGateSession({ workspace, plan: proposed, result: gate, policy: loadPolicy(workspace, flags.enforcement, { copilotHome, home: planHome(workspace, proposed) }), home: recordHome });
+      publishObservedIntent({ workspace, captured: capturedIntent, input, planPath: proposed.path, beforeRevision: value.before, afterRevision: value.after, operationId: operation, home: recordHome });
       result.workflow = planWorkflow(proposed, { workspace });
-      publishReviewRecord(recordRoot, rel, { ...record, state: 'completed' });
+      publishReviewRecord(recordRoot, rel, { ...record, state: 'completed' }, { home: recordHome });
     }
     return result;
   });
 }
 
-export function updatePlanDecision({ workspace, home, domainContext = null, planPath, input, copilotHome, dryRun = false, flags = {} }) {
-  if (input?.action === 'convert') return convertFullPlan({ workspace, home, domainContext, planPath, input, copilotHome, dryRun });
-  const full = resolvePlanUpdateFile(workspace, planPath, { home, domainContext });
-  return structuredPlanUpdate({ workspace, full, input, flags: { ...flags, copilotHome }, dryRun, domainContext, home });
-}
-
-export function convertFullPlan({ workspace, home = harnessGlobalHome(), domainContext = null, planPath, input, copilotHome, dryRun = false }) {
-  const fields = ['version', 'id', 'action', 'expect', 'rationale', 'authority', 'changes'];
-  const experiment = Boolean(input?.changes?.experiment);
-  const validChanges = experiment ? Object.keys(input.changes).length === 1 : input?.changes && Object.keys(input.changes).length === 2 && input.changes.domain_child && input.changes.domain_binding;
-  if (domainContext || input?.changes?.domain_parent) throw usage('Parent plans require fresh domain creation; project history cannot be moved into a parent');
-  if (!input || Object.keys(input).some(key => !fields.includes(key)) || input.version !== 1 || input.action !== 'convert' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(input.id || '') || !/^[a-f0-9]{64}$/.test(input.expect || '') || typeof input.rationale !== 'string' || !input.rationale.trim() || input.authority?.scope !== (experiment ? 'experiment-intent' : 'domain-intent') || typeof input.authority.basis !== 'string' || !input.authority.basis.trim() || Object.keys(input.authority).some(key => !['scope', 'basis'].includes(key)) || !validChanges) throw usage('Conversion requires a revision-bound authored child domain or experiment decision with matching authority');
-  const raw = typeof planPath === 'string' && planPath;
-  if (!raw || !raw.endsWith('.md')) throw usage('Conversion requires an ordinary full .md plan');
-  const requested = path.isAbsolute(raw) ? path.resolve(raw) : raw.includes('/') ? path.resolve(workspace, raw) : path.join(externalPlansDir(workspace, { home }), raw);
-  const declaredRoots = planUpdateRoots(workspace, { home });
-  const rawRoot = declaredRoots.find(candidate => contained(path.resolve(candidate), requested)) || path.parse(requested).root;
-  if (!assertNoSymlinkAncestors(rawRoot, path.relative(rawRoot, requested))) throw usage('Conversion path is outside the safe project plan store');
-  let full = canonicalPlanFilePath(requested);
-  const roots = declaredRoots.map(realDirectory).filter(Boolean);
-  let root = roots.find(candidate => contained(candidate, full));
-  if (!root || !assertNoSymlinkAncestors(root, path.relative(root, full))) throw usage('Conversion path is outside the safe project plan store');
-  const existingGuard = readPlanConversionGuard(workspace, full, { home });
-  if (existingGuard?.legacy || existingGuard?.state === 'invalid') throw usage('Conversion has a legacy, ambiguous or corrupt guard; preserve the existing journal and repair its authority explicitly');
-  if (existingGuard?.value) {
-    full = canonicalPlanFilePath(existingGuard.value.oldPath);
-    root = roots.find(candidate => contained(candidate, full));
-    if (!root || !assertNoSymlinkAncestors(root, path.relative(root, full))) throw usage('Conversion path is outside the safe project plan store');
-  }
-  return withPlanUpdateLock(full, () => {
-    const guard = readPlanConversionGuard(workspace, full, { home });
-    if (guard?.legacy || guard?.state === 'invalid') throw usage('Conversion has a legacy, ambiguous or corrupt guard; preserve the existing journal and repair its authority explicitly');
-    const recordRoot = projectStoreDir(workspace, { home });
-    const rel = `.harness/operations/plans/${reviewHash({ plan: full, operation: input.id })}.json`;
-    const prior = readReviewRecord(recordRoot, rel), inputDigest = reviewHash(input);
-    if (!prior && fs.lstatSync(path.join(recordRoot, rel), { throwIfNoEntry: false })) throw usage('Conversion operation identity has a corrupt journal');
-    const pointerPath = path.join(recordRoot, conversionPointerRel(full));
-    if (fs.lstatSync(pointerPath, { throwIfNoEntry: false })) {
-      let pointer;
-      try { pointer = JSON.parse(readFileNoFollow(pointerPath, { root: recordRoot, maxBytes: 4096 })); } catch { throw usage('Conversion operation identity has a corrupt pointer'); }
-      if (pointer?.version !== 1 || pointer.record !== rel || pointer.inputDigest !== inputDigest) throw usage('Conversion operation identity is reserved by another conversion or has a corrupt pointer');
-    }
-    const nextPath = full.replace(/\.md$/, '.hplan');
-    if (prior && (prior.kind !== 'conversion' || prior.inputDigest !== inputDigest || prior.id !== recordHash(prior.value) || prior.value.oldPath !== full || prior.value.newPath !== nextPath || typeof prior.value.original !== 'string' || planRevision(prior.value.original) !== input.expect || prior.value.oldRevision !== input.expect || typeof prior.value.text !== 'string' || planRevision(prior.value.text) !== prior.value.newRevision)) throw usage('Conversion operation identity has different or corrupt payload');
-    if (prior?.state === 'completed') {
-      const current = loadPlan(workspace, nextPath, { home });
-      return { ...prior.result, replayed: true, current: Boolean(current && current.fm.plan_id === prior.value.planId && !fs.lstatSync(full, { throwIfNoEntry: false }) && sharedIntentCheck(workspace, current, { home }).pass && domainLinkCheck({ workspace, plan: current, copilotHome, home }).pass) };
-    }
-    if (prior && prior.state !== 'pending') throw usage('Conversion journal state is invalid');
-    const source = readFileNoFollow(full, { root, maxBytes: 1024 * 1024 });
-    if (source === null && fs.lstatSync(full, { throwIfNoEntry: false })) throw usage('Conversion original plan is unsafe or unreadable');
-    const original = prior?.value.original ?? source;
-    if (original === null || planRevision(original) !== input.expect || (source !== null && source !== original)) throw usage('Stale plan revision; conversion cannot replace changed or missing original bytes');
-    const plan = authorizeProjectPlan(planFromText(original, { path: full, fullPath: full }), home);
-    if (Number(plan.fm.plan_schema) !== 2 || readPlanRecord(original) || plan.fm.domain_parent || plan.fm.domain_child || plan.fm.domain_binding || plan.fm.experiment || !plan.fm.plan_id) throw usage('Only ordinary schema 2 full plans with an existing UUID can convert to an extended contract');
-    const fm = { ...plan.fm, plan_schema: experiment ? 4 : 3, ...(experiment ? { experiment: input.changes.experiment } : { domain_child: input.changes.domain_child, domain_binding: input.changes.domain_binding }) };
-    const text = original.replace(/^---\r?\n[\s\S]*?\r?\n---/, `---\n${YAML.stringify(fm, { lineWidth: 0 })}---`);
-    const proposed = authorizeProjectPlan(planFromText(text, { path: nextPath, fullPath: nextPath }), home);
-    const schema = validatePlanSchema(proposed), shared = sharedIntentCheck(workspace, proposed, { home }), link = domainLinkCheck({ workspace, plan: proposed, copilotHome, home });
-    if (!schema.pass || !shared.pass || !link.pass) throw usage(`Conversion contract is invalid: ${[...schema.checks.filter(check => !check.pass).map(check => check.message), !shared.pass && shared.message, !link.pass && link.message].filter(Boolean).join('; ')}`);
-    const value = { oldPath: full, newPath: nextPath, oldRevision: input.expect, newRevision: planRevision(text), original, text, planId: plan.fm.plan_id };
-    if (prior && recordHash(value) !== prior.id) throw usage('Conversion accepted contract changed while recovering');
-    const destination = readFileNoFollow(nextPath, { root, maxBytes: 1024 * 1024 });
-    if (destination === null && fs.lstatSync(nextPath, { throwIfNoEntry: false })) throw usage('Conversion destination is unsafe or unreadable');
-    if (destination !== null && destination !== text) throw usage('Conversion destination already contains another plan');
-    const result = { version: 1, status: 'ok', action: 'convert', path: nextPath, previousPath: full, revision: value.newRevision, planState: planState(proposed), updated: !dryRun, dryRun, invalidatedProof: true, ...(prior ? { replayed: true } : {}) };
-    if (dryRun) return result;
-    const record = prior || { version: 1, kind: 'conversion', state: 'pending', inputDigest, id: recordHash(value), value, result };
-    publishReviewRecord(recordRoot, conversionPointerRel(full), { version: 1, record: rel, inputDigest });
-    publishReviewRecord(recordRoot, rel, record);
-    if (!sharedIntentCheck(workspace, proposed, { home }).pass || !domainLinkCheck({ workspace, plan: proposed, copilotHome, home }).pass || readFileNoFollow(full, { root, maxBytes: 1024 * 1024 }) !== source) throw usage('Authority or original plan changed before conversion retirement');
-    if (source !== null) fs.unlinkSync(full);
-    if (fs.lstatSync(full, { throwIfNoEntry: false }) || !sharedIntentCheck(workspace, proposed, { home }).pass || !domainLinkCheck({ workspace, plan: proposed, copilotHome, home }).pass) throw usage('Authority or original plan changed before conversion publication');
-    const currentNext = readFileNoFollow(nextPath, { root, maxBytes: 1024 * 1024 });
-    if (currentNext !== null && currentNext !== text) throw usage('Conversion destination changed before publication');
-    if (currentNext === null && !writeFileContainedExclusive(root, path.relative(root, nextPath), text)) throw usage('Conversion destination exists or is unsafe');
-    if (fs.lstatSync(full, { throwIfNoEntry: false }) || readFileNoFollow(nextPath, { root, maxBytes: 1024 * 1024 }) !== text) throw usage('Conversion paths changed before completion publication');
-    publishReviewRecord(recordRoot, rel, { ...record, state: 'completed' });
-    return result;
-  });
+export function updatePlanDecision({ workspace, home, planPath, input, copilotHome, dryRun = false, flags = {} }) {
+  if (input?.action === 'convert') throw usage('Extended domain/experiment conversions are not supported in single-repo mode');
+  const full = resolvePlanUpdateFile(workspace, planPath, { home });
+  return structuredPlanUpdate({ workspace, full, input, flags: { ...flags, copilotHome }, dryRun, home });
 }
 
 export async function cmdPlanUpdate(argv) {
@@ -644,7 +526,7 @@ export async function cmdPlanUpdate(argv) {
     }
     if (!dryRun && next !== original) {
       publishPlanFile(full, next);
-      publishObservedIntent({ workspace, input: { action: 'progress' }, planPath: currentPlan.path,
+      publishObservedIntent({ workspace, home: flags.harnessHome || planHome(workspace, currentPlan), input: { action: 'progress' }, planPath: currentPlan.path,
         beforeRevision: planRevision(original), afterRevision: planRevision(next), operationId: `legacy-plan-update:${planRevision(next)}` });
     }
     written = dryRun ? next : fs.readFileSync(full, 'utf8');

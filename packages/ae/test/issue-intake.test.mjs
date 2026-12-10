@@ -9,6 +9,7 @@ import { cliHarnessHome, runHarness, tempDir } from './helpers/index.mjs';
 import { initGit, writeChecks, writeVersionedPlan } from './helpers/cli-fixtures.mjs';
 import { TEST_GIT_ENV } from './helpers/store.mjs';
 import { linkedPrimaryCheckout, localRepoId } from '../lib/knowledge/store.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const SPEC_BODY = '# Checkout retry\n\nRefunds share the payment retry budget.\n';
 const SPEC_SHA = crypto.createHash('sha256').update(SPEC_BODY).digest('hex');
@@ -142,7 +143,7 @@ test('orient --json names intent sources and tells the agent to read them', () =
     (body.nextTools || []).some((t) => t.includes('docs/specs/checkout.md')),
     `nextTools should name the spec, got ${JSON.stringify(body.nextTools)}`
   );
-  const pack = fs.readFileSync(path.join(ws, body.contextPack), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: cliHarnessHome() }), body.contextPack), 'utf8');
   assert.match(pack, /docs\/specs\/checkout\.md/);
 });
 
@@ -348,7 +349,7 @@ test('ae worktree --slug creates a linked worktree on harness/<slug> and gate ac
   assert.equal(fs.existsSync(path.join(ws, '.gitignore')), false);
   assert.match(fs.readFileSync(path.join(ws, '.git/info/exclude'), 'utf8'), /^\/\.worktrees\/$/m);
 
-  for (const rel of ['docs', '.github']) {
+  for (const rel of ['docs', '.ae-project']) {
     const src = path.join(ws, rel);
     if (fs.existsSync(src)) fs.cpSync(src, path.join(body.path, rel), { recursive: true });
   }
@@ -386,8 +387,8 @@ function addWorktree(ws, slug) {
   const created = runHarness(['worktree', '--slug', slug, '--workspace', ws, '--json'], { env: GIT_ENV });
   assert.equal(created.status, 0, created.stderr);
   const body = JSON.parse(created.stdout);
-  const github = path.join(ws, '.github');
-  if (fs.existsSync(github)) fs.cpSync(github, path.join(body.path, '.github'), { recursive: true });
+  const sharedAuthority = path.join(ws, '.ae-project');
+  if (fs.existsSync(sharedAuthority)) fs.cpSync(sharedAuthority, path.join(body.path, '.ae-project'), { recursive: true });
   return body;
 }
 

@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import YAML from 'yaml';
 import { planContractText } from '../lib/evidence.mjs';
+import { eventPath } from '../lib/events.mjs';
+import { sessionPath as aeSessionPath } from '../lib/session.mjs';
 import { publishGateSession } from '../lib/gate.mjs';
 import { observeHostIntent, publishObservedIntent, validateObservedIntent } from '../lib/host-intent.mjs';
 import { externalPlansDir } from '../corpus/hooks/lib/external-plans.mjs';
@@ -84,9 +86,9 @@ test('proof authority retains bounded failure cause without command output or cr
 
 function tempWorkspace() {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-hook-fixture-'));
-  fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
   fs.writeFileSync(
-    path.join(workspace, '.github', 'harness', 'policy.yaml'),
+    path.join(workspace, '.ae-project', 'policy.yaml'),
     'version: 1\nenforcement: enforce\ngate_ttl_minutes: 30\nevidence_ttl_hours: 24\n'
   );
   return workspace;
@@ -173,12 +175,13 @@ Fixture plan.
 }
 
 function writePassedGate(workspace, plan) {
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  const checksPath = path.join(workspace, '.github', 'harness', 'checks.yaml');
+  const sp = aeSessionPath(workspace);
+  fs.mkdirSync(path.dirname(sp), { recursive: true });
+  const checksPath = path.join(workspace, '.ae-project', 'checks.yaml');
   const checksText = fs.existsSync(checksPath) ? fs.readFileSync(checksPath, 'utf8') : null;
   const configured = checksText ? YAML.parse(checksText)?.checks || {} : {};
   fs.writeFileSync(
-    path.join(workspace, '.harness', 'session.json'),
+    sp,
     JSON.stringify({
       version: 1,
       sessionId: 'fixture-session',
@@ -220,8 +223,9 @@ test('an external project-store plan can pass the implement gate', () => {
     fs.copyFileSync(path.join(workspace, 'docs/plans/hook-fixture-plan.md'), plan);
     fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
     fs.writeFileSync(path.join(workspace, 'src', 'schema.json'), '{}\n');
-    fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-    fs.writeFileSync(path.join(workspace, '.harness', 'session.json'), JSON.stringify({
+    const sp = aeSessionPath(workspace);
+    fs.mkdirSync(path.dirname(sp), { recursive: true });
+    fs.writeFileSync(sp, JSON.stringify({
       version: 1,
       sessionId: 'fixture-session',
       activePlan: plan,
@@ -285,6 +289,7 @@ test('unreadable plan authority denies mutation with the exact safe process fail
   const plan = writePlan(workspace);
   writePassedGate(workspace, plan);
   const failingBin = path.join(workspace, '.harness', 'failed-authority.mjs');
+  fs.mkdirSync(path.dirname(failingBin), { recursive: true });
   fs.writeFileSync(failingBin, "process.stderr.write('token=private-authority-value'); process.exit(3);\n");
   const result = spawnSync(process.execPath, [path.join(hooksRoot, 'require-plan-gate.mjs')], {
     cwd: workspace, input: JSON.stringify({ cwd: workspace, tool_name: 'replace_string_in_file', tool_input: { filePath: 'src/schema.json' } }),
@@ -334,7 +339,7 @@ test('terminal hook blocks configured named checks outside plan verification.req
   const workspace = tempWorkspace();
   const plan = writePlan(workspace);
   fs.writeFileSync(
-    path.join(workspace, '.github', 'harness', 'checks.yaml'),
+    path.join(workspace, '.ae-project', 'checks.yaml'),
     `version: 1
 checks:
   harness-tests:
@@ -392,16 +397,17 @@ test('changed checks.yaml does not block legacy sessions or sole ae gate', () =>
   const workspace = tempWorkspace();
   const plan = writePlan(workspace);
   fs.writeFileSync(
-    path.join(workspace, '.github', 'harness', 'checks.yaml'),
+    path.join(workspace, '.ae-project', 'checks.yaml'),
     `version: 1
 checks:
   harness-tests:
     command: [node, scripts/run-harness-tests.mjs]
 `
   );
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
+  const sp = aeSessionPath(workspace);
+  fs.mkdirSync(path.dirname(sp), { recursive: true });
   fs.writeFileSync(
-    path.join(workspace, '.harness', 'session.json'),
+    sp,
     JSON.stringify({
       version: 1,
       gatedPlan: plan,
@@ -419,7 +425,7 @@ checks:
 
   writePassedGate(workspace, plan);
   fs.writeFileSync(
-    path.join(workspace, '.github', 'harness', 'checks.yaml'),
+    path.join(workspace, '.ae-project', 'checks.yaml'),
     `version: 1
 checks:
   harness-tests:
@@ -447,11 +453,11 @@ test('a failed gate permits recovery controls without authorizing product execut
   const workspace = tempWorkspace();
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   const plan = writePlan(workspace);
-  const checksPath = path.join(workspace, '.github/harness/checks.yaml');
+  const checksPath = path.join(workspace, '.ae-project/checks.yaml');
   fs.writeFileSync(checksPath, 'version: 1\nchecks:\n  harness-tests:\n    command: [node, scripts/check.mjs]\n');
   writePassedGate(workspace, plan);
   publishGateSession({ workspace, result: { pass: false, exitCode: 1, phase: 'implement', plan: { path: plan }, blockedReason: 'Selected intent source changed' }, policy: { enforcement: 'enforce' } });
-  const session = JSON.parse(fs.readFileSync(path.join(workspace, '.harness/session.json'), 'utf8'));
+  const session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
   assert.equal(session.gateStatus, 'blocked');
   assert.equal(session.gatedChecksDigest, null);
   for (const command of ['ae orient --read --json', `node "${binPath}" status --json`, `ae plan-update --plan ${plan} --file .harness/decisions/amend.json --json`]) {
@@ -470,8 +476,8 @@ test('a failed gate permits recovery controls without authorizing product execut
   const changed = outputJson(runHook('require-plan-gate.mjs', workspace, { tool_name: 'run_in_terminal', tool_input: { command: 'ae orient --read --json' } }));
   assert.match(changed.hookSpecificOutput?.permissionDecisionReason || '', /changed-check-config/);
   writePassedGate(workspace, plan);
-  const sessionPath = path.join(workspace, '.harness/session.json');
-  fs.writeFileSync(sessionPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(sessionPath, 'utf8')), gatedChecksDigest: 0 }));
+  const sp = aeSessionPath(workspace);
+  fs.writeFileSync(sp, JSON.stringify({ ...JSON.parse(fs.readFileSync(sp, 'utf8')), gatedChecksDigest: 0 }));
   const malformed = outputJson(runHook('require-plan-gate.mjs', workspace, { tool_name: 'run_in_terminal', tool_input: { command: 'ae orient --read --json' } }));
   assert.match(malformed.hookSpecificOutput?.permissionDecisionReason || '', /changed-check-config/);
 });
@@ -508,7 +514,7 @@ test('explicitly truncated native skill reads cannot establish activation', t =>
   for (const metadata of [{ truncated: true }, { tool_response: { truncated: true } }]) {
     assert.equal(activatedSkillFromPayload({ ...payload, ...metadata }), null);
     assert.equal(runHook('record-successful-edit.mjs', workspace, { ...payload, ...metadata }).status, 0);
-    assert.equal(fs.existsSync(path.join(workspace, '.harness/session.json')), false);
+    assert.equal(fs.existsSync(aeSessionPath(workspace)), false);
   }
   assert.equal(activatedSkillFromPayload({ ...payload, tool_response: { truncated: false } }), 'create-primitive');
 });
@@ -518,11 +524,11 @@ test('native skill read updates current session identity while preserving prior 
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   const plan = writePlan(workspace, { createPrimitive: true });
   writePassedGate(workspace, plan);
-  const sessionPath = path.join(workspace, '.harness/session.json');
-  const previous = JSON.parse(fs.readFileSync(sessionPath));
+  const sp = aeSessionPath(workspace);
+  const previous = JSON.parse(fs.readFileSync(sp));
   previous.sessionStartedAt = '2000-01-01T00:00:00.000Z';
   previous.activatedSkills = { prior: { sessionId: previous.sessionId, activatedAt: previous.lastGateAt } };
-  fs.writeFileSync(sessionPath, JSON.stringify(previous));
+  fs.writeFileSync(sp, JSON.stringify(previous));
   const result = runHook('record-successful-edit.mjs', workspace, {
     session_id: 'new-native-session',
     tool_name: 'read_file',
@@ -530,7 +536,7 @@ test('native skill read updates current session identity while preserving prior 
     tool_response: { truncated: false },
   });
   assert.equal(result.status, 0, result.stderr);
-  const current = JSON.parse(fs.readFileSync(sessionPath));
+  const current = JSON.parse(fs.readFileSync(sp));
   assert.equal(current.sessionId, 'new-native-session');
   assert.equal(current.activatedSkills['create-primitive'].sessionId, current.sessionId);
   assert.equal(current.sessionStartedAt, current.activatedSkills['create-primitive'].activatedAt);
@@ -552,7 +558,7 @@ test('native skill reads without a host session id retain only TTL activation ev
     tool_response: { truncated: false },
   });
   assert.equal(read.status, 0, read.stderr);
-  const current = JSON.parse(fs.readFileSync(path.join(workspace, '.harness/session.json')));
+  const current = JSON.parse(fs.readFileSync(aeSessionPath(workspace)));
   assert.equal(current.sessionId, 'fixture-session');
   assert.equal(current.activatedSkills['create-primitive'].sessionId, null);
   const mutation = runHook('require-plan-gate.mjs', workspace, {
@@ -866,9 +872,9 @@ test('passed gate allows scoped mutation and primitive target requires current-s
     tool_response: { content: fs.readFileSync(skillFixturePath(workspace, 'create-primitive'), 'utf8'), truncated: false },
   });
   assert.equal(activation.status, 0, activation.stderr);
-  const recorded = JSON.parse(fs.readFileSync(path.join(workspace, '.harness', 'session.json'), 'utf8'));
+  const recorded = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
   assert.equal(recorded.activatedSkills['create-primitive'].sessionId, 'vscode-session');
-  const events = fs.readFileSync(path.join(workspace, '.harness', 'events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const events = fs.readFileSync(eventPath(workspace), 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(events.findLast((event) => event.type === 'skill_activation')?.skill, 'create-primitive');
 
   const primitiveAllowed = runHook('require-plan-gate.mjs', workspace, {
@@ -912,10 +918,10 @@ test('scoped shell creation permits only ancestor directories of planned files',
 });
 
 function writeSessionFiles(workspace, files) {
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const sp = aeSessionPath(workspace);
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   session.files = files;
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
 }
 
 // These four path-policy unit cases assume an available proof authority. Keep
@@ -1214,7 +1220,7 @@ test('PostToolUse records only successful mutations and emits event schema v2', 
     error: 'edit failed',
   });
   assert.equal(failed.status, 0, failed.stderr);
-  let session = JSON.parse(fs.readFileSync(path.join(workspace, '.harness', 'session.json'), 'utf8'));
+  let session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
   assert.equal(session.lastEditAt, undefined);
 
   const passed = runHook('record-successful-edit.mjs', workspace, {
@@ -1223,13 +1229,13 @@ test('PostToolUse records only successful mutations and emits event schema v2', 
     tool_response: 'File edited successfully',
   });
   assert.equal(passed.status, 0, passed.stderr);
-  session = JSON.parse(fs.readFileSync(path.join(workspace, '.harness', 'session.json'), 'utf8'));
+  session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
   assert.match(session.lastEditAt, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(session.lastEditTool, 'replace_string_in_file');
   assert.equal(session.lastEditPlan, plan);
   assert.deepEqual(session.lastEditTargets, ['src/schema.json']);
 
-  const events = fs.readFileSync(path.join(workspace, '.harness', 'events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const events = fs.readFileSync(eventPath(workspace), 'utf8').trim().split('\n').map(JSON.parse);
   const event = events.at(-1);
   assert.equal(event.version, 2);
   assert.equal(event.type, 'post_tool');
@@ -1252,7 +1258,7 @@ test('successful PostToolUse without a session persists pending completion state
   assert.equal(post.status, 0, post.stderr);
   assert.match(outputJson(post).systemMessage, /without an implement gate/i);
 
-  const session = JSON.parse(fs.readFileSync(path.join(workspace, '.harness', 'session.json'), 'utf8'));
+  const session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
   assert.equal(session.gateStatus, 'missing');
   assert.match(session.lastEditAt, /^\d{4}-\d{2}-\d{2}T/);
   const stop = runHook('require-verification.mjs', workspace, {
@@ -1266,10 +1272,10 @@ test('Stop returns a structured block while a successful edit lacks verification
   const workspace = tempWorkspace();
   const plan = writePlan(workspace);
   writePassedGate(workspace, plan);
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const sp = aeSessionPath(workspace);
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   session.lastEditAt = new Date().toISOString();
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
 
   const result = runHook('require-verification.mjs', workspace, {
     hook_event_name: 'Stop',
@@ -1287,10 +1293,10 @@ test('Stop resolves the product workspace from VS Code transcript metadata', () 
   const workspace = tempWorkspace();
   const plan = writePlan(workspace);
   writePassedGate(workspace, plan);
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const sp = aeSessionPath(workspace);
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   session.lastEditAt = new Date().toISOString();
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
 
   const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-vscode-stop-storage-'));
   const transcript = path.join(storage, 'GitHub.copilot-chat', 'transcripts', 'session.jsonl');
@@ -1420,8 +1426,9 @@ test('session.activePlan wins over a higher-scoring plan file', () => {
     writeScoredPlan(external, { lock: true, status: 'in-progress' });
     const chosen = 'docs/plans/open-plan.md';
     writeScoredPlan(path.join(workspace, chosen), { lock: false, status: 'open' });
-    fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-    fs.writeFileSync(path.join(workspace, '.harness', 'session.json'), JSON.stringify({
+    const sp = aeSessionPath(workspace);
+    fs.mkdirSync(path.dirname(sp), { recursive: true });
+    fs.writeFileSync(sp, JSON.stringify({
       activePlan: chosen,
       gateStatus: 'pass',
     }));
@@ -1552,7 +1559,7 @@ test('unrecognized tools carrying file targets fail closed as mutations', () => 
     tool_response: 'File edited successfully',
   });
   assert.equal(pending.status, 0, pending.stderr);
-  const session = JSON.parse(fs.readFileSync(path.join(workspace, '.harness', 'session.json'), 'utf8'));
+  const session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
   assert.ok(session.lastEditAt, 'unknown edit tools must still create pending verification state');
 });
 
@@ -1690,7 +1697,7 @@ test('out-of-plan verification enforcement parses block-list verification.requir
     );
   fs.writeFileSync(planPath, blockList);
   fs.writeFileSync(
-    path.join(workspace, '.github', 'harness', 'checks.yaml'),
+    path.join(workspace, '.ae-project', 'checks.yaml'),
     'version: 1\nchecks:\n  harness-tests:\n    command: ["node", "scripts/run-harness-tests.mjs"]\n  schema-validation:\n    command: ["node", "scripts/validate-schema.mjs"]\n',
     'utf8'
   );
@@ -1713,7 +1720,8 @@ test('primitive activation without a host session id is accepted only while fres
     tool_input: { filePath: skillFixturePath(workspace, 'create-primitive') },
     tool_response: { truncated: false },
   });
-  const session = JSON.parse(fs.readFileSync(path.join(workspace, '.harness', 'session.json'), 'utf8'));
+  const sp = aeSessionPath(workspace);
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
 
   const noSession = spawnSync(process.execPath, [path.join(hooksRoot, 'require-plan-gate.mjs')], {
     cwd: workspace,
@@ -1729,7 +1737,7 @@ test('primitive activation without a host session id is accepted only while fres
   assert.notEqual(outputJson(noSession).hookSpecificOutput?.permissionDecision, 'deny', noSession.stdout);
 
   session.activatedSkills['create-primitive'].activatedAt = new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString();
-  fs.writeFileSync(path.join(workspace, '.harness', 'session.json'), JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
   const stale = spawnSync(process.execPath, [path.join(hooksRoot, 'require-plan-gate.mjs')], {
     cwd: workspace,
     input: JSON.stringify({

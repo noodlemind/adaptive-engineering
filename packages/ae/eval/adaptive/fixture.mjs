@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
+import { sessionPath as aeSessionPath } from '../../lib/session.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const repoRoot = path.resolve(packageRoot, '..', '..');
@@ -54,19 +55,19 @@ export function git(fx, args) {
 }
 
 export function writeChecks(fx, checks) {
-  const configDir = path.join(fx.workspace, '.github', 'harness');
+  const configDir = path.join(fx.workspace, '.ae-project');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(path.join(configDir, 'checks.yaml'), YAML.stringify({ version: 1, checks }));
 }
 
 export function writePolicy(fx, enforcement) {
-  const configDir = path.join(fx.workspace, '.github', 'harness');
+  const configDir = path.join(fx.workspace, '.ae-project');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(path.join(configDir, 'policy.yaml'), YAML.stringify({ version: 1, enforcement }));
 }
 
 export function writeRouting(fx, body = 'version: 1\n') {
-  const configDir = path.join(fx.workspace, '.github', 'harness');
+  const configDir = path.join(fx.workspace, '.ae-project');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(path.join(configDir, 'routing.yaml'), body);
 }
@@ -273,9 +274,9 @@ export function hookBody(result) {
 }
 
 export function readSession(fx) {
-  const sessionPath = path.join(fx.workspace, '.harness', 'session.json');
-  if (!fs.existsSync(sessionPath)) return null;
-  return JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const sessionFile = aeSessionPath(fx.workspace, { home: fx.harnessHome });
+  if (!fs.existsSync(sessionFile)) return null;
+  return JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
 }
 
 export function exists(fx, rel) {

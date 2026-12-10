@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { getCommand } from '../lib/registry.mjs';
+import { eventPath } from '../lib/events.mjs';
 import { EXIT } from '../lib/style.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,7 +30,7 @@ function run(argv, ws, { env = {} } = {}) {
 
 /** Every audit event of the two execution types, in write order. */
 function auditEvents(ws) {
-  const file = path.join(ws, '.harness', 'events.jsonl');
+  const file = eventPath(ws);
   if (!fs.existsSync(file)) return [];
   return fs
     .readFileSync(file, 'utf8')
@@ -114,7 +115,7 @@ test('the audit entry carries environment NAMES, never values', () => {
     env: { MY_BUILD_TOKEN: 'value-that-must-not-be-persisted' },
   });
 
-  const raw = fs.readFileSync(path.join(ws, '.harness', 'events.jsonl'), 'utf8');
+  const raw = fs.readFileSync(eventPath(ws), 'utf8');
   assert.equal(raw.includes('value-that-must-not-be-persisted'), false,
     'an allowlisted variable is still a credential — the record names it, never quotes it');
   const [event] = auditEvents(ws);
@@ -126,7 +127,7 @@ test('a secret typed into the argv is redacted before the audit entry is persist
   const secret = 'ghp_abcdefghijklmnopqrstuvwxyz012345';
   run(['exec', '--', process.execPath, '-e', '0', `--token=${secret}`], ws);
 
-  const raw = fs.readFileSync(path.join(ws, '.harness', 'events.jsonl'), 'utf8');
+  const raw = fs.readFileSync(eventPath(ws), 'utf8');
   assert.equal(raw.includes(secret), false, 'the argv is caller free-text and passes the same redaction boundary as any other');
   const [event] = auditEvents(ws);
   assert.match(event.exec.argv.at(-1), /redacted/);

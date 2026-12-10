@@ -9,6 +9,7 @@ import { getCommand } from '../lib/registry.mjs';
 import { EXIT } from '../lib/style.mjs';
 import { loadNamedChecks, validateCommand, runNamedCheck } from '../lib/checks.mjs';
 import { approveProject } from '../lib/trust.mjs';
+import { eventPath } from '../lib/events.mjs';
 import { setConfigValue } from '../lib/config.mjs';
 import { withTemp } from './helpers/temp.mjs';
 import { runHarness } from './helpers/cli.mjs';
@@ -22,8 +23,8 @@ function tempDir(prefix) {
 
 function workspaceWithChecks(body) {
   const ws = tempDir('checks-ws-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'checks.yaml'), body);
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(ws, '.ae-project', 'checks.yaml'), body);
   return ws;
 }
 
@@ -152,7 +153,7 @@ test('running a named check writes an execution audit in the same shape exec use
     encoding: 'utf8',
   });
 
-  const events = fs.readFileSync(path.join(ws, '.harness', 'events.jsonl'), 'utf8')
+  const events = fs.readFileSync(eventPath(ws), 'utf8')
     .split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === 'exec');
   assert.equal(events.length, 1, 'executing a repo-authored argv must leave exactly one execution record');
   const [event] = events;
@@ -282,8 +283,8 @@ for (const length of [9000, 2 * 1024 * 1024]) {
   test(`checks run retains separate late diagnostics after ${length} characters`, async () => {
     await withTemp('checks-output-', async workspace => {
       const script = `process.stdout.write('stdout setup\\n' + 'x'.repeat(${length}) + '\\nSTDOUT_LATE_ASSERTION\\n', () => process.stderr.write('stderr setup\\n' + 'y'.repeat(${length}) + '\\nSTDERR_LATE_ASSERTION\\n', () => process.exit(7)));`;
-      fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
-      fs.writeFileSync(path.join(workspace, '.github', 'harness', 'checks.yaml'), JSON.stringify({ version: 1, checks: { failure: { command: [process.execPath, '-e', script] } } }));
+      fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, '.ae-project', 'checks.yaml'), JSON.stringify({ version: 1, checks: { failure: { command: [process.execPath, '-e', script] } } }));
       const result = runHarness(['checks', 'run', 'failure', '--workspace', workspace, '--json', '--no-events']);
       assert.equal(result.status, 1, result.stderr);
       const { outcome } = JSON.parse(result.stdout);
@@ -329,8 +330,8 @@ for (const lane of ['ledger', 'json']) {
     await withTemp('checks-output-redaction-', async workspace => {
       const secret = 'ghp_' + 'a'.repeat(36);
       const script = `process.stdout.write('x'.repeat(9000) + '\\n${secret}\\nLATE_ASSERTION\\n', () => process.exit(3));`;
-      fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
-      fs.writeFileSync(path.join(workspace, '.github', 'harness', 'checks.yaml'), JSON.stringify({ version: 1, checks: { failure: { command: [process.execPath, '-e', script] } } }));
+      fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, '.ae-project', 'checks.yaml'), JSON.stringify({ version: 1, checks: { failure: { command: [process.execPath, '-e', script] } } }));
       const result = runHarness(['checks', 'run', 'failure', '--workspace', workspace, '--no-events', ...(lane === 'json' ? ['--json'] : [])]);
       assert.equal(result.status, 1);
       assert.equal(result.stdout.includes(secret), false);
@@ -344,8 +345,8 @@ test('truncation cannot expose a PEM body whose header was in the omitted middle
   await withTemp('checks-output-pem-', async workspace => {
     const secretBody = 'PRIVATE_KEY_BODY_MUST_STAY_MASKED';
     const script = `process.stdout.write('setup\\n' + 'x'.repeat(9000) + '\\n-----BEGIN PRIVATE KEY-----\\n' + 'y'.repeat(9000) + '\\n${secretBody}\\n-----END PRIVATE KEY-----\\n', () => process.exit(3));`;
-    fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
-    fs.writeFileSync(path.join(workspace, '.github', 'harness', 'checks.yaml'), JSON.stringify({ version: 1, checks: { failure: { command: [process.execPath, '-e', script] } } }));
+    fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, '.ae-project', 'checks.yaml'), JSON.stringify({ version: 1, checks: { failure: { command: [process.execPath, '-e', script] } } }));
     const result = runHarness(['checks', 'run', 'failure', '--workspace', workspace, '--json', '--no-events']);
     assert.equal(result.status, 1);
     assert.equal(result.stdout.includes(secretBody), false);
@@ -377,8 +378,8 @@ for (const cut of ['head', 'tail']) {
       const before = cut === 'head' ? 'x'.repeat(1990) : 'x'.repeat(9000);
       const suffix = cut === 'head' ? 'y'.repeat(9000) + after : 'y'.repeat(2000 - Math.floor(secret.length / 2) - after.length) + after;
       const script = `process.stdout.write(${JSON.stringify(before)} + process.env.HARNESS_CHECK_OUTPUT_SECRET + ${JSON.stringify(suffix)}, () => process.stderr.write('OTHER_STREAM_DIAGNOSTIC\\n', () => process.exit(3)));`;
-      fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
-      fs.writeFileSync(path.join(workspace, '.github', 'harness', 'checks.yaml'), JSON.stringify({ version: 1, checks: { failure: { command: [process.execPath, '-e', script] } } }));
+      fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, '.ae-project', 'checks.yaml'), JSON.stringify({ version: 1, checks: { failure: { command: [process.execPath, '-e', script] } } }));
       const result = runHarness(['checks', 'run', 'failure', '--workspace', workspace, '--json', '--no-events'], { env: { HARNESS_CHECK_OUTPUT_SECRET: secret } });
       assert.equal(result.status, 1);
       const { outcome } = JSON.parse(result.stdout);

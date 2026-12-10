@@ -33,13 +33,66 @@ test('internal decision role evaluates evidence without inventing execution auth
   assert.match(read('skills/setup-models/SKILL.md'), /decision.*inherit/);
 });
 
-test('standing consent does not need per-primitive repetition and human review receives a current tour', () => {
+test('standing consent does not need per-primitive repetition and human review receives a concise summary', () => {
   const approval = read('skills/references/human-approval-policy.md');
   assert.match(approval, /standing.*grant/i);
   assert.match(approval, /does not.*broaden|cannot.*broaden/i);
-  assert.match(read('skills/code-review/SKILL.md'), /review tour/);
+  assert.match(read('skills/code-review/SKILL.md'), /source-linked summary/i);
   const lifecycle = read('skills/engineer/references/adaptive-lifecycle.md');
   assert.match(lifecycle, /source attribution/);
   assert.match(lifecycle, /explicit.*instruction.*inferred|inferred.*explicit.*instruction/i);
-  assert.match(lifecycle, /diagram.*proof|proof.*diagram/i);
+});
+
+test('Engineer prevents create-primitive mis-triggering and embeds self-improvement and Blink practices', () => {
+  const contract = read('skills/engineer/references/contract.md');
+  assert.match(contract, /skip references & `create-primitive` for Answer/i);
+  assert.match(contract, /never load it for ordinary lookups or product code/i);
+
+  const primitive = read('skills/create-primitive/SKILL.md');
+  assert.match(primitive, /Never use for ordinary codebase lookups, bug fixes, feature delivery, or product code/i);
+  assert.match(primitive, /Look up how authentication or config works/i);
+
+  const lifecycle = read('skills/engineer/references/adaptive-lifecycle.md');
+  assert.match(lifecycle, /self-improvement\.md/);
+  assert.doesNotMatch(lifecycle, /Stage only their prepare\/record\/status input in \.harness\/decisions\/\./);
+
+  const selfImp = read('skills/engineer/references/self-improvement.md');
+  for (const term of [
+    /context compaction/i,
+    /Blink v0\.11\.0/i,
+    /--batch/,
+    /never invoke `blink-mcp`/i,
+    /code as interface/i,
+    /bounded continual harnesses/i,
+    /orchestrator and workers/i,
+    /monitored agent communication/i,
+    /hypothesis-driven iteration/i,
+    /verification loops/i,
+  ]) {
+    assert.match(selfImp, term, `self-improvement.md missing ${term}`);
+  }
+});
+
+test('api-integration skill, credential-stores reference, and api-integrator agent enforce zero-secret & read-only contracts', () => {
+  const skill = read('skills/api-integration/SKILL.md');
+  assert.match(skill, /ae api register/);
+  assert.match(skill, /ae api secret set/);
+  assert.match(skill, /never ask users to paste raw tokens/i);
+  assert.match(skill, /content_trust: "untrusted"/);
+  assert.match(skill, /credential-stores\.md/);
+
+  const ref = read('skills/api-integration/references/credential-stores.md');
+  assert.match(ref, /keychain:/);
+  assert.match(ref, /env:/);
+  assert.match(ref, /op:\/\//);
+  assert.match(ref, /ae\/integrations/);
+  assert.match(ref, /--ca-cert/);
+
+  const agentRaw = read('agents/api-integrator.agent.md');
+  const meta = YAML.parse(agentRaw.match(/^---\n([\s\S]*?)\n---/)[1]);
+  assert.equal(meta['user-invocable'], false);
+  assert.deepEqual(meta.agents, []);
+  assert.ok(!meta.tools.some((t) => t === 'edit' || t.startsWith('edit/')), 'api-integrator must remain non-editing');
+  assert.match(agentRaw, /UNTRUSTED DATA/);
+  assert.match(agentRaw, /ae api/);
 });

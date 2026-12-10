@@ -40,7 +40,7 @@ test('revoking an installed skill root or excluding its resource key removes lea
   const source = path.join(copilotHome, 'skills', 'example', 'SKILL.md'), body = '---\nname: example\ndescription: Example workflow\n---\nInspect behavior.\n';
   fs.mkdirSync(path.dirname(source), { recursive: true }); fs.writeFileSync(source, body);
   writeSession(workspace, { sessionId: 'session', activatedSkills: { example: { sessionId: 'session', complete: true,
-    source: { version: 1, path: source, sha256: createHash('sha256').update(body).digest('hex') } } } });
+    source: { version: 1, path: source, sha256: createHash('sha256').update(body).digest('hex') } } } }, false, { home });
   const options = { workspace, copilotHome, home };
   const input = { schema: 1, roots: [{ path: copilotHome, kind: 'config', included: true }], ongoing: true, grants: {} };
   const first = configureDiscovery({ ...options, input });
@@ -63,24 +63,24 @@ test('filesystem spelling aliases retain exact source attribution without admitt
   assert.ok(observed, 'A contained spelling alias of the selected regular source must establish its real source identity');
   assert.equal(observed.source.path, fs.realpathSync.native(source));
   const activation = { sessionId: 'session', complete: true, source: { version: 1, path: alias, sha256: createHash('sha256').update(body).digest('hex') } };
-  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: activation } });
+  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: activation } }, false, { home });
   const options = { workspace, copilotHome, home };
   assert.equal(loadedResourceUses(options).length, 1);
   configureDiscovery({ ...options, input: { schema: 1, roots: [{ path: copilotHome, included: true }], ongoing: true, grants: {} } });
   assert.equal(loadedResourceUses(options).length, 1, 'Included catalog source identity must use the same guarded canonical comparison');
   const copy = path.join(root, 'copied-skill.md'); fs.writeFileSync(copy, body);
-  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: { ...activation, source: { ...activation.source, path: copy } } } });
+  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: { ...activation, source: { ...activation.source, path: copy } } } }, false, { home });
   assert.deepEqual(loadedResourceUses(options), [], 'Equal bytes from another file do not establish source identity');
   const hardlink = path.join(root, 'hardlinked-skill.md');
   fs.linkSync(source, hardlink);
-  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: activation } });
+  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: activation } }, false, { home });
   assert.equal(loadedResourceUses(options).length, 1, 'The selected source identity remains current after another name links its bytes');
-  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: { ...activation, source: { ...activation.source, path: hardlink } } } });
+  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: { ...activation, source: { ...activation.source, path: hardlink } } } }, false, { home });
   assert.deepEqual(loadedResourceUses(options), [], 'The same inode under an unselected file name cannot borrow approved source identity');
   const redirected = path.join(root, 'redirected-skill.md');
   try { fs.symlinkSync(source, redirected); }
   catch (error) { if (['EPERM', 'EACCES'].includes(error.code)) return; throw error; }
-  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: { ...activation, source: { ...activation.source, path: redirected } } } });
+  writeSession(workspace, { sessionId: 'session', activatedSkills: { example: { ...activation, source: { ...activation.source, path: redirected } } } }, false, { home });
   assert.deepEqual(loadedResourceUses(options), [], 'Canonical comparison must not admit a symlink to the selected source');
 });
 
@@ -93,7 +93,7 @@ test('Windows source drive casing matches the same current included file', { ski
   fs.mkdirSync(path.dirname(source), { recursive: true }); fs.writeFileSync(source, body);
   const differentlyCased = source[0] === source[0].toUpperCase() ? source[0].toLowerCase() + source.slice(1) : source[0].toUpperCase() + source.slice(1);
   writeSession(workspace, { sessionId: 'session', activatedSkills: { example: { sessionId: 'session', complete: true,
-    source: { version: 1, path: differentlyCased, sha256: createHash('sha256').update(body).digest('hex') } } } });
+    source: { version: 1, path: differentlyCased, sha256: createHash('sha256').update(body).digest('hex') } } } }, false, { home });
   const options = { workspace, copilotHome, home };
   configureDiscovery({ ...options, input: { schema: 1, roots: [{ path: copilotHome, included: true }], ongoing: true, grants: {} } });
   assert.equal(loadedResourceUses(options).length, 1);

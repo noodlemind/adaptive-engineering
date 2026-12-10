@@ -5,16 +5,19 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { inspectHostIntent, observeHostIntent, publishObservedIntent, validateObservedIntent } from '../lib/host-intent.mjs';
+import { armHostDelivery, hostDeliveryReceipt, inspectHostIntent, observeHostIntent, publishObservedIntent, validateObservedIntent } from '../lib/host-intent.mjs';
 import { nativeHookConfig } from '../lib/hosts/native-hook.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const revision = value => value.repeat(64);
 
 function fixture(t) {
-  const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-host-intent-')));
-  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
-  return { workspace, sessionId: 'host-session-1', planPath: 'docs/plans/2026-11-04-fix-example-plan.md' };
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-host-intent-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const workspace = path.join(dir, 'ws'), home = path.join(dir, 'home');
+  fs.mkdirSync(workspace, { recursive: true });
+  return { workspace, home, sessionId: 'host-session-1', planPath: 'docs/plans/2026-11-04-fix-example-plan.md' };
 }
 
 function decision(id, disposition = 'unchanged', action = 'progress') {
@@ -28,9 +31,9 @@ test('only a host observation creates pending intent and prompt bytes are not pe
   assert.equal(inspectHostIntent(options).state, 'pending');
   assert.equal(observed.id, observeHostIntent({ ...options, prompt: 'Do not persist this private prompt.', eventId: 'prompt-1', host: 'claude-code' }).id);
   assert.throws(() => observeHostIntent({ ...options, prompt: 'different prompt', eventId: 'prompt-1', host: 'claude-code' }), /different prompt/);
-  const files = fs.readdirSync(path.join(options.workspace, '.harness', 'intent-observations'), { recursive: true });
+  const files = fs.readdirSync(path.join(checkoutRuntimeDir(options.workspace, { home: options.home }), 'intent-observations'), { recursive: true });
   for (const file of files) {
-    const full = path.join(options.workspace, '.harness', 'intent-observations', file);
+    const full = path.join(checkoutRuntimeDir(options.workspace, { home: options.home }), 'intent-observations', file);
     if (fs.statSync(full).isFile()) assert.doesNotMatch(fs.readFileSync(full, 'utf8'), /Do not persist this private prompt/);
   }
 });
@@ -172,7 +175,7 @@ test('corrupt acceptance receipts never authorize a mutation', t => {
   const input = decision(observed.id);
   const captured = validateObservedIntent({ ...options, input });
   publishObservedIntent({ ...options, captured, input, beforeRevision: revision('a'), afterRevision: revision('b'), operationId: input.id });
-  const directory = path.join(options.workspace, '.harness', 'intent-observations', 'accepted', observed.id);
+  const directory = path.join(checkoutRuntimeDir(options.workspace, { home: options.home }), 'intent-observations', 'accepted', observed.id);
   const full = path.join(directory, fs.readdirSync(directory)[0]);
   const record = JSON.parse(fs.readFileSync(full, 'utf8'));
   delete record.disposition;
@@ -187,7 +190,7 @@ for (const record of ['sessions', 'errors']) {
     const input = decision(observed.id);
     const captured = validateObservedIntent({ ...options, input });
     publishObservedIntent({ ...options, captured, input, beforeRevision: revision('a'), afterRevision: revision('b'), operationId: input.id });
-    const full = path.join(options.workspace, '.harness', 'intent-observations', record, `${observed.sessionHash}.json`);
+    const full = path.join(checkoutRuntimeDir(options.workspace, { home: options.home }), 'intent-observations', record, `${observed.sessionHash}.json`);
     fs.mkdirSync(path.dirname(full), { recursive: true });
     const original = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null;
     for (const content of ['null', 'false', '[]', '42', '"value"']) {
@@ -203,12 +206,13 @@ test('observation and acceptance refuse symlinked state and corrupted records', 
   const options = fixture(t);
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-host-intent-outside-'));
   t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
-  fs.symlinkSync(outside, path.join(options.workspace, '.harness'), process.platform === 'win32' ? 'junction' : 'dir');
+  fs.mkdirSync(options.home, { recursive: true });
+  fs.symlinkSync(outside, path.join(options.home, 'checkouts'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => observeHostIntent({ ...options, prompt: 'request', host: 'copilot' }), /unsafe/);
   assert.equal(fs.readdirSync(outside).length, 0);
-  fs.unlinkSync(path.join(options.workspace, '.harness'));
+  fs.unlinkSync(path.join(options.home, 'checkouts'));
   const observed = observeHostIntent({ ...options, prompt: 'request', host: 'copilot' });
-  const observationFile = path.join(options.workspace, '.harness', 'intent-observations', 'sessions', `${observed.sessionHash}.json`);
+  const observationFile = path.join(checkoutRuntimeDir(options.workspace, { home: options.home }), 'intent-observations', 'sessions', `${observed.sessionHash}.json`);
   fs.writeFileSync(observationFile, '{}');
   assert.throws(() => inspectHostIntent(options), /invalid/);
 });
@@ -217,7 +221,7 @@ test('Copilot-compatible prompt hook records intent without relying on hook outp
   const options = fixture(t);
   const run = spawnSync(process.execPath, [path.join(root, 'corpus/hooks/observe-user-intent.mjs')], {
     cwd: options.workspace, input: JSON.stringify({ cwd: options.workspace, sessionId: options.sessionId, timestamp: 1234, prompt: 'Add a second acceptance criterion.' }),
-    env: { ...process.env, AE_BIN: path.join(root, 'bin/ae.mjs') }, encoding: 'utf8', timeout: 10000,
+    env: { ...process.env, AE_HOME: options.home, HARNESS_HOME: options.home, AE_BIN: path.join(root, 'bin/ae.mjs') }, encoding: 'utf8', timeout: 10000,
   });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(inspectHostIntent(options).state, 'pending');
@@ -231,4 +235,22 @@ test('Claude native configuration registers prompt ingress without claiming othe
   assert.ok(nativeHookConfig({ ...options, host: 'claude-code' }).value.hooks.UserPromptSubmit);
   assert.equal(nativeHookConfig({ ...options, host: 'codex' }).value.hooks.UserPromptSubmit, undefined);
   assert.equal(nativeHookConfig({ ...options, host: 'cursor' }).value.hooks.beforeSubmitPrompt, undefined);
+});
+
+test('hostDeliveryReceipt.bindPlan allows rebinding null-timestamp toolCallId correlations while rejecting regressions', t => {
+  const options = fixture(t);
+  observeHostIntent({ ...options, prompt: 'Plan request', eventId: 'prompt-1', host: 'copilot' });
+  assert.equal(armHostDelivery({ ...options, lastEditAt: null }), true);
+  const receipt = hostDeliveryReceipt({ ...options, lastEditAt: null });
+  assert.ok(receipt);
+
+  assert.equal(receipt.bindPlan('docs/plans/a.md', null), true);
+  assert.equal(receipt.bindPlan('docs/plans/b.md', null), true);
+  assert.equal(hostDeliveryReceipt({ ...options, lastEditAt: null }).planPath, 'docs/plans/b.md');
+
+  assert.equal(receipt.bindPlan('docs/plans/c.md', 100), true);
+  assert.equal(receipt.bindPlan('docs/plans/d.md', null), false, 'null timestamp cannot overwrite integer timestamp');
+  assert.equal(receipt.bindPlan('docs/plans/e.md', 90), false, 'older integer timestamp cannot overwrite newer');
+  assert.equal(receipt.bindPlan('docs/plans/f.md', 100), false, 'equal timestamp cannot overwrite');
+  assert.equal(receipt.bindPlan('docs/plans/g.md', 101), true);
 });

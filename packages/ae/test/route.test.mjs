@@ -167,9 +167,9 @@ test('classification keeps an existing path, raises risk, and abstains', () => {
 
 test('plan-new keeps primitive: true when the host names no primitive path', (t) => {
   const { workspace: ws, copilotHome: home, home: harnessHome } = scopes(t, 'prim-route-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'routing.yaml'), POLICY);
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(ws, '.ae-project', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
+  fs.writeFileSync(path.join(ws, '.ae-project', 'routing.yaml'), POLICY);
   inventory(path.join(ws, '.github'));
   trust(ws, home, harnessHome);
   fs.writeFileSync(path.join(ws, 'classification.json'), JSON.stringify({
@@ -201,10 +201,10 @@ test('plan-new keeps primitive: true when the host names no primitive path', (t)
 
 test('an untrusted routing policy is not bound into a plan', (t) => {
   const { workspace: ws, copilotHome } = scopes(t, 'untrusted-route-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
   fs.mkdirSync(path.join(ws, 'src'), { recursive: true });
   fs.writeFileSync(path.join(ws, 'src', 'OrderService.java'), 'class OrderService {}');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'routing.yaml'), POLICY);
+  fs.writeFileSync(path.join(ws, '.ae-project', 'routing.yaml'), POLICY);
   inventory(path.join(ws, '.github'));
   const routed = routeWorkspace({
     workspace: ws,
@@ -224,11 +224,11 @@ test('an untrusted routing policy is not bound into a plan', (t) => {
 
 test('high uncertainty still binds a declared Java path', (t) => {
   const { workspace: ws, copilotHome: home, home: harnessHome } = scopes(t, 'abstain-route-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
   fs.mkdirSync(path.join(ws, 'src'), { recursive: true });
   fs.writeFileSync(path.join(ws, 'src', 'OrderService.java'), 'class OrderService {}');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'routing.yaml'), POLICY);
+  fs.writeFileSync(path.join(ws, '.ae-project', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
+  fs.writeFileSync(path.join(ws, '.ae-project', 'routing.yaml'), POLICY);
   inventory(path.join(ws, '.github'));
   trust(ws, home, harnessHome);
   fs.writeFileSync(path.join(ws, 'classification.json'), JSON.stringify({
@@ -277,11 +277,11 @@ test('context pack keeps Gate and Routing inside the byte budget', () => {
 
 test('plan-new binds java from a host classification file and does not import a provider', (t) => {
   const { workspace: ws, copilotHome: home, home: harnessHome } = scopes(t, 'plan-route-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
   fs.mkdirSync(path.join(ws, 'src'), { recursive: true });
   fs.writeFileSync(path.join(ws, 'src', 'OrderService.java'), 'class OrderService {}');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'routing.yaml'), POLICY);
+  fs.writeFileSync(path.join(ws, '.ae-project', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
+  fs.writeFileSync(path.join(ws, '.ae-project', 'routing.yaml'), POLICY);
   inventory(path.join(ws, '.github'));
   trust(ws, home, harnessHome);
   fs.writeFileSync(path.join(ws, 'classification.json'), JSON.stringify({
@@ -317,7 +317,7 @@ test('plan-new binds java from a host classification file and does not import a 
   const before = fs.readFileSync(planPath, 'utf8');
   spawnSync(process.execPath, [binPath, 'route', '--plan', planPath, '--workspace', ws], { cwd: ws, encoding: 'utf8', env: routeEnv });
   assert.equal(fs.readFileSync(planPath, 'utf8'), before);
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'routing.yaml'), 'version: 1\nskills: [\n');
+  fs.writeFileSync(path.join(ws, '.ae-project', 'routing.yaml'), 'version: 1\nskills: [\n');
   const afterPolicy = spawnSync(process.execPath, [binPath, 'route', '--plan', planPath, '--workspace', ws, '--json'], { cwd: ws, encoding: 'utf8', env: routeEnv });
   assert.equal(afterPolicy.status, 0, afterPolicy.stderr + afterPolicy.stdout);
   const routed = JSON.parse(afterPolicy.stdout);
@@ -329,10 +329,10 @@ test('plan-new binds java from a host classification file and does not import a 
 
 test('plan-new --from relocks an unlocked plan and refuses a second lock', (t) => {
   const { workspace: ws, copilotHome: home, home: harnessHome } = scopes(t, 'relock-');
-  fs.mkdirSync(path.join(ws, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(ws, '.ae-project'), { recursive: true });
   fs.mkdirSync(path.join(ws, 'docs', 'plans'), { recursive: true });
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
-  fs.writeFileSync(path.join(ws, '.github', 'harness', 'routing.yaml'), POLICY);
+  fs.writeFileSync(path.join(ws, '.ae-project', 'checks.yaml'), 'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n');
+  fs.writeFileSync(path.join(ws, '.ae-project', 'routing.yaml'), POLICY);
   inventory(path.join(ws, '.github'));
   trust(ws, home, harnessHome);
   const rel = 'docs/plans/2026-09-23-feat-order-plan.md';

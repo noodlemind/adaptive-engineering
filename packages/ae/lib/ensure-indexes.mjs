@@ -11,6 +11,7 @@ function headSha(workspace) {
 
 function needsBuild(plane, mode) {
   if (!plane?.indexed) return true;
+  if (Array.isArray(plane?.unreadable) && plane.unreadable.length > 0) return true;
   return mode === 'missing-or-stale' && Boolean(plane.stale);
 }
 
@@ -18,8 +19,7 @@ function needsBuild(plane, mode) {
  * Build the existing knowledge and structural indexes. One plane failing
  * does not cancel the other. Callers decide whether a failure is advisory.
  */
-export async function ensureIndexes({ workspace, copilotHome, mode = 'missing', dryRun = false, log = () => {} }) {
-  const home = process.env.HARNESS_HOME;
+export async function ensureIndexes({ workspace, copilotHome, home = process.env.AE_HOME || process.env.HARNESS_HOME, mode = 'missing', dryRun = false, log = () => {} }) {
   const before = indexStatus({ workspace, copilotHome, home });
   const report = {
     knowledge: { attempted: false, ok: true, error: null },
@@ -49,8 +49,8 @@ export async function ensureIndexes({ workspace, copilotHome, mode = 'missing', 
     if (!dryRun) {
       try {
         const { buildStructuralIndex } = await import('./repo-map/structural-index.mjs');
-        const { createTreesitterExtract } = await import('./repo-map/treesitter-extractor.mjs');
-        const extractor = await createTreesitterExtract();
+        const { createTreesitterExtract, packageGrammarRoots } = await import('./repo-map/treesitter-extractor.mjs');
+        const extractor = await createTreesitterExtract({ grammarRoots: packageGrammarRoots() });
         const built = await buildStructuralIndex({
           workspace,
           home,

@@ -20,14 +20,15 @@ import { buildContextRecord } from './context-record.mjs';
 import { accountContext } from './token-meter.mjs';
 import { writeFileContained } from './fs-safe.mjs';
 import { recordExposure } from './learning-feedback.mjs';
-import { planRecordRoot, planTrustHome } from './domain-context.mjs';
+import { planHome, planRecordRoot, planTrustHome } from './plan-authority.mjs';
+import { ensureCheckoutRuntimeDir } from './project-layout.mjs';
 import { readEvidence, validateEvidence } from './evidence.mjs';
 import { loadPolicy } from './policy.mjs';
 
 const ORIENT_BRANCH_CAP = 80;
-function writeContextFile(workspace, rel, content) {
-  const stat = fs.lstatSync(path.join(workspace, rel), { throwIfNoEntry: false });
-  return writeFileContained(workspace, rel, content, stat ? { mode: stat.mode & 0o777 } : {});
+function writeContextFile(root, rel, content) {
+  const stat = fs.lstatSync(path.join(root, rel), { throwIfNoEntry: false });
+  return writeFileContained(root, rel, content, stat ? { mode: stat.mode & 0o777 } : {});
 }
 
 function jsonGitContext(gitContext) {
@@ -65,13 +66,14 @@ const CONFIG_MESSAGES = [
 function resumeVerification({ workspace, copilotHome, flags, active }) {
   if (!active?.path) return null;
   try {
-    const evidence = readEvidence(planRecordRoot(workspace, active), active.path);
+    const home = planHome(workspace, active, flags.harnessHome || flags.home);
+    const evidence = readEvidence(planRecordRoot(workspace, active), active.path, { home });
     if (!evidence) return null;
     const reason = message => inertLine(message || 'verification evidence is not current').replace(/`/g, "'").slice(0, 160);
     if (evidence.outcome !== 'passed') return { state: 'failed', reason: reason(`Latest ae verify outcome is ${evidence.outcome || 'unknown'}`) };
     // One validation, unbounded in age, tells a real change from plain expiry;
     // the age is then checked here against the policy's evidence TTL.
-    const current = validateEvidence({ workspace, plan: active, evidence, maxAgeHours: Number.MAX_SAFE_INTEGER, copilotHome });
+    const current = validateEvidence({ workspace, plan: active, evidence, maxAgeHours: Number.MAX_SAFE_INTEGER, copilotHome, home });
     if (current.pass) {
       const maxAgeHours = loadPolicy(workspace, flags.enforcement, { copilotHome, home: planTrustHome(workspace, active) }).evidenceTtlHours;
       const verifiedAt = Date.parse(evidence.verifiedAt || '');
@@ -118,8 +120,9 @@ export function withResumeVerification(nextTools, check, { planPath, gatePass, i
 
 export function runOrient({ workspace, copilotHome, flags, query, files }) {
   const q = query || flags.query || '';
+  const home = flags.harnessHome || flags.home;
   // Refuse unsafe state paths before producing orientation artifacts.
-  if (ensureHarnessDir(workspace, flags.dryRun) === null) throw Object.assign(new Error('orientation state directory or ignore file is unsafe or unavailable'), { code: 'E_ORIENT_WRITE', exit: 1 });
+  if (ensureHarnessDir(workspace, flags.dryRun, { home }) === null) throw Object.assign(new Error('orientation state directory or ignore file is unsafe or unavailable'), { code: 'E_ORIENT_WRITE', exit: 1 });
 
     let gitContext = null;
   try {
@@ -129,10 +132,11 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
     gitContext = null;
   }
 
-  const home = flags.harnessHome || flags.home;
+  const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home, dryRun: flags.dryRun });
+  if (runtimeDir === null) throw Object.assign(new Error('orientation state directory or ignore file is unsafe or unavailable'), { code: 'E_ORIENT_WRITE', exit: 1 });
   const facts = collectOrientationFacts({ workspace, copilotHome, flags, query: q, files });
   const { active, session, namedFiles, gate: gatePreview, routingLines, status, procedure, obligation } = facts;
-  const { planGoal, learnings, trust, checkReadiness, reviewCoverage, index, skills, instructions, contacts, neighborhood, verification, intentDiscovery, intentDetail, performance, flowModel } = facts.slice;
+  const { planGoal, learnings, trust, checkReadiness, reviewCoverage, index, skills, instructions, contacts, neighborhood, verification, intentDiscovery, intentDetail } = facts.slice;
   const recall = rankRecall(q, {
     copilotHome,
     workspace,
@@ -177,10 +181,10 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
 
     let repoMapRef = null;
   try {
-    const repoMapRel = '.harness/repo-map.md';
+    const repoMapRel = 'repo-map.md';
     const repoMap = buildRepoMap({ workspace, query: q, home });
     if (!repoMap.empty) {
-      if (!flags.dryRun && !writeContextFile(workspace, repoMapRel, repoMap.body)) throw new Error('repo map target is unsafe or unavailable');
+      if (!flags.dryRun && !writeContextFile(runtimeDir, repoMapRel, repoMap.body)) throw new Error('repo map target is unsafe or unavailable');
       repoMapRef = { path: repoMapRel, files: repoMap.files.length, totalFiles: repoMap.totalFiles };
     }
   } catch {
@@ -199,7 +203,6 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
   if (isolation.blocked) {
     nextTools.unshift(`ae worktree --slug ${planSlugFromPath(active?.path)}`);
   }
-  if (flowModel) nextTools.push('ae flows show --json');
   if (intentSources[0]) nextTools.push(`read ${intentSources[0].path}`);
   if (procedure) nextTools.push(`read ${inertLine(procedure.path)}`);
   if (verification.path) nextTools.push(`read ${inertLine(verification.path)}`);
@@ -242,8 +245,6 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
   }
 
   const packBody = buildContextPack({
-    flowModel,
-    performance,
     verification,
     intentDiscovery,
     reviewCoverage,
@@ -282,8 +283,8 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
   const renderedLearnings = learnings.filter((l) => learningRendered(packBody, l));
   const deliveredLearnings = renderedLearnings.map((l) => l.id);
 
-  const packRel = '.harness/context-pack.md';
-  if (!flags.dryRun && !writeContextFile(workspace, packRel, packBody)) throw Object.assign(new Error('context pack target is unsafe or unavailable; no context pack was written'), { code: 'E_ORIENT_WRITE', exit: 1 });
+  const packRel = 'context-pack.md';
+  if (!flags.dryRun && !writeContextFile(runtimeDir, packRel, packBody)) throw Object.assign(new Error('context pack target is unsafe or unavailable; no context pack was written'), { code: 'E_ORIENT_WRITE', exit: 1 });
   if (!flags.dryRun && active?.path && deliveredLearnings.length) {
     try {
       recordExposure({ recordRoot: planRecordRoot(workspace, active), workspace, home, planPath: active.path, delivered: renderedLearnings });
@@ -306,12 +307,10 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
     gitDetached: gitContext?.detached || false,
     gitHeadSha: gitContext?.headSha || null,
   };
-  writeSession(workspace, newSession, flags.dryRun);
+  writeSession(workspace, newSession, flags.dryRun, { home });
 
   return {
     recall,
-    ...(flowModel ? { flowModel } : {}),
-    ...(performance ? { performance } : {}),
     verification,
     intentDiscovery,
     intentDetail,

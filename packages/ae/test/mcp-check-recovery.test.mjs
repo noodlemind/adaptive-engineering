@@ -20,7 +20,7 @@ function session(t, existing) {
   fs.writeFileSync(path.join(workspace, 'app.mjs'), 'export const answer = 42;\n');
   const marker = path.join(workspace, 'check-executed');
   fs.writeFileSync(path.join(workspace, 'test/behavior.mjs'), `import assert from 'node:assert/strict'; import fs from 'node:fs'; import {answer} from '../app.mjs'; assert.equal(answer,42); fs.writeFileSync(${JSON.stringify(marker)},'executed');\n`);
-  const shared = path.join(workspace, '.github/harness/checks.yaml');
+  const shared = path.join(workspace, '.ae-project/checks.yaml');
   if (existing !== null) { fs.mkdirSync(path.dirname(shared), { recursive: true }); fs.writeFileSync(shared, existing); }
   const input = new PassThrough(), output = new PassThrough(), pending = new Map(); let next = 1, buffer = '';
   output.setEncoding('utf8'); output.on('data', chunk => {
@@ -70,9 +70,9 @@ for (const existing of [null, '# existing upgraded policy\nversion: 1\nchecks: {
   const prepared = f.data(await f.call('ae_checks_configure', { decision: { schema: 1, expectedDigest: listed.sourceDigest, checks: { behavior: { command, proof: 'behavior' } }, rationale: 'Register the existing answer assertion before delivery.' } }));
   assert.equal(prepared.changed, true); assert.equal(prepared.approvalRequired, true); assert.equal(prepared.trust.trusted, false);
   assert.deepEqual(prepared.changes[0].current.command, command);
-  assert.equal(fs.existsSync(f.marker), false); assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.equal(fs.existsSync(f.marker), false); assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
   assert.equal(fs.readFileSync(path.join(f.workspace, 'app.mjs'), 'utf8'), 'export const answer = 42;\n');
-  assert.deepEqual(fs.readdirSync(f.workspace).sort(), existing === null ? ['app.mjs', 'test'] : ['.github', 'app.mjs', 'test']);
+  assert.deepEqual(fs.readdirSync(f.workspace).sort(), existing === null ? ['app.mjs', 'test'] : ['.ae-project', 'app.mjs', 'test']);
   const after = f.data(await f.call('ae_checks_list'));
   assert.equal(after.sourceDigest, prepared.sourceDigest); assert.equal(after.checks.length, 1); assert.deepEqual(after.checks[0].command, command);
   assert.equal(prepared.sourceMode, existing === null ? 'local' : 'shared');
@@ -121,5 +121,5 @@ test('MCP denies root/argv/trust injection and preserves sources on invalid deci
     const response = await f.call('ae_checks_configure', { decision });
     assert.equal(response.result?.isError, true, JSON.stringify(response)); assert.equal(fs.readFileSync(f.shared, 'utf8'), bytes);
   }
-  assert.equal(fs.existsSync(f.marker), false); assert.equal(fs.existsSync(path.join(f.home, 'trust.yaml')), false);
+  assert.equal(fs.existsSync(f.marker), false); assert.equal(fs.existsSync(path.join(f.home, 'trust-index')), false);
 });

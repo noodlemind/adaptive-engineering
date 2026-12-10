@@ -1,6 +1,6 @@
 ---
 name: create-primitive
-description: "Decide and create the right skill, agent, instruction, check, reference, or solution doc. Not for importing external repos — use /import-conventions."
+description: "Create or edit AE harness primitives (skills, agents, instructions, checks). Never use for ordinary codebase lookups, bug fixes, feature delivery, or product code. Not external repos — use /import-conventions."
 user-invocable: false
 ---
 
@@ -16,6 +16,10 @@ Classify and maintain Harness capabilities. Before any governed change, read `<c
 - "Where should this convention or review check live?"
 
 **Should not trigger:**
+- "Look up how authentication or config works in this repo." → Engineer Answer / Investigate mode
+- "Find a solution to this failing test or bug." → Engineer Deliver mode
+- "Check why this endpoint returns 500." → Engineer Investigate mode
+- "Build a new API endpoint or feature." → Engineer Deliver mode
 - "Import conventions from a repo." → /import-conventions
 - "Review my code." → /code-review
 - "Plan a feature." → /plan-issue

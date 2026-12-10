@@ -15,6 +15,8 @@ import {
 import { createRedactor } from '../lib/redact.mjs';
 import { approveProject } from '../lib/trust.mjs';
 import { writeEvidence } from '../lib/evidence.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -28,7 +30,7 @@ function delay(ms) {
 }
 
 function writeChecks(workspace, checks) {
-  const configDir = path.join(workspace, '.github', 'harness');
+  const configDir = path.join(workspace, '.ae-project');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(
     path.join(configDir, 'checks.yaml'),
@@ -145,7 +147,7 @@ function initGit(workspace) {
 }
 
 function readEventsRaw(workspace) {
-  const p = path.join(workspace, '.harness', 'events.jsonl');
+  const p = eventPath(workspace);
   if (!fs.existsSync(p)) return [];
   return fs.readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
@@ -185,7 +187,8 @@ test('writeEvidence redacts a secret-shaped check stdout before persisting to .h
   writeEvidence(workspace, rawResult);
 
   assert.ok(result.evidencePath, 'runVerify must have written evidence for a passed, non-cancelled run');
-  const evidenceFull = path.join(workspace, result.evidencePath);
+  const runtimeDir = checkoutRuntimeDir(workspace);
+  const evidenceFull = path.join(runtimeDir, result.evidencePath);
   assert.ok(fs.existsSync(evidenceFull), 'evidence file must exist on disk');
   const onDisk = fs.readFileSync(evidenceFull, 'utf8');
   assert.doesNotMatch(onDisk, /abcdef1234567890/, 'the raw secret must never be persisted to the evidence artifact');
@@ -193,8 +196,8 @@ test('writeEvidence redacts a secret-shaped check stdout before persisting to .h
 
   const persistedCheck = JSON.parse(onDisk).checks.find((c) => c.id === 'leaky-check');
   assert.match(persistedCheck.stdout, /^token=«redacted:kv-secret»/);
-  for (const entry of fs.readdirSync(path.join(workspace, '.harness', 'evidence', 'history'))) {
-    assert.doesNotMatch(fs.readFileSync(path.join(workspace, '.harness', 'evidence', 'history', entry), 'utf8'), /abcdef1234567890/);
+  for (const entry of fs.readdirSync(path.join(runtimeDir, 'evidence', 'history'))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(runtimeDir, 'evidence', 'history', entry), 'utf8'), /abcdef1234567890/);
   }
 });
 
@@ -255,8 +258,9 @@ test('verify --output jsonl still terminates the stream with a result row when r
   const plan = writeVersionedPlan(workspace, { required: ['unit-tests'] });
   writeChecks(workspace, { 'unit-tests': { command: [process.execPath, '-e', 'process.exit(0)'] } });
   initGit(workspace);
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, '.harness', 'evidence'), 'not a directory\n');
+  const rt = checkoutRuntimeDir(workspace);
+  fs.mkdirSync(rt, { recursive: true });
+  fs.writeFileSync(path.join(rt, 'evidence'), 'not a directory\n');
 
   const res = spawnSync(
     process.execPath,
@@ -440,7 +444,7 @@ test('CLI: Ctrl-C (SIGINT) during `ae verify` (plain ledger path, no --output) e
 
   assert.equal(code, 130, `expected exit 130 (EXIT.cancelled/interrupted), got ${code}. stdout: ${stdout}`);
   assert.match(stdout, /cancelled/i);
-  assert.equal(fs.existsSync(path.join(workspace, '.harness', 'evidence')), false, 'no evidence directory for a Ctrl-C-cancelled run');
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(workspace), 'evidence')), false, 'no evidence directory for a Ctrl-C-cancelled run');
 
   const events = readEventsRaw(workspace);
   const commandResult = events.find((e) => e.type === 'command.result');

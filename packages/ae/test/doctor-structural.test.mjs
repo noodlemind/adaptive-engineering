@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { structuralChecks, runDoctor } from '../lib/doctor.mjs';
@@ -196,7 +197,9 @@ test('S1: an unreadable index table is surfaced, not silently read as empty', as
   const roots = emptyRoots(t);
   withHome(t, home);
   await buildStructuralIndex({ workspace: ws, home, extractor: extractorWith() });
-  fs.writeFileSync(path.join(structuralIndexDir(ws, { home }), 'files.json'), '{ truncated');
+  const db = new DatabaseSync(path.join(structuralIndexDir(ws, { home }), 'structural.sqlite'));
+  db.exec("UPDATE generations SET files_json = '{ truncated'");
+  db.close();
   const check = structuralChecks({ workspace: ws, grammarRoots: roots })[0];
   assert.equal(check.pass, false);
   assert.equal(check.optional, true);

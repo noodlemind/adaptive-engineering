@@ -101,18 +101,18 @@ test('native upgrade replaces installed A bindings with B and preserves selected
   assert.equal(upgraded.workspace.status, 'blocked');
   assert.equal(upgraded.workspace.nextActions[0].owner, 'engineer');
   assert.deepEqual(upgraded.workspace.nextActions[0].command.slice(0, 2), [fs.realpathSync(process.execPath), path.join(newRuntime, 'bin/ae.mjs')]);
-  assert.equal(fs.existsSync(path.join(f.workspace, '.github/harness')), false);
+  assert.equal(fs.existsSync(path.join(f.workspace, '.ae-project')), false);
 });
 
 for (const host of ['codex', 'claude-code', 'cursor', 'terminal']) test(`${host} upgrade is bounded, repeatable, and preserves trusted policy`, t => {
   const f = fixture(t);
   f.ok(packageRoot, ['host', 'setup', ...f.nativeArgs(host)]);
-  const authority = path.join(f.workspace, '.github/harness');
+  const authority = path.join(f.workspace, '.ae-project');
   fs.mkdirSync(authority, { recursive: true });
   fs.writeFileSync(path.join(authority, 'checks.yaml'), 'version: 1\nchecks:\n  behavior:\n    command: [node, "--test"]\n    proof: behavior\n');
   const trusted = approveProject({ workspace: f.workspace, home: f.home, copilotHome: f.configHome });
   const digest = policyDigest(f.workspace, undefined, { home: f.home });
-  const trustFile = trustStorePath({ home: f.home, copilotHome: f.configHome }), approved = fs.readFileSync(trustFile);
+  const trustFile = trustStorePath({ home: f.home, copilotHome: f.configHome }, f.workspace), approved = fs.readFileSync(trustFile);
   const policy = files(authority), config = files(f.configHome), skills = files(f.skillsHome);
   for (let i = 0; i < 2; i++) {
     const result = f.ok(packageRoot, ['upgrade', ...f.nativeArgs(host)]);
@@ -215,26 +215,12 @@ test('failed native root selection withholds recovery for an unresolved binding'
   assert.equal(fs.existsSync(f.home), false);
 });
 
-test('legacy upgrade reports installation success while preserving a custom runner conflict', t => {
-  const f = fixture(t), runner = path.join(f.workspace, '.harness/run.mjs');
-  fs.mkdirSync(path.dirname(runner));
-  fs.writeFileSync(runner, 'process.stdout.write("personal runner");\n');
-  const before = fs.readFileSync(runner);
-  const result = f.ok(packageRoot, ['upgrade', '--target', 'cli', '--copilot-home', f.configHome]);
-  assert.equal(result.installation.status, 'completed');
-  assert.equal(result.workspace.status, 'blocked');
-  assert.equal(result.workspace.runner.state, 'custom');
-  assert.deepEqual(fs.readFileSync(runner), before);
-  assert.equal(result.runner.error.code, 'E_TARGET');
-  assert.equal(fs.existsSync(path.join(f.configHome, '.ae-bin/bin/ae.mjs')), true);
-});
-
 test('host setup returns workspace prerequisites and worktree returns the actual destination snapshot', t => {
   const f = fixture(t);
   const setup = f.ok(packageRoot, ['host', 'setup', ...f.nativeArgs('terminal')]);
   assert.equal(setup.workspace.path, f.workspace);
   assert.equal(setup.workspace.checkReadiness.status, 'missing');
-  const authority = path.join(f.workspace, '.github/harness');
+  const authority = path.join(f.workspace, '.ae-project');
   fs.mkdirSync(authority, { recursive: true });
   fs.writeFileSync(path.join(authority, 'checks.yaml'), 'version: 1\nchecks: {}\n');
   f.git(['add', '.']); f.git(['commit', '-qm', 'workspace fixture']);
@@ -243,7 +229,7 @@ test('host setup returns workspace prerequisites and worktree returns the actual
     const result = f.ok(packageRoot, ['worktree', '--slug', 'recover', '--copilot-home', f.configHome, '--skills-home', f.skillsHome]);
     assert.equal(result.created, i === 0);
     assert.equal(result.workspace.path, result.path);
-    assert.equal(result.workspace.checkReadiness.source, path.join(result.path, '.github/harness/checks.yaml'));
+    assert.equal(result.workspace.checkReadiness.source, path.join(result.path, '.ae-project/checks.yaml'));
     assert.equal(result.workspace.trust.state, 'trusted');
     assert.equal(result.workspace.trust.inherited, true);
     assert.equal(result.workspace.checkReadiness.status, 'empty');
@@ -253,13 +239,13 @@ test('host setup returns workspace prerequisites and worktree returns the actual
 
 test('worktree text output preserves the conditional approval handoff for reviewed child changes', t => {
   const f = fixture(t);
-  const checks = path.join(f.workspace, '.github/harness/checks.yaml');
+  const checks = path.join(f.workspace, '.ae-project/checks.yaml');
   fs.mkdirSync(path.dirname(checks), { recursive: true });
   fs.writeFileSync(checks, 'version: 1\nchecks: {}\n');
   f.git(['add', '.']); f.git(['commit', '-qm', 'authority fixture']);
   approveProject({ workspace: f.workspace, home: f.home, copilotHome: f.configHome });
   const child = f.ok(packageRoot, ['worktree', '--slug', 'reviewed', '--copilot-home', f.configHome]);
-  fs.writeFileSync(path.join(child.path, '.github/harness/checks.yaml'), 'version: 1\nchecks:\n  behavior:\n    command: [node, "--test"]\n');
+  fs.writeFileSync(path.join(child.path, '.ae-project/checks.yaml'), 'version: 1\nchecks:\n  behavior:\n    command: [node, "--test"]\n');
   const printed = spawnSync(process.execPath, [path.join(packageRoot, 'bin/ae.mjs'), 'worktree', '--slug', 'reviewed',
     '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.configHome, '--no-events'], { cwd: f.workspace, env: f.env, encoding: 'utf8' });
   assert.equal(printed.status, 0, printed.stderr);

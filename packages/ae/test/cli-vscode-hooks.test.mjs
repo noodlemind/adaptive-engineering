@@ -11,9 +11,9 @@ import { CONTEXT_PACK_MAX_BYTES, buildContextPack } from '../lib/context-pack.mj
 import { extractGoalFromPlan } from '../lib/plan-goal.mjs';
 import { loadPlan } from '../lib/plan-parse.mjs';
 import { createEvidenceBinding, readEvidence, validateEvidence, writeEvidence } from '../lib/evidence.mjs';
-import { ensureHarnessDir } from '../lib/session.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { ensureHarnessDir, sessionPath } from '../lib/session.mjs';
 import { installGlobalHarnessShim, globalHarnessShimPath, INSTALL_FIX_HINT } from '../lib/global-bin.mjs';
-import { harnessRunnerSource, RUNNER_VERSION, writeHarnessRunner } from '../lib/resolve-harness-bin.mjs';
 import { installHarnessBin } from '../lib/install-harness-bin.mjs';
 import { recordSkillUsage } from '../lib/telemetry.mjs';
 import { mergeVSCodeSettings, parseVSCodeSettings } from '../lib/vscode-settings.mjs';
@@ -23,7 +23,8 @@ import { listCommands } from '../lib/registry.mjs';
 import { HELP_COMMAND_ORDER } from '../bin/ae.mjs';
 import YAML from 'yaml';
 import { approveProject } from '../lib/trust.mjs';
-import { tempDir, runHarness, writePlan, packageRoot, binPath } from './helpers/index.mjs';
+import { eventPath } from '../lib/events.mjs';
+import { tempDir, runHarness, writePlan, packageRoot, binPath, cliHarnessHome } from './helpers/index.mjs';
 import {
   writeKnowledgeSolution,
   runIndex,
@@ -40,7 +41,7 @@ import {
 } from './helpers/cli-fixtures.mjs';
 
 function readEvents(workspace) {
-  const eventsPath = path.join(workspace, '.harness', 'events.jsonl');
+  const eventsPath = eventPath(workspace, { home: cliHarnessHome() });
   if (!fs.existsSync(eventsPath)) return [];
   return fs
     .readFileSync(eventsPath, 'utf8')
@@ -119,7 +120,7 @@ test('pre-edit hook fails closed on malformed input payloads', () => {
 
 test('hooks honor repository enforcement and freshness policy', () => {
   const workspace = tempDir('harness-workspace-');
-  const configDir = path.join(workspace, '.github', 'harness');
+  const configDir = path.join(workspace, '.ae-project');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(
     path.join(configDir, 'policy.yaml'),
@@ -134,10 +135,10 @@ test('hooks honor repository enforcement and freshness policy', () => {
 
   const plan = writeVersionedPlan(workspace);
   assert.equal(runHarness(['gate', '--plan', plan, '--workspace', workspace, '--json']).status, 0);
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const sp = sessionPath(workspace, { home: cliHarnessHome() });
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   session.lastGateAt = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
   fs.writeFileSync(
     path.join(configDir, 'policy.yaml'),
     'version: 1\nenforcement: enforce\ngate_ttl_minutes: 1\nevidence_ttl_hours: 1\n',
@@ -163,10 +164,10 @@ test('pre-edit hook requires an explicit passed gate and planned scope', () => {
   const outside = runHook('require-plan-gate.mjs', workspace, { file_path: 'src/outside.js' });
   assertHookBlocked(outside, /outside the plan/i);
 
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const sp = sessionPath(workspace, { home: cliHarnessHome() });
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   session.lastGateAt = 'not-a-date';
-  fs.writeFileSync(sessionPath, JSON.stringify(session), 'utf8');
+  fs.writeFileSync(sp, JSON.stringify(session), 'utf8');
   const invalidTimestamp = runHook('require-plan-gate.mjs', workspace, { file_path: 'src/example.js' });
   assertHookBlocked(invalidTimestamp, /timestamp/i);
 });
@@ -234,9 +235,9 @@ test('completion hook bypasses read-only work and enforces each new recorded edi
   assert.equal(runHarness(['verify', '--plan', plan, '--base', 'HEAD', '--workspace', workspace, '--json']).status, 0);
   assert.equal(runHarness(['compound', '--plan', plan, '--learning-decision', writeNoLearningDecision(workspace), '--workspace', workspace, '--json']).status, 0);
   assert.equal(runHarness(['plan-update', '--plan', plan, '--status', 'done', '--workspace', workspace, '--json']).status, 0);
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
-  let session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
-  const evidencePath = path.join(workspace, session.lastEvidencePath);
+  const sp = sessionPath(workspace, { home: cliHarnessHome() });
+  let session = JSON.parse(fs.readFileSync(sp, 'utf8'));
+  const evidencePath = path.join(checkoutRuntimeDir(workspace, { home: cliHarnessHome() }), session.lastEvidencePath);
   const evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
   const originalVerifiedAt = evidence.verifiedAt;
   evidence.verifiedAt = new Date(Date.parse(session.lastEditAt) - 1000).toISOString();
@@ -248,24 +249,24 @@ test('completion hook bypasses read-only work and enforces each new recorded edi
 
   const originalLastVerifyAt = session.lastVerifyAt;
   session.lastVerifyAt = 'invalid';
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
   const invalidSessionTimestamp = runHook('require-verification.mjs', workspace);
   assertHookBlocked(invalidSessionTimestamp, /timestamp.*invalid/i);
   session.lastVerifyAt = originalLastVerifyAt;
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
 
   assert.equal(runHook('require-verification.mjs', workspace).status, 0);
-  session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   assert.equal(session.lastCompletedEditAt, session.lastEditAt);
   assert.equal(runHook('require-verification.mjs', workspace).status, 0, 'later read-only stops reuse the completed marker');
 
   assert.equal(runHook('require-plan-gate.mjs', workspace, { file_path: 'src/example.js' }).status, 0);
   recordSuccessfulEdit(workspace, { file_path: 'src/example.js' });
-  session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  session = JSON.parse(fs.readFileSync(sp, 'utf8'));
     session.lastEditAt = new Date(
     Math.max(Date.parse(session.lastCompletedEditAt), Date.parse(session.lastVerifyAt)) + 1000
   ).toISOString();
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
   const changedAfter = runHook('require-verification.mjs', workspace);
   assertHookBlocked(changedAfter, /changed after/i);
 });
@@ -285,8 +286,8 @@ test('completion hook rejects failed and inconclusive evidence for a pending edi
   const failed = runHook('require-verification.mjs', workspace);
   assertHookBlocked(failed, /outcome is failed/i);
 
-  const session = JSON.parse(fs.readFileSync(path.join(workspace, '.harness', 'session.json'), 'utf8'));
-  const evidencePath = path.join(workspace, session.lastEvidencePath);
+  const session = JSON.parse(fs.readFileSync(sessionPath(workspace, { home: cliHarnessHome() }), 'utf8'));
+  const evidencePath = path.join(checkoutRuntimeDir(workspace, { home: cliHarnessHome() }), session.lastEvidencePath);
   const evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
   evidence.outcome = 'inconclusive';
   fs.writeFileSync(evidencePath, JSON.stringify(evidence));
@@ -306,13 +307,13 @@ test('completion hook normalizes Windows-style plan paths', () => {
   recordSuccessfulEdit(workspace, { file_path: 'src/example.js' });
   assert.equal(runHarness(['verify', '--plan', plan, '--base', 'HEAD', '--workspace', workspace, '--json']).status, 0);
 
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
-  const evidencePath = path.join(workspace, session.lastEvidencePath);
+  const sp = sessionPath(workspace, { home: cliHarnessHome() });
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
+  const evidencePath = path.join(checkoutRuntimeDir(workspace, { home: cliHarnessHome() }), session.lastEvidencePath);
   const evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
   session.activePlan = session.activePlan.replace(/\//g, '\\');
   evidence.plan = evidence.plan.replace(/\//g, '\\');
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
   fs.writeFileSync(evidencePath, JSON.stringify(evidence));
 
   const completion = runHook('require-verification.mjs', workspace);

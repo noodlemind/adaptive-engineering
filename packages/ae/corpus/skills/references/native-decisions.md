@@ -4,9 +4,9 @@ Use the selected host's agent tool and installed Harness. No inference endpoint 
 
 ## Bind the current session and source
 
-Read `.harness/session.json` in the product workspace after a configured native hook has observed the current session. Use its actual `sessionId`; do not invent one or reuse an old chat's ID. If native session evidence is unavailable, report that prerequisite. `taskId` is a descriptive label, not a way to renew decision budgets. An accepted plan retains its budget across sessions.
+Read `~/.ae/checkouts/<checkout-id>/session.json` with the host read tool (or `ae get --path session.json --json` outside the enforce hook) after a configured native hook has observed the current session. Use its actual `sessionId`; do not invent one or reuse an old chat's ID. If native session evidence is unavailable, report that prerequisite. `taskId` is a descriptive label, not a way to renew decision budgets. An accepted plan retains its budget across sessions.
 
-Use the same explicit workspace, configuration, skills, and AE state roots as setup. Run `resources decision --file <input.json> --json` using the literal absolute Node/package argv supplied by setup. Omit `--skills-home` on the legacy Copilot path. Bare `ae`, `harness`, or `node` aliases are not admitted for native bootstrap controls. Only bounded prepare/record/status inputs may be staged under `.harness/decisions/` before a plan; other writes retain their own gates.
+Use the same explicit workspace, configuration, skills, and AE state roots as setup. Run `resources decision --file <input.json> --json` (prefer stdin with `--file -`) using the literal absolute Node/package argv supplied by setup. Omit `--skills-home` on the legacy Copilot path. Bare `ae`, `harness`, or `node` aliases are not admitted for native bootstrap controls. When staging a file is needed, only bounded prepare/record/status inputs under `~/.ae/checkouts/<checkout-id>/decisions/` (or legacy `.harness/decisions/`) are admitted before a plan; other writes retain their own gates.
 
 ## Prepare an action
 
@@ -69,7 +69,7 @@ An insight uses `kind: "insight"` and its returned `proofIdentity`, which may be
 
 ## Prepare human-review readiness
 
-Use the common schema/task/session/intent fields with `type: "readiness"` and `planPath` for the current accepted plan. Omit `action`, `capability` and `memory`. Harness derives current independent review, tour and named verification evidence. A supplied `passed`, `ready`, or provenance claim cannot establish readiness. The judge may return `ready` only when those prerequisites pass; human acceptance, merge and release remain separate.
+Use the common schema/task/session/intent fields with `type: "readiness"` and `planPath` for the current accepted plan. Omit `action`, `capability` and `memory`. Harness derives current independent review and named verification evidence. A supplied `passed`, `ready`, or provenance claim cannot establish readiness. The judge may return `ready` only when those prerequisites pass; human acceptance, merge and release remain separate.
 
 ## Prepare finding verification
 

@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { storeDir } from '../lib/knowledge/store.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { publishFeedbackRecord, recordExposure } from '../lib/learning-feedback.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -91,10 +92,10 @@ function seed(c) {
   const humanId = JSON.parse(rememberRes.stdout).learningId;
 
   // A fake verify-fail event naming the human learning — the evidence-contradicts annotation.
-  const harnessDir = path.join(c.ws, '.harness');
-  fs.mkdirSync(harnessDir, { recursive: true });
+  const runtimeDir = checkoutRuntimeDir(c.ws, { home: c.harnessHome });
+  fs.mkdirSync(runtimeDir, { recursive: true });
   fs.appendFileSync(
-    path.join(harnessDir, 'events.jsonl'),
+    path.join(runtimeDir, 'events.jsonl'),
     `${JSON.stringify({ version: 2, type: 'verify', result: 'fail', learnings: [humanId] })}\n`
   );
 
@@ -368,7 +369,7 @@ test('failure count survives more than 20 unrelated events written after the ver
   const c = ctx();
   const { humanId } = seed(c);
 
-    const eventsPath = path.join(c.ws, '.harness', 'events.jsonl');
+    const eventsPath = path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'events.jsonl');
   const filler = Array.from({ length: 25 }, () => JSON.stringify({ version: 2, type: 'orient', result: 'pass' }));
   fs.appendFileSync(eventsPath, `${filler.join('\n')}\n`);
 

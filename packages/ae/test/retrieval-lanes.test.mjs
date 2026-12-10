@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { getCommand } from '../lib/registry.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -67,7 +68,7 @@ test('a lane request does not double-write the domain event a handler writes', (
   fs.writeFileSync(path.join(workspace, 'README.md'), 'hello\n');
 
   run(['get', '--path', 'README.md', '--workspace', workspace, '--copilot-home', copilotHome, '--output', 'json-envelope']);
-  const eventsFile = path.join(workspace, '.harness', 'events.jsonl');
+  const eventsFile = eventPath(workspace);
   const rows = fs.existsSync(eventsFile)
     ? fs.readFileSync(eventsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
     : [];

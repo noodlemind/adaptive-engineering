@@ -43,7 +43,7 @@ function fixture(t) {
     return result.stdout.trim();
   };
   const plan = writeVersionedPlan(workspace);
-  fs.rmSync(path.join(workspace, '.github'), { recursive: true });
+  fs.rmSync(path.join(workspace, '.ae-project'), { recursive: true });
   fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
   fs.writeFileSync(path.join(workspace, 'src/example.js'), 'export const value = 1;\n');
   git(['init', '-q', '-b', 'feature/identity']);
@@ -98,7 +98,7 @@ test('identity reuse leaves alias publication, selected homes and authority byte
     assert.deepEqual(loadNamedChecks(f.workspace, { home: f.home }).checks.behavior.command, ['node', 'assertion.mjs']);
     const otherHome = path.join(f.root, 'other-state');
     assert.notEqual(resolveProjectAuthority(f.workspace, { home: otherHome }).directory, selected);
-    write(path.join(f.workspace, '.github/harness'), 'policy.yaml', 'version: 1\nenforcement: enforce\n');
+    write(path.join(f.workspace, '.ae-project'), 'policy.yaml', 'version: 1\nenforcement: enforce\n');
     assert.throws(() => f.authority(), /both local and shared/i, 'competing authority must remain visible within the phase');
   });
 });

@@ -3,9 +3,8 @@ import path from 'node:path';
 import { readReviewRecord, publishReviewRecord, recordHash } from './review.mjs';
 import { readFileNoFollow, readPrefixNoFollow, writeFileContained, assertNoSymlinkAncestors } from './fs-safe.mjs';
 import { acquireFileLock, releaseFileLock } from './file-lock.mjs';
-import { ensureHarnessDir } from './session.mjs';
 import { scanSecrets } from './secret-scan.mjs';
-import { projectStoreDir } from './project-layout.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, projectStoreDir } from './project-layout.mjs';
 import { loadLayeredLearnings } from './knowledge/overlay.mjs';
 import { readFeedbackConfig, readStoreConfig } from './knowledge/store.mjs';
 import { latestReadinessReceipt } from './decision-agent.mjs';
@@ -34,7 +33,7 @@ const FEEDBACK_RECORD_RESERVE_BYTES = 2 * 1024;
 const ID = /^[a-f0-9]{64}$/;
 const LEARNING_ID = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
-export const exposureRel = planPath => `.harness/learning/exposures/plan-${recordHash(planPath)}.json`;
+export const exposureRel = planPath => `learning/exposures/plan-${recordHash(planPath)}.json`;
 
 /** Content identity of a learning version; any mutation, confirmation or supersession changes it. */
 export const learningVersion = learning => recordHash({ fm: learning.fm, body: learning.body });
@@ -58,8 +57,8 @@ export function feedbackState({ workspace, home }) {
   return readFeedbackConfig(workspace, { home });
 }
 
-export function readExposure(recordRoot, planPath) {
-  const record = readReviewRecord(recordRoot, exposureRel(planPath));
+export function readExposure(recordRoot, planPath, { home } = {}) {
+  const record = readReviewRecord(recordRoot, exposureRel(planPath), { home });
   if (!record || record.version !== 1 || record.plan !== planPath || !Array.isArray(record.entries)) return null;
   return record;
 }
@@ -70,10 +69,11 @@ export function readExposure(recordRoot, planPath) {
  * bookkeeping, outside the work contract, and never invalidates evidence.
  */
 export function recordExposure(options) {
-  const { recordRoot, planPath, delivered } = options;
+  const { recordRoot, planPath, delivered, home } = options;
   if (!planPath || !Array.isArray(delivered) || !delivered.length) return null;
   // Serialize read/merge/publish so concurrent orientations for one plan cannot drop each other's entries.
-  const full = ensureHarnessDir(recordRoot) && assertNoSymlinkAncestors(recordRoot, exposureRel(planPath));
+  const runtimeDir = ensureCheckoutRuntimeDir(recordRoot, { home });
+  const full = runtimeDir && assertNoSymlinkAncestors(runtimeDir, exposureRel(planPath));
   if (!full) throw new Error('exposure record target is unsafe');
   fs.mkdirSync(path.dirname(full), { recursive: true });
   const lock = acquireFileLock(path.join(path.dirname(full), `.${path.basename(full)}.lock`));
@@ -87,7 +87,7 @@ export function recordExposure(options) {
 function mergeExposure({ recordRoot, workspace, home, planPath, delivered, now = new Date() }) {
   const versions = learningVersions({ workspace, home });
   const at = now.toISOString();
-  const prior = readExposure(recordRoot, planPath);
+  const prior = readExposure(recordRoot, planPath, { home });
   // One entry per learning ID and layer, so a golden learning and a branch
   // learning with the same ID keep separate counts. Older entries carry their
   // single layer and read the same way.
@@ -136,7 +136,7 @@ function mergeExposure({ recordRoot, workspace, home, planPath, delivered, now =
   // +1 for the trailing newline publishReviewRecord appends.
   while (kept.length > 1 && Buffer.byteLength(JSON.stringify(serialize(kept), null, 2)) + 1 > EXPOSURE_BYTE_CAP) kept = kept.slice(0, -1);
   const record = serialize(kept);
-  publishReviewRecord(recordRoot, exposureRel(planPath), record);
+  publishReviewRecord(recordRoot, exposureRel(planPath), record, { home });
   return record;
 }
 
@@ -192,18 +192,19 @@ function reviewHeaderPlan(full, root) {
 }
 
 /** Findings from every review record bound to this plan; fixing a finding drops it from the next review. */
-export function planReviewFindings(recordRoot, planPath, details = null) {
-  const dir = path.join(recordRoot, '.harness/reviews/records');
+export function planReviewFindings(recordRoot, planPath, details = null, { home } = {}) {
+  const runtimeDir = checkoutRuntimeDir(recordRoot, { home });
+  const dir = path.join(runtimeDir, 'reviews/records');
   const found = new Map();
-  if (!assertNoSymlinkAncestors(recordRoot, '.harness/reviews/records')) return found;
+  if (!assertNoSymlinkAncestors(runtimeDir, 'reviews/records')) return found;
   let names = [];
   // Every record is considered: a hash-ordered prefix could skip this plan's records and reject a real finding.
   // Review records carry no per-plan index, so another plan's record is skipped from its first 8 KiB header.
   try { names = fs.readdirSync(dir).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).sort(); } catch { return found; }
   for (const name of names) {
-    const header = reviewHeaderPlan(path.join(dir, name), recordRoot);
+    const header = reviewHeaderPlan(path.join(dir, name), runtimeDir);
     if (header !== undefined && header !== planPath) continue;
-    const record = readReviewRecord(recordRoot, `.harness/reviews/records/${name}`);
+    const record = readReviewRecord(recordRoot, `reviews/records/${name}`, { home });
     if (!record || record.plan !== planPath || !Array.isArray(record.findings)) continue;
     for (const finding of record.findings) {
       if (!ID.test(finding?.id || '')) continue;
@@ -218,10 +219,10 @@ export function planReviewFindings(recordRoot, planPath, details = null) {
 }
 
 /** Finding IDs in the plan's latest review record, or null when there is none. */
-export function latestReviewFindingIds(recordRoot, planPath) {
-  const pointer = readReviewRecord(recordRoot, `.harness/reviews/latest/${recordHash(planPath)}.json`);
+export function latestReviewFindingIds(recordRoot, planPath, { home } = {}) {
+  const pointer = readReviewRecord(recordRoot, `reviews/latest/${recordHash(planPath)}.json`, { home });
   if (!ID.test(pointer?.id || '')) return null;
-  const record = readReviewRecord(recordRoot, `.harness/reviews/records/${pointer.id}.json`);
+  const record = readReviewRecord(recordRoot, `reviews/records/${pointer.id}.json`, { home });
   if (!record || record.plan !== planPath || !Array.isArray(record.findings)) return null;
   return new Set(record.findings.map(finding => finding?.id).filter(id => ID.test(id || '')));
 }
@@ -238,13 +239,13 @@ const observedFinding = (latest, id) => latest === null ? 'no-latest-review' : l
  * decision. Absent fields return null and change nothing, so existing
  * decision bytes and digests stay identical.
  */
-export function validateFeedbackFields(decision, { recordRoot, planPath }) {
+export function validateFeedbackFields(decision, { recordRoot, planPath, home }) {
   const hasRecalled = decision.recalled !== undefined, hasFindings = decision.findings !== undefined, hasMissed = decision.missed !== undefined;
   if (!hasRecalled && !hasFindings && !hasMissed) return null;
   const out = {};
   if (hasRecalled) {
     checkEntries(decision.recalled, { field: 'recalled', cap: EXPOSURE_ENTRY_CAP, keys: ['id', 'verdict', 'note'], choiceKey: 'verdict', choices: RECALLED_VERDICTS });
-    const exposure = readExposure(recordRoot, planPath);
+    const exposure = readExposure(recordRoot, planPath, { home });
     // A learning ID can have one entry per layer; the verdict binds the most recently delivered version.
     const exposed = new Map(), nowMs = Date.now();
     for (const entry of exposure?.entries || []) {
@@ -259,10 +260,10 @@ export function validateFeedbackFields(decision, { recordRoot, planPath }) {
   if (hasFindings) {
     checkEntries(decision.findings, { field: 'findings', cap: FINDING_ENTRY_CAP, keys: ['id', 'disposition', 'note'], choiceKey: 'disposition', choices: FINDING_DISPOSITIONS });
     const details = new Map();
-    const known = planReviewFindings(recordRoot, planPath, details);
+    const known = planReviewFindings(recordRoot, planPath, details, { home });
     const unknown = decision.findings.filter(entry => !known.has(entry.id)).map(entry => entry.id);
     if (unknown.length) throw new Error(`findings lists IDs that no review record of this plan contains: ${unknown.join(', ')}`);
-    const latest = latestReviewFindingIds(recordRoot, planPath);
+    const latest = latestReviewFindingIds(recordRoot, planPath, { home });
     out.findings = decision.findings.map(entry => ({ id: entry.id, disposition: entry.disposition, reviewers: known.get(entry.id), ...(details.get(entry.id) || {}), observed: observedFinding(latest, entry.id), ...(entry.note ? { note: entry.note } : {}) }));
   }
   if (hasMissed) out.missed = checkMissed(decision.missed);
@@ -376,7 +377,7 @@ export function feedbackSummary({ workspace, home, learnings, verdicts = null })
 // learning content, governance or status.
 
 export const PRUNING_EXPOSURE_THRESHOLD = 5;
-const EXPOSURE_DIR_REL = '.harness/learning/exposures';
+const EXPOSURE_DIR_REL = 'learning/exposures';
 const layerOf = value => value === 'branch' ? 'branch' : 'golden';
 // Only a strict ISO-8601 UTC timestamp (as toISOString writes) is a valid exposure time; it compares by parsed time.
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -419,16 +420,17 @@ const saturatingAdd = (a, b) => Math.min(Number.MAX_SAFE_INTEGER, a + b);
  * Branch-layer exposure is not scoped to a bucket: after a branch switch, a
  * same-ID branch learning on the new branch inherits the old branch's count.
  */
-export function exposureTotals(recordRoot) {
+export function exposureTotals(recordRoot, { home } = {}) {
   const totals = new Map(), nowMs = Date.now();
-  if (!recordRoot || !assertNoSymlinkAncestors(recordRoot, EXPOSURE_DIR_REL)) return totals;
+  const runtimeDir = recordRoot ? checkoutRuntimeDir(recordRoot, { home }) : null;
+  if (!runtimeDir || !assertNoSymlinkAncestors(runtimeDir, EXPOSURE_DIR_REL)) return totals;
   let names = [];
-  try { names = fs.readdirSync(path.join(recordRoot, EXPOSURE_DIR_REL)).filter(name => /^plan-[a-f0-9]{64}\.json$/.test(name)).sort(); } catch { return totals; }
+  try { names = fs.readdirSync(path.join(runtimeDir, EXPOSURE_DIR_REL)).filter(name => /^plan-[a-f0-9]{64}\.json$/.test(name)).sort(); } catch { return totals; }
   for (const name of names) {
     const rel = `${EXPOSURE_DIR_REL}/${name}`;
     // Records are written under EXPOSURE_BYTE_CAP; earlier writers could reach one byte more
     // (the trailing newline). A larger file is not ours and is skipped.
-    const text = readFileNoFollow(path.join(recordRoot, rel), { root: recordRoot, maxBytes: EXPOSURE_BYTE_CAP + 1 });
+    const text = readFileNoFollow(path.join(runtimeDir, rel), { root: runtimeDir, maxBytes: EXPOSURE_BYTE_CAP + 1 });
     let record = null;
     try { record = text === null ? null : JSON.parse(text); } catch { record = null; }
     if (!record || record.version !== 1 || typeof record.plan !== 'string' || exposureRel(record.plan) !== rel || !Array.isArray(record.entries)) continue;
@@ -459,7 +461,7 @@ export const emptyFeedbackColumns = () => ({ exposed: 0, helped: 0, wrong: 0, la
 export function feedbackColumns({ workspace, home, recordRoot = workspace, verdicts = null }) {
   let exposure = new Map();
   // Evidence only: an unreadable source degrades to zero counts, never a failure.
-  try { exposure = exposureTotals(recordRoot); } catch { exposure = new Map(); }
+  try { exposure = exposureTotals(recordRoot, { home }); } catch { exposure = new Map(); }
   // A caller that already read the history (feedbackSummary's `verdicts`) passes its tallies.
   if (verdicts) return { exposure, verdicts };
   const tallies = new Map();

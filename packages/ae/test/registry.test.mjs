@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { EXIT } from '../lib/style.mjs';
 import { approveProject } from '../lib/trust.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { sessionPath } from '../lib/session.mjs';
 import {
   dispatch,
   registerCommand,
@@ -123,13 +125,13 @@ test('P1.6 migrated commands carry the correct sideEffect classification', () =>
 test('dispatch: a mutate-class command (gate) actually mutates session state through the real handler', async () => {
   const workspace = tempDir('registry-mutate-gate-');
   fs.mkdirSync(path.join(workspace, 'docs', 'plans'), { recursive: true });
-  const sessionPath = path.join(workspace, '.harness', 'session.json');
-  assert.equal(fs.existsSync(sessionPath), false, 'precondition: no session yet');
+  const sp = sessionPath(workspace);
+  assert.equal(fs.existsSync(sp), false, 'precondition: no session yet');
 
   const code = await dispatch(['gate', '--workspace', workspace, '--json'], {});
     assert.ok(Number.isInteger(code));
-  assert.equal(fs.existsSync(sessionPath), true, 'gate must have written .harness/session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  assert.equal(fs.existsSync(sp), true, 'gate must have written session.json');
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   assert.match(session.lastGateAt, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(getCommand('gate').sideEffect, 'mutate');
 });
@@ -211,7 +213,7 @@ No open findings.
 `,
     'utf8'
   );
-  const configDir = path.join(workspace, '.github', 'harness');
+  const configDir = path.join(workspace, '.ae-project');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(
     path.join(configDir, 'checks.yaml'),
@@ -232,7 +234,7 @@ No open findings.
 
   const code = await dispatch(['verify', '--plan', rel, '--base', 'HEAD', '--workspace', workspace, '--copilot-home', copilotHome, '--json'], {});
   assert.equal(code, 0, 'the trusted check actually ran (exit 0) through the real handler, not a stub');
-  assert.ok(fs.existsSync(path.join(workspace, '.harness', 'evidence')), 'verify wrote evidence — the real cmdVerify ran, not a mock');
+  assert.ok(fs.existsSync(path.join(checkoutRuntimeDir(workspace), 'evidence')), 'verify wrote evidence — the real cmdVerify ran, not a mock');
 });
 
 // --- help data generation -------------------------------------------------
@@ -303,9 +305,7 @@ test('validateArgs rejects an unknown flag with a structured E_USAGE error namin
 test('CLI: --files mistakes explain each command\'s canonical input form', () => {
   for (const [args, hint] of [
     [['orient', '--files', 'one.md'], 'Repeat --file <path> for each source. See ae help orient.'],
-    [['agent', 'Inspect inputs', '--files', 'one.md'], 'Repeat --file <path> for each source. See ae help agent.'],
     [['review', 'prepare', '--files', 'one.md', 'two.md'], 'For review prepare, repeat --file <path> for each source. Review assemble accepts exactly one JSON document via --file <path>. See ae help review.'],
-    [['domain', 'review', 'prepare', '--files', 'one.md'], 'For domain review prepare, repeat --file <path> for each source. Domain decisions and review assemble accept exactly one JSON document via --file <path>. See ae help domain.'],
     [['plan-new', '--files=one.json'], 'Use --file <path> with one input document. See ae help plan-new.'],
     [['plan-update', '--files', 'one.json'], 'Use --file <path> with one input document. See ae help plan-update.'],
   ]) {
@@ -313,11 +313,11 @@ test('CLI: --files mistakes explain each command\'s canonical input form', () =>
     assert.equal(result.status, 2, result.stderr);
     const error = JSON.parse(result.stderr).error;
     assert.equal(error.code, 'E_USAGE');
-    assert.match(error.message, /unknown flag: --files|domain: unsupported option --files/);
+    assert.match(error.message, /unknown flag: --files/);
     assert.equal(error.hint, hint);
   }
   assert.doesNotThrow(() => validateArgs(getCommand('tree'), ['--files']));
-  assert.doesNotThrow(() => validateArgs(getCommand('agent'), ['Inspect', '--', '--files', 'one.json']));
+  assert.doesNotThrow(() => validateArgs(getCommand('orient'), ['--', '--files', 'one.json']));
 });
 
 test('CLI: tree keeps its boolean --files option', t => {
@@ -567,9 +567,9 @@ test('CLI: a correctly-invoked recall/get/plan-new is unaffected by requireArgs'
   assert.match(getBody.excerpt, /hello/);
 
   const planWorkspace = tempDir('registry-requireargs-ok-plan-ws-');
-  fs.mkdirSync(path.join(planWorkspace, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(planWorkspace, '.ae-project'), { recursive: true });
   fs.writeFileSync(
-    path.join(planWorkspace, '.github', 'harness', 'checks.yaml'),
+    path.join(planWorkspace, '.ae-project', 'checks.yaml'),
     'version: 1\nchecks:\n  unit-tests:\n    command: [npm, test]\n'
   );
   const planNew = runHarness([

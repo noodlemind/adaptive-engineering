@@ -11,6 +11,7 @@ import { applyOps, renderLearning } from '../lib/knowledge/apply.mjs';
 import { explainLearnings, rankLearnings } from '../lib/knowledge/retrieve.mjs';
 import { buildLearningsLines } from '../lib/context-pack.mjs';
 import { buildPromotionOps, PROMOTE_OPS_REL } from '../lib/knowledge/promote.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { trackWorkspaceSolutions } from './helpers/workspace.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -460,14 +461,15 @@ test('a branch correction does_not_apply survives the STRENGTHEN rewrite', () =>
   assert.equal(seeded.layer, 'branch');
   const emitted = buildPromotionOps({ workspace: ws, home, all: true });
   assert.equal(emitted.pass, true, emitted.blockedReason);
-  const opset = JSON.parse(fs.readFileSync(path.join(ws, PROMOTE_OPS_REL), 'utf8'));
+  const opsPath = path.join(checkoutRuntimeDir(ws, { home }), PROMOTE_OPS_REL);
+  const opset = JSON.parse(fs.readFileSync(opsPath, 'utf8'));
   assert.equal(opset.ops[0].op, 'STRENGTHEN');
   assert.equal(opset.ops[0].does_not_apply, branchDoesNot);
   assert.equal(opset.ops[0].authority, 'correction');
   assert.equal(opset.ops[0].why, WHY);
   assert.equal(opset.ops[0].applies, APPLIES);
   assert.equal(opset.ops[0].shows, SHOWS);
-  const applied = applyOps({ workspace: ws, opsPath: path.join(ws, PROMOTE_OPS_REL), home });
+  const applied = applyOps({ workspace: ws, opsPath, home });
   assert.equal(applied.exitCode, 0, JSON.stringify(applied.rejected));
   const golden = listLearnings(dir).find((l) => l.id === 'sql/altering-a-hot-table');
   assert.equal(golden.fm.does_not_apply, branchDoesNot);

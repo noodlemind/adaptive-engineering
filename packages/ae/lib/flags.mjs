@@ -94,6 +94,8 @@ export function parseFlags(argv) {
   const flags = {
     effectivePolicy: false,
     dryRun: false,
+    shared: false,
+    trust: false,
     verbose: false,
     json: false,
     preserveKnowledge: true,
@@ -179,6 +181,7 @@ export function parseFlags(argv) {
     const a = scan[i];
     if (a === '--dry-run') flags.dryRun = true;
     else if (a === '--shared') flags.shared = true;
+    else if (a === '--trust') flags.trust = true;
     else if (a === '--verbose' || a === '-v') flags.verbose = true;
     else if (a === '--json') flags.json = true;
     else if (a === '--effective-policy') flags.effectivePolicy = true;

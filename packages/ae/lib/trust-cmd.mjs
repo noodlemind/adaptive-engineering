@@ -6,6 +6,7 @@ import { createStyle, keyWidthFor, EXIT } from './style.mjs';
 import { redactedJson } from './redact.mjs';
 import { approveProject, revokeProject, trustStatus, formatTrustRecovery } from './trust.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
+import { projectTrustToBlink } from './trust-projection.mjs';
 
 const ui = createStyle({ argv: process.argv.slice(2) });
 
@@ -38,6 +39,7 @@ export async function trustResultOf(argv, ctx = {}) {
   const after = verb === 'approve'
     ? approveProject({ workspace, copilotHome, home: flags.harnessHome })
     : revokeProject({ workspace, copilotHome, home: flags.harnessHome });
+  const projection = projectTrustToBlink(after, ctx?.projectionOptions || {});
 
     const events = ctx?.events;
   const sink = typeof events?.withCommand === 'function' ? events.withCommand('trust') : events;
@@ -54,7 +56,7 @@ export async function trustResultOf(argv, ctx = {}) {
     },
   });
 
-  return { verb, ...after, previousState: before.state };
+  return { verb, ...after, previousState: before.state, projection };
 }
 
 const STATE_STYLE = { trusted: 'ok', untrusted: 'warn', stale: 'warn', revoked: 'error' };

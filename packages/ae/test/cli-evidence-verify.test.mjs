@@ -12,9 +12,9 @@ import { CONTEXT_PACK_MAX_BYTES, buildContextPack } from '../lib/context-pack.mj
 import { extractGoalFromPlan } from '../lib/plan-goal.mjs';
 import { loadPlan } from '../lib/plan-parse.mjs';
 import { createEvidenceBinding, readEvidence, validateEvidence, writeEvidence } from '../lib/evidence.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { ensureHarnessDir } from '../lib/session.mjs';
 import { installGlobalHarnessShim, globalHarnessShimPath, INSTALL_FIX_HINT } from '../lib/global-bin.mjs';
-import { harnessRunnerSource, RUNNER_VERSION, writeHarnessRunner } from '../lib/resolve-harness-bin.mjs';
 import { installHarnessBin } from '../lib/install-harness-bin.mjs';
 import { recordSkillUsage } from '../lib/telemetry.mjs';
 import { mergeVSCodeSettings, parseVSCodeSettings } from '../lib/vscode-settings.mjs';
@@ -25,7 +25,8 @@ import { HELP_COMMAND_ORDER } from '../bin/ae.mjs';
 import YAML from 'yaml';
 import { runNamedCheck } from '../lib/checks.mjs';
 import { approveProject } from '../lib/trust.mjs';
-import { tempDir, runHarness, writePlan, packageRoot, binPath } from './helpers/index.mjs';
+import { eventPath } from '../lib/events.mjs';
+import { tempDir, runHarness, writePlan, packageRoot, binPath, cliHarnessHome } from './helpers/index.mjs';
 import {
   writeKnowledgeSolution,
   runIndex,
@@ -41,7 +42,7 @@ import {
 } from './helpers/cli-fixtures.mjs';
 
 function readEvents(workspace) {
-  const eventsPath = path.join(workspace, '.harness', 'events.jsonl');
+  const eventsPath = eventPath(workspace, { home: cliHarnessHome() });
   if (!fs.existsSync(eventsPath)) return [];
   return fs
     .readFileSync(eventsPath, 'utf8')
@@ -62,13 +63,14 @@ test('evidence metadata is authoritative and malformed hashed evidence falls bac
     outcome: 'passed',
     checks: [],
   });
-  const generated = JSON.parse(fs.readFileSync(path.join(workspace, rel), 'utf8'));
+  const rt = checkoutRuntimeDir(workspace);
+  const generated = JSON.parse(fs.readFileSync(path.join(rt, rel), 'utf8'));
   assert.equal(generated.version, 5);
   assert.notEqual(generated.verifiedAt, '2000-01-01T00:00:00.000Z');
   assert.equal(generated.evidencePath, rel);
 
-  fs.writeFileSync(path.join(workspace, rel), '{malformed', 'utf8');
-  const legacy = path.join(workspace, '.harness', 'evidence', 'change.json');
+  fs.writeFileSync(path.join(rt, rel), '{malformed', 'utf8');
+  const legacy = path.join(rt, 'evidence', 'change.json');
   fs.writeFileSync(legacy, JSON.stringify({ plan, outcome: 'failed' }), 'utf8');
   assert.equal(readEvidence(workspace, plan)?.outcome, 'failed');
 });
@@ -113,7 +115,7 @@ test('passed verification becomes stale after an executable change and cannot re
   const args = ['verify', '--plan', planPath, '--base', 'HEAD', '--workspace', workspace, '--copilot-home', copilotHome, '--harness-home', home, '--json'];
   const verified = runHarness(args);
   assert.equal(verified.status, 0, verified.stdout + verified.stderr);
-  const plan = loadPlan(workspace, planPath, { home }), proof = readEvidence(workspace, planPath);
+  const plan = loadPlan(workspace, planPath, { home }), proof = readEvidence(workspace, planPath, { home });
   const validate = evidence => validateEvidence({ workspace, plan, evidence, copilotHome });
   assert.equal(validate(proof).pass, true);
   fs.chmodSync(product, 0o644);
@@ -171,7 +173,7 @@ test('completion proof rejects a modified required artifact and legacy evidence 
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   const planPath = writeVersionedPlan(workspace);
   const config = { command: [process.execPath, '-e', "require('node:fs').writeFileSync(require('node:path').join(process.env.HARNESS_CHECK_ARTIFACT_DIR,'receipt.json'),JSON.stringify({result:'observed'}))"], artifacts: ['receipt.json'] };
-  fs.writeFileSync(path.join(workspace, '.github/harness/checks.yaml'), YAML.stringify({ version: 1, checks: { 'unit-tests': config } }));
+  fs.writeFileSync(path.join(workspace, '.ae-project/checks.yaml'), YAML.stringify({ version: 1, checks: { 'unit-tests': config } }));
   initGit(workspace);
   const plan = loadPlan(workspace, planPath);
   const check = await runNamedCheck(workspace, 'unit-tests', config);
@@ -179,7 +181,7 @@ test('completion proof rejects a modified required artifact and legacy evidence 
   const evidence = { version: 5, plan: planPath, outcome: 'passed', verifiedAt: new Date().toISOString(), binding: createEvidenceBinding({ workspace, plan, base: 'HEAD', changedFiles: [] }), checks: [check, { id: 'criteria-evidence', status: 'passed' }] };
   assert.equal(validateEvidence({ workspace, plan, evidence }).pass, true);
   assert.equal(validateEvidence({ workspace, plan, evidence: { ...evidence, version: 4 } }).pass, false);
-  fs.writeFileSync(path.join(workspace, check.artifacts[0].path), '{"result":"changed"}');
+  fs.writeFileSync(path.join(checkoutRuntimeDir(workspace), check.artifacts[0].path), '{"result":"changed"}');
   const invalid = validateEvidence({ workspace, plan, evidence });
   assert.equal(invalid.pass, false);
   assert.match(invalid.message, /artifact changed/i);
@@ -274,9 +276,9 @@ test('plan readiness surfaces configured-check errors instead of running named c
       'intent: "Fix example safely"\nexpected_outputs: ["code change"]\nsuccess_criteria: ["tests pass"]\n',
   });
   const plan = loadPlan(workspace, 'docs/plans/2026-05-22-fix-example-plan.md');
-  fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
 
-  fs.writeFileSync(path.join(workspace, '.github', 'harness', 'checks.yaml'), 'version: 2\nchecks: {}\n');
+  fs.writeFileSync(path.join(workspace, '.ae-project', 'checks.yaml'), 'version: 2\nchecks: {}\n');
   const wrongVersion = validatePlanReadiness(workspace, plan);
   assert.equal(wrongVersion.pass, false);
   assert.ok(
@@ -284,11 +286,11 @@ test('plan readiness surfaces configured-check errors instead of running named c
     JSON.stringify(wrongVersion.checks)
   );
 
-  fs.writeFileSync(path.join(workspace, '.github', 'harness', 'checks.yaml'), 'version: 1\nchecks: [not: {valid\n');
+  fs.writeFileSync(path.join(workspace, '.ae-project', 'checks.yaml'), 'version: 1\nchecks: [not: {valid\n');
   const unparseable = validatePlanReadiness(workspace, plan);
   assert.equal(unparseable.pass, false);
   assert.ok(
-    unparseable.checks.some((check) => !check.pass && /Invalid \.github\/harness\/checks\.yaml/.test(check.message)),
+    unparseable.checks.some((check) => !check.pass && /Invalid \.ae-project\/checks\.yaml/.test(check.message)),
     JSON.stringify(unparseable.checks)
   );
 });
@@ -386,7 +388,7 @@ test('ae verify passes named checks, validates scope, and writes evidence', () =
   assert.deepEqual(body.openHardGaps, []);
   assert.deepEqual(body.requiredReviews, []);
   assert.ok(body.evidencePath);
-  assert.equal(fs.existsSync(path.join(workspace, body.evidencePath)), true);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(workspace, { home: cliHarnessHome() }), body.evidencePath)), true);
 
   // Human output ends with an actionable next command on success (AC30).
   const human = runHarness(['verify', '--plan', plan, '--base', 'HEAD', '--workspace', workspace]);
@@ -418,7 +420,7 @@ test('ae verify --learnings drops empty csv entries into a clean array', () => {
   assert.equal(result.status, 0, result.stderr);
 
   const events = fs
-    .readFileSync(path.join(workspace, '.harness', 'events.jsonl'), 'utf8')
+    .readFileSync(eventPath(workspace, { home: cliHarnessHome() }), 'utf8')
     .trim()
     .split('\n')
     .filter(Boolean)

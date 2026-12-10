@@ -67,7 +67,7 @@ test('full suites retain discovery and replace the repeated delivery and adaptiv
   assert.deepEqual(windows.jobs.windows.needs, ['scope', 'tests']);
   assert.match(windows.jobs.windows.if, /^always\(\) && /);
   assert.match(windows.jobs.windows.if, /needs\.scope\.result != 'success'/, 'a broken scope job must not skip Windows');
-  for (const file of ['deterministic-delivery', 'insight-compound', 'domain-commands', 'windows-authority', 'ci-workflows']) {
+  for (const file of ['deterministic-delivery', 'insight-compound', 'ci-workflows']) {
     assert.ok(fs.existsSync(new URL(`packages/ae/test/${file}.test.mjs`, root)), file);
   }
 });
@@ -234,7 +234,7 @@ test('the complete Windows suite runs only on dispatch; pull requests get one su
   assert.ok(subset.length >= 20, 'the pull-request subset must stay meaningful');
   assert.equal(new Set(subset).size, subset.length);
   for (const file of subset) assert.ok(fs.existsSync(new URL(`packages/ae/test/${file}`, root)), file);
-  for (const file of ['hook-runtime.test.mjs', 'host-native-hooks.test.mjs', 'cli-vscode-hooks.test.mjs', 'runner.test.mjs', 'paths.test.mjs', 'redact.test.mjs', 'windows-authority.test.mjs', 'windows-workflow.test.mjs', 'ci-workflows.test.mjs']) {
+  for (const file of ['hook-runtime.test.mjs', 'host-native-hooks.test.mjs', 'cli-vscode-hooks.test.mjs', 'runner.test.mjs', 'paths.test.mjs', 'redact.test.mjs', 'windows-workflow.test.mjs', 'ci-workflows.test.mjs']) {
     assert.ok(subset.includes(file), file);
   }
   const step = job.steps.find(item => item.id === 'subset');

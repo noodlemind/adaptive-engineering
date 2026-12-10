@@ -9,10 +9,11 @@ import { validateEvidenceBinding, callProofAuthority } from './lib/proof-authori
 import { writeHookEvent } from './lib/events.mjs';
 import { stopBlockOutput } from './lib/hook-output.mjs';
 import { loadHookPolicy } from './lib/policy.mjs';
-import { writeSessionState } from './lib/session-state.mjs';
+import { sessionStatePath, writeSessionState } from './lib/session-state.mjs';
 import { resolveHookWorkspace } from './lib/tool-payload.mjs';
 import { nodeAuthority } from './lib/authority-bin.mjs';
 import { runtimeCopilotHome, runtimeHome } from './lib/runtime-identity.mjs';
+import { checkoutRuntimeDir } from './lib/external-plans.mjs';
 
 const startedAt = Date.now();
 // Leave five seconds for hook startup/output within the configured 90-second deadline.
@@ -37,7 +38,7 @@ catch (error) {
   console.log(JSON.stringify(stopBlockOutput(`Invalid runtime configuration: ${error.message}`)));
   process.exit(0);
 }
-const sessionPath = path.join(workspace, '.harness', 'session.json');
+const sessionPath = sessionStatePath(workspace);
 let session = null;
 
 function output(value) {
@@ -137,8 +138,10 @@ const lastEditAt = Date.parse(session.lastEditAt);
 if (!Number.isFinite(lastEditAt)) deny('last edit timestamp is missing or invalid');
 if (!session.lastEvidencePath || !session.lastVerifyAt) session = refreshVerification(session);
 if (!session.lastEvidencePath || !session.lastVerifyAt) deny('ae verify has not run');
-const evidencePath = path.resolve(workspace, session.lastEvidencePath);
-if (!evidencePath.startsWith(path.join(workspace, '.harness', 'evidence') + path.sep) || !fs.existsSync(evidencePath)) {
+const runtimeDir = checkoutRuntimeDir(workspace, { home: runtimeHome() });
+const relEvidence = String(session.lastEvidencePath || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\.harness\//, '');
+const evidencePath = path.resolve(runtimeDir, relEvidence);
+if (!evidencePath.startsWith(path.join(runtimeDir, 'evidence') + path.sep) || !fs.existsSync(evidencePath)) {
   deny('verification evidence is missing');
 }
 

@@ -16,11 +16,11 @@ const CALLER_DEPENDENT = new Set(['environment-allowlist']);
 const DARWIN_PROFILE = '(version 1)(allow default)(deny network*)';
 
 function darwinWrapper() {
-  return ['/usr/bin/sandbox-exec', '-p', DARWIN_PROFILE];
+  return ['/usr/bin/sandbox-exec', '-p', DARWIN_PROFILE, '--'];
 }
 
 function linuxWrapper() {
-    return ['unshare', '-rn'];
+  return ['unshare', '-rn', '--'];
 }
 
 function probeWrapper(wrapper, { spawn = spawnSync } = {}) {

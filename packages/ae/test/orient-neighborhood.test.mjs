@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { buildContextPack } from '../lib/context-pack.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -34,11 +35,12 @@ function gitRepo(files) {
 function orient(ws, args) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-orient-home-'));
   const harnessHome = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-orient-hh-'));
-  return spawnSync(
+  const res = spawnSync(
     process.execPath,
     [binPath, 'orient', '--workspace', ws, '--copilot-home', home, '--json', ...args],
     { encoding: 'utf8', env: { ...process.env, HARNESS_HOME: harnessHome } },
   );
+  return { ...res, harnessHome };
 }
 
 function neighborhoodLines(pack) {
@@ -59,7 +61,7 @@ test('orient asked for a.js lists a.js and the file it imports, and an unknown p
   try {
     const res = orient(ws, ['--query', 'alpha', '--file', 'a.js', '--file', 'missing.js']);
     assert.equal(res.status, 0, res.stderr || res.stdout);
-    const pack = fs.readFileSync(path.join(ws, '.harness', 'context-pack.md'), 'utf8');
+    const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: res.harnessHome }), 'context-pack.md'), 'utf8');
     assert.deepEqual(neighborhoodLines(pack), ['a.js', 'b.js', 'Missing: missing.js']);
     assert.equal(pack.split('\n').includes('missing.js'), false);
   } finally {
@@ -75,7 +77,7 @@ test('a file flag stays out of the query when orient is asked for a.js', () => {
   try {
     const res = orient(ws, ['fix', 'alpha', '--file', 'a.js']);
     assert.equal(res.status, 0, res.stderr || res.stdout);
-    const pack = fs.readFileSync(path.join(ws, '.harness', 'context-pack.md'), 'utf8');
+    const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: res.harnessHome }), 'context-pack.md'), 'utf8');
     assert.match(pack, /query: fix alpha\._/);
     assert.deepEqual(neighborhoodLines(pack), ['a.js', 'b.js']);
   } finally {
@@ -92,7 +94,7 @@ test('a tracked README.md is a neighborhood line and only an absent path is miss
   try {
     const res = orient(ws, ['--file', 'README.md', '--file', 'absent.js']);
     assert.equal(res.status, 0, res.stderr || res.stdout);
-    const pack = fs.readFileSync(path.join(ws, '.harness', 'context-pack.md'), 'utf8');
+    const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: res.harnessHome }), 'context-pack.md'), 'utf8');
     assert.deepEqual(neighborhoodLines(pack), ['README.md', 'Missing: absent.js']);
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
@@ -135,7 +137,7 @@ test('orient with no file list writes no change neighborhood section', () => {
   try {
     const res = orient(ws, ['--query', 'alpha']);
     assert.equal(res.status, 0, res.stderr || res.stdout);
-    const pack = fs.readFileSync(path.join(ws, '.harness', 'context-pack.md'), 'utf8');
+    const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: res.harnessHome }), 'context-pack.md'), 'utf8');
     assert.match(pack, /# Harness Context Pack/);
     assert.equal(pack.includes('## Change neighborhood'), false);
     assert.equal(pack.includes('Missing:'), false);

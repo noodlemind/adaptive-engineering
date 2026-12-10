@@ -1,35 +1,56 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'node:crypto';
-import { appendFileContained, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
-import { ensureLocalGitExclude } from './git-local-exclude.mjs';
+import { assertNoSymlinkAncestors, readFileNoFollow } from './fs-safe.mjs';
+import { harnessGlobalHome } from './paths.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir } from './project-layout.mjs';
 
 export const SESSION_DIR = '.harness';
 export const SESSION_FILE = 'session.json';
 
-export function harnessDir(workspace) {
-  return path.join(workspace, SESSION_DIR);
+function parseWriteArgs(dryRunOrOpts, opts) {
+  if (typeof dryRunOrOpts === 'object' && dryRunOrOpts !== null) {
+    return { dryRun: Boolean(dryRunOrOpts.dryRun), home: dryRunOrOpts.home };
+  }
+  return { dryRun: Boolean(dryRunOrOpts), home: opts?.home };
 }
 
-export function sessionPath(workspace) {
-  return path.join(harnessDir(workspace), SESSION_FILE);
+export function harnessDir(workspace, { home } = {}) {
+  return checkoutRuntimeDir(workspace, { home });
 }
 
-export function readSession(workspace) {
-  const p = sessionPath(workspace);
+export function sessionPath(workspace, { home } = {}) {
+  return path.join(checkoutRuntimeDir(workspace, { home }), SESSION_FILE);
+}
+
+export function harnessDirEscapes(workspace, { home } = {}) {
+  const stateHome = path.resolve(home || harnessGlobalHome());
+  const rel = path.relative(stateHome, sessionPath(workspace, { home: stateHome }));
+  return !assertNoSymlinkAncestors(stateHome, rel);
+}
+
+export function readSession(workspace, { home } = {}) {
+  const stateHome = path.resolve(home || harnessGlobalHome());
+  const p = sessionPath(workspace, { home: stateHome });
+  if (!assertNoSymlinkAncestors(stateHome, path.relative(stateHome, p))) return null;
   if (!fs.existsSync(p)) return null;
+  const raw = readFileNoFollow(p, { root: stateHome, maxBytes: 1024 * 1024 });
+  if (raw === null) return null;
   try {
-    return JSON.parse(fs.readFileSync(p, 'utf8'));
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
-export function writeSession(workspace, session, dryRun) {
-  if (harnessDirEscapes(workspace)) return null;
-  const dir = harnessDir(workspace);
-  if (!dryRun) fs.mkdirSync(dir, { recursive: true });
-  const p = sessionPath(workspace);
+export function writeSession(workspace, session, dryRunOrOpts = false, opts = {}) {
+  const { dryRun, home } = parseWriteArgs(dryRunOrOpts, opts);
+  const stateHome = path.resolve(home || harnessGlobalHome());
+  const dir = ensureCheckoutRuntimeDir(workspace, { home: stateHome, dryRun });
+  if (!dir) return null;
+  const p = path.join(dir, SESSION_FILE);
+  if (!assertNoSymlinkAncestors(stateHome, path.relative(stateHome, p))) return null;
   const payload = {
     version: 1,
     ...session,
@@ -44,62 +65,7 @@ export function writeSession(workspace, session, dryRun) {
   return payload;
 }
 
-export function harnessDirEscapes(workspace) {
-  try {
-    return fs.lstatSync(harnessDir(workspace)).isSymbolicLink();
-  } catch {
-    return false; // absent: nothing to escape through
-  }
-}
-
-export function ensureHarnessDir(workspace, dryRun) {
-  const dir = harnessDir(workspace);
-    if (harnessDirEscapes(workspace)) return null;
-  const gitignore = path.join(dir, '.gitignore');
-  // Preserve existing repository-owned ignore bytes. Private runtime state is
-  // excluded using Git's actual common metadata, including linked worktrees.
-  try {
-    const stat = fs.lstatSync(gitignore, { throwIfNoEntry: false });
-    if (stat && readFileNoFollow(gitignore, { root: workspace }) === null) return null;
-  } catch { return null; }
-  const local = ensureLocalGitExclude(workspace, ['/.harness/'], { dryRun });
-  if (!local) return null;
-  if (local.git) {
-    if (!dryRun) fs.mkdirSync(dir, { recursive: true });
-    return dir;
-  }
-    const content =
-      '# Ephemeral per-turn artifacts\nsession.json\ncontext-pack.md\nevents.jsonl\nruns.jsonl\nevidence/\nreviews/\ncompletions/\nlearning/\noperations/\nundo.jsonl\nundo/\nlocks/\nplans/\ncodebase-map.md\nagent-context.md\n';
-  if (!fs.existsSync(gitignore)) {
-    if (!dryRun) {
-      fs.mkdirSync(dir, { recursive: true });
-      if (!writeFileContained(workspace, path.join(SESSION_DIR, '.gitignore'), content, { exclusive: true })) return null;
-    }
-  } else if (!dryRun) {
-    const current = readFileNoFollow(gitignore, { root: workspace });
-    if (current === null) return null;
-    const lines = current.split(/\r?\n/);
-    const missing = [
-      'session.json',
-      'context-pack.md',
-      'events.jsonl',
-      'runs.jsonl',
-      'evidence/',
-      'reviews/',
-      'completions/',
-      'learning/',
-      'operations/',
-      'undo.jsonl',
-      'undo/',
-      'locks/',
-      'plans/',
-      'codebase-map.md',
-      'agent-context.md',
-    ].filter((entry) => !lines.includes(entry));
-    if (missing.length) {
-      const separator = current.length > 0 && !current.endsWith('\n') ? '\n' : '';
-      if (!appendFileContained(workspace, path.join(SESSION_DIR, '.gitignore'), `${separator}${missing.join('\n')}\n`)) return null;
-    }
-  }
-  return dir;
+export function ensureHarnessDir(workspace, dryRunOrOpts = false, opts = {}) {
+  const { dryRun, home } = parseWriteArgs(dryRunOrOpts, opts);
+  return ensureCheckoutRuntimeDir(workspace, { home, dryRun });
 }

@@ -11,6 +11,7 @@ import { decisionPolicyFromDiscovery, prepareDecision, recordDecision, inspectDe
 import { inspectHostIntent, validateObservedIntent, publishObservedIntent } from '../lib/host-intent.mjs';
 import { nativeHookConfig } from '../lib/hosts/native-hook.mjs';
 import { planContractText } from '../lib/work-contract.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bridge = path.join(packageRoot, 'lib/hosts/native-hook.mjs');
@@ -23,8 +24,8 @@ function fixture(t) {
   for (const directory of [workspace, configHome, skillsHome]) fs.mkdirSync(directory);
   const git = spawnSync('git', ['init', '-q'], { cwd: workspace, encoding: 'utf8', timeout: 15000 });
   assert.equal(git.status, 0, git.stderr || git.error?.message);
-  fs.mkdirSync(path.join(workspace, '.github/harness'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, '.github/harness/policy.yaml'), 'version: 1\nenforcement: enforce\ngate_ttl_minutes: 30\n');
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(workspace, '.ae-project/policy.yaml'), 'version: 1\nenforcement: enforce\ngate_ttl_minutes: 30\n');
   fs.writeFileSync(path.join(workspace, 'example.txt'), 'original\n');
   const planPath = 'docs/plans/2026-11-07-adaptive-intent-plan.md';
   const plan = `---
@@ -67,8 +68,9 @@ Exercise the composition of the native judgment and plan ownership gates.
   fs.mkdirSync(path.dirname(path.join(workspace, planPath)), { recursive: true });
   fs.writeFileSync(path.join(workspace, planPath), plan);
   const sessionId = 'adaptive-intent-session';
-  fs.mkdirSync(path.join(workspace, '.harness'));
-  fs.writeFileSync(path.join(workspace, '.harness/session.json'), JSON.stringify({ version: 1, sessionId,
+  const sp = sessionPath(workspace, { home });
+  fs.mkdirSync(path.dirname(sp), { recursive: true });
+  fs.writeFileSync(sp, JSON.stringify({ version: 1, sessionId,
     activePlan: planPath, gatedPlan: planPath, gatedPlanDigest: hash(planContractText(plan)), gateStatus: 'pass',
     lastGateAt: new Date().toISOString(), gatedChecksDigest: null, gatedCheckCommands: [] }));
   const options = { workspace, home, copilotHome: configHome, skillsHome, host: 'claude-code' };
@@ -104,7 +106,7 @@ test('native prompt and decision observations coexist while pending intent overr
   const hooks = nativeHookConfig({ host: 'claude-code', packageRoot, configHome: f.configHome, skillsHome: f.skillsHome, home: f.home }).value.hooks;
   assert.ok(hooks.UserPromptSubmit && hooks.SubagentStop, 'Both independently required native event routes must survive projection');
   f.invoke('prompt', { hook_event_name: 'UserPromptSubmit', prompt_id: 'request-1', prompt: 'Continue the scoped example change.' });
-  const observed = inspectHostIntent({ workspace: f.workspace, sessionId: f.sessionId });
+  const observed = inspectHostIntent({ workspace: f.workspace, home: f.home, sessionId: f.sessionId });
   assert.equal(observed.state, 'pending');
   const input = { file_path: path.join(f.workspace, 'example.txt'), content: 'changed\n' };
   const action = { tool: 'Write', input, cwd: f.workspace };
@@ -113,10 +115,10 @@ test('native prompt and decision observations coexist while pending intent overr
   assert.equal(blocked.hookSpecificOutput?.permissionDecision, 'deny', JSON.stringify(blocked));
   assert.match(blocked.hookSpecificOutput.permissionDecisionReason, /unreconciled-host-intent/);
   assert.equal(inspectDecisionAction({ ...f, action }).authorized, false, 'The exact action verdict was consumed before the later host-intent gate refused');
-  assert.equal(inspectHostIntent({ workspace: f.workspace, sessionId: f.sessionId }).state, 'pending', 'A model verdict cannot accept the host-observed turn');
+  assert.equal(inspectHostIntent({ workspace: f.workspace, home: f.home, sessionId: f.sessionId }).state, 'pending', 'A model verdict cannot accept the host-observed turn');
   assert.equal(fs.readFileSync(input.file_path, 'utf8'), 'original\n');
 
-  const options = { workspace: f.workspace, sessionId: f.sessionId, planPath: f.planPath };
+  const options = { workspace: f.workspace, home: f.home, sessionId: f.sessionId, planPath: f.planPath };
   const acceptance = { action: 'progress', observedIntent: { id: observed.id, disposition: 'unchanged', rationale: 'The current accepted scope already covers this request.' } };
   const captured = validateObservedIntent({ ...options, input: acceptance });
   const revision = hash(f.plan);

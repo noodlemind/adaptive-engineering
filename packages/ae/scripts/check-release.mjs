@@ -30,10 +30,7 @@ export function validateRelease() {
   assert.equal(manifest.name, 'ae-harness', 'release package name must be ae-harness');
   assert.equal(path.posix.normalize(manifest.bin?.ae || ''), 'bin/ae.mjs', 'release bin must expose ae from bin/ae.mjs');
   assert.match(manifest.version, semver, 'package release version is invalid');
-  const bridge = json('vscode-extension/package.json');
-  assert.match(bridge.version, semver, 'bridge release version is invalid');
-  assert.equal(bridge.name, 'ae-copilot-bridge');
-  for (const rel of ['bin/ae.mjs', 'config', 'corpus', 'corpus/hooks/hooks.json', 'lib/repo-map/grammars.lock', 'README.md', 'retired.json', 'scripts/check-release.mjs', path.join('vscode-extension', bridge.main)]) {
+  for (const rel of ['bin/ae.mjs', 'config', 'corpus', 'corpus/hooks/hooks.json', 'lib/repo-map/grammars.lock', 'README.md', 'retired.json', 'scripts/check-release.mjs']) {
     assert.ok(fs.existsSync(path.join(packageRoot, rel)), `missing release asset: ${rel}`);
   }
   assert.ok(Array.isArray(json('retired.json').retired), 'retired asset manifest is invalid');
@@ -88,16 +85,7 @@ export function validateRelease() {
   }
   for (const rel of [
     'THIRD-PARTY-NOTICES.md',
-    'node_modules/pele/dist/pele.js', 'node_modules/pele/LICENSE',
-    'node_modules/@d2lang/d2/dist/node-esm/index.js',
-    'node_modules/@d2lang/d2/dist/node-esm/worker.js',
-    'node_modules/@d2lang/d2/dist/node-esm/wasm_exec.js',
-    'node_modules/@d2lang/d2/dist/node-esm/d2.wasm',
-    'node_modules/@d2lang/d2/LICENSE.txt', 'node_modules/@d2lang/d2/THIRD_PARTY_NOTICES.txt',
-    'node_modules/@resvg/resvg-wasm/index.mjs', 'node_modules/@resvg/resvg-wasm/index_bg.wasm',
-    'lib/diagrams/fonts/SourceSans3-Regular.ttf', 'lib/diagrams/fonts/SourceSans3-Bold.ttf',
-    'lib/diagrams/fonts/SourceSans3-It.ttf', 'lib/diagrams/fonts/LICENSE.md',
-  ]) assert.ok(fs.existsSync(path.join(packageRoot, rel)), `missing bundled renderer asset: ${rel}`);
+  ]) assert.ok(fs.existsSync(path.join(packageRoot, rel)), `missing bundled asset: ${rel}`);
 
   const cli = (...args) => execFileSync(process.execPath, [path.join(packageRoot, 'bin/ae.mjs'), ...args], { cwd: packageRoot, encoding: 'utf8' });
   for (const flag of ['--version', '-V']) assert.equal(cli(flag).trim(), manifest.version, `${flag} must report the shipped version`);

@@ -12,6 +12,42 @@ function telemetryDir() {
   return path.join(harnessGlobalHome(), 'telemetry');
 }
 
+function sanitizeSlug(raw) {
+  const cleaned = String(raw || '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return 'unknown';
+  return cleaned;
+}
+
+/** Extract a credential-free, filesystem-safe slug from a git remote URL. */
+export function slugFromRemoteUrl(url, workspace = '') {
+  const trimmed = String(url || '').trim();
+  let repoPath = '';
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    try {
+      repoPath = new URL(trimmed).pathname;
+    } catch {
+      repoPath = '';
+    }
+  } else if (trimmed.includes(':')) {
+    const withoutUser = trimmed.replace(/^[^/:]+@/, '');
+    const colon = withoutUser.indexOf(':');
+    if (colon !== -1) repoPath = withoutUser.slice(colon + 1);
+  }
+  const segments = repoPath
+    .replace(/\.git$/i, '')
+    .split('/')
+    .filter((s) => s && s !== '.' && s !== '..');
+  if (segments.length >= 2) {
+    return sanitizeSlug(segments.slice(-2).join('-'));
+  }
+  if (segments.length === 1) {
+    return sanitizeSlug(segments[0]);
+  }
+  return sanitizeSlug(workspace ? path.basename(path.resolve(workspace)) : '');
+}
+
 /** Stable, filesystem-safe project slug from the git remote, else the dir name. */
 export function projectSlug(workspace) {
   const remote = spawnGitSync(['-C', workspace, 'config', '--get', 'remote.origin.url'], {
@@ -19,9 +55,7 @@ export function projectSlug(workspace) {
     timeout: 5000,
   });
   const url = remote.status === 0 ? remote.stdout.trim() : '';
-  const match = url.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/);
-  const raw = match ? match[1] : path.basename(path.resolve(workspace));
-  return raw.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'unknown';
+  return slugFromRemoteUrl(url, workspace);
 }
 
 function readJsonl(file) {
@@ -52,9 +86,9 @@ function rotateIfNeeded(file, redactor) {
 }
 
 /** Copy this workspace's events into the global store, deduped by event id. */
-export function syncWorkspaceEvents({ workspace }) {
+export function syncWorkspaceEvents({ workspace, home }) {
   const redactor = createRedactor();
-  const local = readJsonl(eventPath(workspace));
+  const local = readJsonl(eventPath(workspace, { home }));
   const dir = telemetryDir();
   fs.mkdirSync(dir, { recursive: true });
   const slug = projectSlug(workspace);

@@ -1,20 +1,35 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkoutRuntimeDir } from './external-plans.mjs';
+import { runtimeHome } from './runtime-identity.mjs';
+
+function hasNoSymlinkAncestors(root, targetDir) {
+  const resolvedRoot = path.resolve(root);
+  const rel = path.relative(resolvedRoot, targetDir);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  let cursor = resolvedRoot;
+  for (const part of rel.split(path.sep)) {
+    cursor = path.join(cursor, part);
+    const stat = fs.lstatSync(cursor, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) return false;
+    if (stat && !stat.isDirectory()) return false;
+  }
+  return true;
+}
 
 function ensureEventDir(workspace) {
-  const dir = path.join(workspace, '.harness');
+  const home = path.resolve(runtimeHome());
+  const dir = checkoutRuntimeDir(workspace, { home });
+  if (!hasNoSymlinkAncestors(home, dir)) return null;
   fs.mkdirSync(dir, { recursive: true });
-  const gitignore = path.join(dir, '.gitignore');
-  if (!fs.existsSync(gitignore)) {
-    fs.writeFileSync(gitignore, '# Ephemeral Harness state\n*\n!.gitignore\n', 'utf8');
-  }
   return dir;
 }
 
 export function writeHookEvent(workspace, payload, fields) {
   try {
     const dir = ensureEventDir(workspace);
+    if (!dir) return null;
     const event = {
       version: 2,
       id: `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`,
@@ -40,7 +55,9 @@ export function writeHookEvent(workspace, payload, fields) {
     };
     if (fields.success !== undefined) event.success = Boolean(fields.success);
     if (fields.blockedReason) event.blockedReason = fields.blockedReason;
-    fs.appendFileSync(path.join(dir, 'events.jsonl'), `${JSON.stringify(event)}\n`, 'utf8');
+    const eventsFile = path.join(dir, 'events.jsonl');
+    if (fs.lstatSync(eventsFile, { throwIfNoEntry: false })?.isSymbolicLink()) return null;
+    fs.appendFileSync(eventsFile, `${JSON.stringify(event)}\n`, 'utf8');
     return event;
   } catch {
     return null;

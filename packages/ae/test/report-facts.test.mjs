@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { buildContextPack } from '../lib/context-pack.mjs';
 import { buildFactualReport } from '../lib/report-facts.mjs';
 import { writeEvidence } from '../lib/evidence.mjs';
-import { recordHash } from '../lib/review.mjs';
+import { recordHash, publishReviewRecord } from '../lib/review.mjs';
 import { initGit, writeVersionedPlan, writeChecks } from './helpers/cli-fixtures.mjs';
 
 function fixture(t) {
@@ -97,7 +97,7 @@ test('observed passed strings and completion timestamps never assert current pro
   const plan = writeVersionedPlan(f.workspace, { required: ['behavior'], criteria: { AC1: ['behavior'] } });
   fs.writeFileSync(path.join(f.workspace, plan), fs.readFileSync(path.join(f.workspace, plan), 'utf8').replace('status: in-progress', 'status: done'));
   writeEvidence(f.workspace, { plan, outcome: 'passed', checks: [], binding: {} });
-  f.write(`.harness/completions/${recordHash(plan)}.json`, JSON.stringify({ version: 2, id: 'fake', completedAt: '2026-01-01', value: {} }));
+  publishReviewRecord(f.workspace, `completions/${recordHash(plan)}.json`, { version: 2, id: 'fake', completedAt: '2026-01-01', value: {} });
   const facts = JSON.parse(f.cli('--plan', plan).stdout);
   assert.equal(facts.work.proof.observedOutcome, 'passed');
   assert.equal(facts.work.proof.pass, false);

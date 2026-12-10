@@ -17,7 +17,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const workspace = path.join(root, 'product'), home = path.join(root, 'state'), copilotHome = path.join(root, 'copilot');
   for (const directory of [workspace, home, copilotHome]) fs.mkdirSync(directory);
-  const source = path.join(workspace, '.github/harness');
+  const source = path.join(workspace, '.ae-project');
   fs.mkdirSync(source, { recursive: true });
   fs.writeFileSync(path.join(source, 'checks.yaml'), 'version: 1\nchecks: {}\n');
   const setPolicy = enforcement => fs.writeFileSync(path.join(source, 'policy.yaml'), `version: 1\nenforcement: ${enforcement}\n`);

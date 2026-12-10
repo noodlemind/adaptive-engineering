@@ -13,9 +13,7 @@ import { loadPlan } from '../lib/plan-parse.mjs';
 import { createEvidenceBinding, readEvidence, validateEvidence, writeEvidence } from '../lib/evidence.mjs';
 import { ensureHarnessDir } from '../lib/session.mjs';
 import { installGlobalHarnessShim, globalHarnessShimPath, INSTALL_FIX_HINT } from '../lib/global-bin.mjs';
-import { harnessRunnerSource, RUNNER_VERSION, writeHarnessRunner } from '../lib/resolve-harness-bin.mjs';
 import { installHarnessBin } from '../lib/install-harness-bin.mjs';
-import { ensureFirstRunInstall } from '../lib/tui-cmd.mjs';
 import { recordSkillUsage } from '../lib/telemetry.mjs';
 import { mergeVSCodeSettings, parseVSCodeSettings } from '../lib/vscode-settings.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
@@ -25,7 +23,8 @@ import { HELP_COMMAND_ORDER } from '../bin/ae.mjs';
 import YAML from 'yaml';
 import { approveProject } from '../lib/trust.mjs';
 import { getCorpusRoot } from '../lib/commands.mjs';
-import { tempDir, runHarness, writePlan, packageRoot, binPath } from './helpers/index.mjs';
+import { tempDir, runHarness, writePlan, packageRoot, binPath, cliHarnessHome } from './helpers/index.mjs';
+import { eventPath } from '../lib/events.mjs';
 import {
   writeKnowledgeSolution,
   runIndex,
@@ -42,7 +41,7 @@ import {
 } from './helpers/cli-fixtures.mjs';
 
 function readEvents(workspace) {
-  const eventsPath = path.join(workspace, '.harness', 'events.jsonl');
+  const eventsPath = eventPath(workspace, { home: cliHarnessHome() });
   if (!fs.existsSync(eventsPath)) return [];
   return fs
     .readFileSync(eventsPath, 'utf8')
@@ -212,206 +211,6 @@ test('getCorpusRoot is the packaged corpus and does not rebuild hooks', () => {
   assert.equal(fs.existsSync(path.join(packageRoot, '..', '..', 'scripts', 'build-harness-assets.mjs')), false);
 });
 
-test('TUI launch leaves fresh homes untouched and upgrades only selected legacy hosts', async () => {
-  const previousExtensions = process.env.HARNESS_VSCODE_EXTENSIONS_DIR;
-  const copilotHome = tempDir('first-tui-home-');
-  const workspace = tempDir('first-tui-workspace-');
-  const extensionsDir = tempDir('first-tui-extensions-');
-  process.env.HARNESS_VSCODE_EXTENSIONS_DIR = extensionsDir;
-  try {
-  const bridgePath = path.join(extensionsDir, 'ae-copilot-bridge');
-  const packageVersion = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
-  const calls = [];
-  const install = async (command, argv) => {
-    calls.push({ command, argv });
-    fs.mkdirSync(bridgePath, { recursive: true });
-    fs.writeFileSync(path.join(bridgePath, 'extension.cjs'), 'module.exports = {};\n');
-    fs.writeFileSync(path.join(bridgePath, 'package.json'), JSON.stringify({
-      name: 'ae-copilot-bridge',
-      publisher: 'harness',
-      version: '0.1.0',
-    }));
-    fs.writeFileSync(
-      path.join(copilotHome, '.harness-lock.json'),
-      JSON.stringify({
-        package: 'harness',
-        version: packageVersion,
-        files: ['skills'],
-        vscodeBridge: { id: 'ae-copilot-bridge', version: '0.1.0', path: bridgePath },
-      }),
-    );
-    return 0;
-  };
-
-  assert.equal(await ensureFirstRunInstall({ copilotHome, workspace, install, packageVersion }), false);
-  assert.deepEqual(calls, []);
-  assert.equal(fs.existsSync(path.join(copilotHome, '.harness-lock.json')), false);
-  fs.writeFileSync(path.join(copilotHome, '.harness-lock.json'), JSON.stringify({ package: 'harness', version: '0.0.1', files: ['skills'], targets: ['vscode', 'cli'] }));
-  assert.equal(await ensureFirstRunInstall({ copilotHome, workspace, install, packageVersion }), true);
-  assert.deepEqual(calls.map((c) => c.command), ['upgrade']);
-  assert.ok(calls[0].argv.includes('--configure-vscode'));
-  assert.deepEqual(calls[0].argv.slice(calls[0].argv.indexOf('--target'), calls[0].argv.indexOf('--target') + 2), [
-    '--target',
-    'vscode,cli',
-  ]);
-
-  assert.equal(await ensureFirstRunInstall({ copilotHome, workspace, install, packageVersion }), false);
-  assert.equal(calls.length, 1, 'an existing install lock suppresses repeat hydration');
-
-  fs.writeFileSync(
-    path.join(copilotHome, '.harness-lock.json'),
-    JSON.stringify({ package: 'harness', version: '0.0.1', files: ['skills'] }),
-  );
-  assert.equal(await ensureFirstRunInstall({ copilotHome, workspace, install, packageVersion }), true);
-  assert.deepEqual(calls.map((c) => c.command), ['upgrade', 'upgrade']);
-  assert.equal(await ensureFirstRunInstall({ copilotHome, workspace, install, packageVersion }), false);
-  assert.equal(calls.length, 2, 'the upgraded lock suppresses another upgrade');
-
-  fs.writeFileSync(
-    path.join(copilotHome, '.harness-lock.json'),
-    JSON.stringify({ package: 'harness', version: '99.0.0', files: ['skills'] }),
-  );
-    assert.equal(await ensureFirstRunInstall({ copilotHome, workspace, install, packageVersion }), false);
-    assert.equal(calls.length, 2, 'running an older CLI never auto-downgrades a newer hydrated install');
-  } finally {
-    if (previousExtensions === undefined) delete process.env.HARNESS_VSCODE_EXTENSIONS_DIR;
-    else process.env.HARNESS_VSCODE_EXTENSIONS_DIR = previousExtensions;
-  }
-});
-
-test('TUI dry-run install does not report hydration for the walkthrough', async () => {
-  const copilotHome = tempDir('dry-tui-home-');
-  const workspace = tempDir('dry-tui-workspace-');
-  const calls = [];
-  fs.writeFileSync(path.join(copilotHome, '.harness-lock.json'), JSON.stringify({ package: 'harness', version: '0.0.1', files: [], targets: ['cli'] }));
-  const result = await ensureFirstRunInstall({
-    copilotHome,
-    workspace,
-    dryRun: true,
-    packageVersion: '1.0.0',
-    install: async (command, argv) => {
-      calls.push({ command, argv });
-      return 0;
-    },
-  });
-  assert.equal(result, false, 'a simulated install must not claim assets were written');
-  assert.ok(calls[0].argv.includes('--dry-run'));
-});
-
-test('TUI never adds VS Code to an explicitly CLI-only installation', async () => {
-  const copilotHome = tempDir('cli-only-tui-home-');
-  const workspace = tempDir('cli-only-tui-workspace-');
-  fs.writeFileSync(path.join(copilotHome, '.harness-lock.json'), JSON.stringify({ package: 'harness', version: '1.0.0', files: [], targets: ['cli'] }));
-  const calls = [];
-  const install = async (command, argv) => { calls.push({ command, argv }); return 0; };
-  assert.equal(await ensureFirstRunInstall({ copilotHome, workspace, packageVersion: '1.0.0', install }), false);
-  assert.equal(calls.length, 0);
-  assert.equal(await ensureFirstRunInstall({ copilotHome, workspace, packageVersion: '1.1.0', install }), true);
-  assert.deepEqual(calls[0].argv.slice(calls[0].argv.indexOf('--target'), calls[0].argv.indexOf('--target') + 2), ['--target', 'cli']);
-  assert.equal(calls[0].argv.includes('--configure-vscode'), false);
-});
-
-test('TUI launch repairs a same-version legacy install that has no VS Code bridge', async () => {
-  const copilotHome = tempDir('legacy-tui-home-');
-  const workspace = tempDir('legacy-tui-workspace-');
-  const packageVersion = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
-  fs.writeFileSync(
-    path.join(copilotHome, '.harness-lock.json'),
-    JSON.stringify({ package: 'harness', version: packageVersion, files: ['skills'] }),
-  );
-  const calls = [];
-
-  assert.equal(await ensureFirstRunInstall({
-    copilotHome,
-    workspace,
-    packageVersion,
-    install: async (command, argv) => {
-      calls.push({ command, argv });
-      return 0;
-    },
-  }), true);
-  assert.deepEqual(calls.map((call) => call.command), ['upgrade']);
-  assert.ok(calls[0].argv.includes('--configure-vscode'));
-});
-
-test('TUI launch repairs a same-version lock whose bridge path is a decoy or symlink payload', async () => {
-  const copilotHome = tempDir('decoy-tui-home-');
-  const workspace = tempDir('decoy-tui-workspace-');
-  const packageVersion = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
-  const decoy = tempDir('decoy-bridge-');
-  fs.writeFileSync(path.join(decoy, 'extension.cjs'), 'module.exports = {};\n');
-  fs.writeFileSync(
-    path.join(copilotHome, '.harness-lock.json'),
-    JSON.stringify({
-      package: 'harness',
-      version: packageVersion,
-      files: ['skills'],
-      vscodeBridge: { id: 'ae-copilot-bridge', version: '0.1.0', path: decoy },
-    }),
-  );
-  const calls = [];
-  assert.equal(await ensureFirstRunInstall({
-    copilotHome,
-    workspace,
-    packageVersion,
-    install: async (command) => {
-      calls.push(command);
-      return 0;
-    },
-  }), true);
-  assert.deepEqual(calls, ['upgrade']);
-
-  const linked = tempDir('linked-bridge-');
-  fs.symlinkSync(decoy, path.join(linked, 'bridge'));
-  fs.writeFileSync(
-    path.join(copilotHome, '.harness-lock.json'),
-    JSON.stringify({
-      package: 'harness',
-      version: packageVersion,
-      files: ['skills'],
-      vscodeBridge: { id: 'ae-copilot-bridge', version: '0.1.0', path: path.join(linked, 'bridge') },
-    }),
-  );
-  calls.length = 0;
-  assert.equal(await ensureFirstRunInstall({
-    copilotHome,
-    workspace,
-    packageVersion,
-    install: async (command) => {
-      calls.push(command);
-      return 0;
-    },
-  }), true);
-  assert.deepEqual(calls, ['upgrade']);
-});
-
-test('install tracks the VS Code bridge across a CLI-only upgrade and uninstall removes it safely', () => {
-  const copilotHome = tempDir('bridge-install-home-');
-  const workspace = tempDir('bridge-install-workspace-');
-  const extensionsDir = tempDir('bridge-install-extensions-');
-  const env = { HARNESS_VSCODE_EXTENSIONS_DIR: extensionsDir };
-
-  const installed = runHarness([
-    'install', '--workspace', workspace, '--copilot-home', copilotHome, '--target', 'vscode,cli', '--json',
-  ], { env });
-  assert.equal(installed.status, 0, installed.stderr);
-  const lockPath = path.join(copilotHome, '.harness-lock.json');
-  const firstLock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-  assert.equal(firstLock.vscodeBridge.id, 'ae-copilot-bridge');
-  assert.ok(fs.existsSync(firstLock.vscodeBridge.path));
-
-  const upgraded = runHarness([
-    'upgrade', '--workspace', workspace, '--copilot-home', copilotHome, '--target', 'cli', '--json',
-  ], { env });
-  assert.equal(upgraded.status, 0, upgraded.stderr);
-  const upgradedLock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-  assert.deepEqual(upgradedLock.vscodeBridge, firstLock.vscodeBridge, 'a targeted upgrade must not orphan an installed extension');
-
-  const uninstalled = runHarness(['uninstall', '--copilot-home', copilotHome], { env });
-  assert.equal(uninstalled.status, 0, uninstalled.stderr);
-  assert.equal(fs.existsSync(firstLock.vscodeBridge.path), false);
-});
-
 test('global harness shim embeds INSTALL_FIX_HINT via JSON.stringify, keeping the generated shim syntactically valid', () => {
   const copilotHome = tempDir('shim-quoting-home-');
   installGlobalHarnessShim(copilotHome, { dryRun: false, verbose: false }, () => {});
@@ -450,86 +249,9 @@ test('init-repo creates harness runner', () => {
     env: { HARNESS_HOME: harnessHome },
   });
   assert.equal(result.status, 0, result.stderr);
-  const runner = path.join(workspace, '.harness', 'run.mjs');
-  assert.ok(fs.existsSync(runner));
-  assert.ok(fs.existsSync(path.join(workspace, '.github', 'harness', 'checks.yaml')));
-  assert.ok(fs.existsSync(path.join(workspace, '.github', 'harness', 'policy.yaml')));
-  const runResult = spawnSync(process.execPath, [runner, 'resolve', '--json'], {
-    cwd: workspace,
-    encoding: 'utf8',
-    env: { ...process.env, HARNESS_BIN: binPath },
-  });
-  assert.equal(runResult.status, 0, runResult.stderr);
-});
-
-test('harnessRunnerSource embeds INSTALL_FIX_HINT via JSON.stringify, keeping the generated runner syntactically valid', () => {
-  const src = harnessRunnerSource();
-  assert.ok(
-    src.includes(`' + ${JSON.stringify(INSTALL_FIX_HINT)});`),
-    'the fix-hint line must be embedded via JSON.stringify concatenation, not raw ${...} interpolation into a single-quoted string'
-  );
-  const dir = tempDir('runner-syntax-');
-  const runnerPath = path.join(dir, 'run.mjs');
-  fs.writeFileSync(runnerPath, src);
-  const check = spawnSync(process.execPath, ['--check', runnerPath], { encoding: 'utf8' });
-  assert.equal(check.status, 0, check.stderr);
-});
-
-test('the generated runner injects the default --workspace BEFORE a caller-supplied `--` boundary', () => {
-  const workspace = tempDir('runner-inject-ws-');
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  const runnerPath = path.join(workspace, '.harness', 'run.mjs');
-  fs.writeFileSync(runnerPath, harnessRunnerSource());
-  // Stand in for the real harness bin: echo back exactly the argv it received.
-  const argvStub = path.join(workspace, 'argv-stub.mjs');
-  fs.writeFileSync(argvStub, 'process.stdout.write(JSON.stringify(process.argv.slice(2)));\n');
-
-  const withBoundary = spawnSync(process.execPath, [runnerPath, 'learnings', '--why', '--', '--json'], {
-    encoding: 'utf8',
-    env: { ...process.env, HARNESS_BIN: argvStub },
-  });
-  assert.equal(withBoundary.status, 0, withBoundary.stderr);
-  const argv = JSON.parse(withBoundary.stdout);
-  const injected = argv.indexOf('--workspace');
-  const boundary = argv.indexOf('--');
-  assert.notEqual(injected, -1, 'the default workspace is still injected');
-  assert.ok(injected < boundary, `--workspace must precede the boundary, got ${JSON.stringify(argv)}`);
-  assert.deepEqual(argv.slice(boundary), ['--', '--json'], 'the caller\'s literal content is untouched');
-  assert.notEqual(argv[injected + 1], '--', 'the workspace value is a path, not the boundary token');
-
-  // No boundary: the appended form is unchanged.
-  const noBoundary = spawnSync(process.execPath, [runnerPath, 'learnings'], {
-    encoding: 'utf8',
-    env: { ...process.env, HARNESS_BIN: argvStub },
-  });
-  assert.equal(noBoundary.status, 0, noBoundary.stderr);
-  assert.deepEqual(JSON.parse(noBoundary.stdout).slice(0, 2), ['learnings', '--workspace']);
-
-  // An explicit pre-boundary --workspace still suppresses the injection.
-  const explicit = spawnSync(process.execPath, [runnerPath, 'learnings', '--workspace', workspace, '--', '--json'], {
-    encoding: 'utf8',
-    env: { ...process.env, HARNESS_BIN: argvStub },
-  });
-  assert.equal(explicit.status, 0, explicit.stderr);
-  assert.equal(JSON.parse(explicit.stdout).filter((a) => a === '--workspace').length, 1, 'no second --workspace is injected');
-});
-
-test('upgrade refreshes a stale workspace runner, and creates none where there is no runner', () => {
-  const workspace = tempDir('runner-upgrade-ws-');
-  const copilotHome = tempDir('runner-upgrade-home-');
-  const runnerPath = path.join(workspace, '.harness', 'run.mjs');
-
-  // No runner: upgrade must not conjure one (upgrade runs from anywhere).
-  assert.equal(runHarness(['upgrade', '--workspace', workspace, '--copilot-home', copilotHome, '--target', 'cli']).status, 0);
-  assert.equal(fs.existsSync(runnerPath), false, 'upgrade outside an initialized workspace creates nothing');
-
-  // A runner stamped by an older harness is rewritten.
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  fs.writeFileSync(runnerPath, harnessRunnerSource().replace(`@harness-runner-version ${RUNNER_VERSION}`, '@harness-runner-version 1'));
-  const res = runHarness(['upgrade', '--workspace', workspace, '--copilot-home', copilotHome, '--target', 'cli']);
-  assert.equal(res.status, 0, res.stderr);
-  assert.match(fs.readFileSync(runnerPath, 'utf8'), new RegExp(`@harness-runner-version ${RUNNER_VERSION}\\b`),
-    'a runner from an older harness is brought up to the installed version');
+  assert.equal(fs.existsSync(path.join(workspace, '.harness', 'run.mjs')), false);
+  assert.ok(fs.existsSync(path.join(workspace, '.ae-project', 'checks.yaml')));
+  assert.ok(fs.existsSync(path.join(workspace, '.ae-project', 'policy.yaml')));
 });
 
 test('ae --version and -V print the package version and exit 0', () => {
@@ -568,70 +290,6 @@ test('doctor H9 detects a harness installed but never hydrated by upgrade', () =
   const drifted = h9();
   assert.equal(drifted.pass, false, 'a home hydrated by an older harness is not current');
   assert.match(drifted.hint, /run: ae upgrade/);
-});
-
-test('doctor H13 fails a runner that predates the installed harness', () => {
-  const workspace = tempDir('runner-doctor-ws-');
-  const copilotHome = tempDir('runner-doctor-home-');
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  const runnerPath = path.join(workspace, '.harness', 'run.mjs');
-  const h13 = () => {
-    const res = runHarness(['doctor', '--workspace', workspace, '--copilot-home', copilotHome, '--json']);
-    return JSON.parse(res.stdout).checks.find((c) => c.id === 'H13');
-  };
-
-  fs.writeFileSync(runnerPath, harnessRunnerSource().replace(`@harness-runner-version ${RUNNER_VERSION}`, '@harness-runner-version 1'));
-  const stale = h13();
-  assert.equal(stale.pass, false, 'a stale runner is not a healthy runner');
-  assert.match(stale.hint, /predates runner v\d+/);
-
-  fs.writeFileSync(runnerPath, harnessRunnerSource());
-  assert.equal(h13().pass, true, 'a current runner passes');
-});
-
-test('the generated runner honors an explicit --workspace=<path> and injects no second one', () => {
-  const workspace = tempDir('runner-eqform-ws-');
-  fs.mkdirSync(path.join(workspace, '.harness'), { recursive: true });
-  const runnerPath = path.join(workspace, '.harness', 'run.mjs');
-  fs.writeFileSync(runnerPath, harnessRunnerSource());
-  const argvStub = path.join(workspace, 'argv-stub.mjs');
-  fs.writeFileSync(argvStub, 'process.stdout.write(JSON.stringify(process.argv.slice(2)));\n');
-
-  const run = (args) => {
-    const res = spawnSync(process.execPath, [runnerPath, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, HARNESS_BIN: argvStub },
-    });
-    assert.equal(res.status, 0, res.stderr);
-    return JSON.parse(res.stdout);
-  };
-
-  const eqForm = run(['learnings', `--workspace=${workspace}`]);
-  assert.equal(eqForm.filter((a) => a === '--workspace' || a.startsWith('--workspace=')).length, 1,
-    `the equals form must suppress injection, got ${JSON.stringify(eqForm)}`);
-  assert.ok(eqForm.includes(`--workspace=${workspace}`), 'the caller\'s own value is the one that survives');
-
-    const literal = run(['learnings', '--', '--workspace=/not/a/flag']);
-  const boundary = literal.indexOf('--');
-  const injected = literal.indexOf('--workspace');
-  assert.notEqual(injected, -1, 'a post-boundary equals form is content, not a caller-chosen workspace');
-  assert.ok(injected < boundary, `injection must precede the boundary, got ${JSON.stringify(literal)}`);
-});
-
-test('writeHarnessRunner regenerates a runner stamped with an older @harness-runner-version', () => {
-    assert.ok(RUNNER_VERSION > 2, 'RUNNER_VERSION must be bumped past the pre-fix value so existing runners regenerate');
-
-  const workspace = tempDir('runner-version-ws-');
-  const runnerDir = path.join(workspace, '.harness');
-  fs.mkdirSync(runnerDir, { recursive: true });
-  const runnerPath = path.join(runnerDir, 'run.mjs');
-  fs.writeFileSync(runnerPath, `#!/usr/bin/env node\n/**\n * @harness-runner-version 2\n */\nconsole.log('stale runner stub');\n`);
-
-  const result = writeHarnessRunner(workspace, false);
-  assert.equal(result.updated, true, 'a runner pinned to version 2 must be regenerated, not left stale');
-  const regenerated = fs.readFileSync(runnerPath, 'utf8');
-  assert.match(regenerated, new RegExp(`@harness-runner-version ${RUNNER_VERSION}\\b`));
-  assert.doesNotMatch(regenerated, /stale runner stub/);
 });
 
 test('Java and AWS migration primitive plans explicitly compare the installed domain skills', () => {

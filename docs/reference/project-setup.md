@@ -4,18 +4,18 @@ How `ae init-repo`, project configuration, trust approval and named checks work 
 
 ## Initialize a repository
 
-On an existing repository that has no spec or ADR yet, seed the workspace and the starter docs:
+On an existing repository, initialize AE configuration (pass `--trust` to approve the initialized policy and checks in the same step, or run `ae trust approve` after reviewing them):
 
 ```bash
 ae init-repo
-ae prepare
+ae trust approve
 ```
 
-`ae prepare` writes `docs/specs/overview.md` and `docs/adr/0000-architecture.md` when those paths are missing. Edit them. A later run leaves an existing file alone. Orient lists them as `intentSources`. Plan lock hashes them. If `docs/` is gitignored, prepare writes nothing and orient says to un-ignore those paths. Prepare does not rewrite a spec from the code.
+Optionally, `ae prepare` writes starter templates at `docs/specs/overview.md` and `docs/adr/0000-architecture.md` when those paths are missing. Edit them. A later run leaves an existing file alone. Orient lists them as `intentSources`. Plan lock hashes them. If `docs/` is gitignored, prepare writes nothing and orient says to un-ignore those paths. Prepare does not rewrite a spec from the code.
 
 Initialization defaults to personal configuration under
 `~/.ae/projects/<repo-id>/authority/`, with no new product configuration to
-commit. Existing shared `.github/harness/` authority remains selected.
+commit. Existing shared `.ae-project/` authority remains selected.
 `ae init-repo --shared` explicitly publishes shared configuration and returns
 the exact commit inventory. Review that inventory within its accepted setup
 scope. A bounded check repair may accompany the authorized product task as
@@ -35,8 +35,6 @@ Runtime `.harness/` state and `.worktrees/` use narrowly scoped Git-local
 excludes; routine setup does not edit the root `.gitignore`. Already-tracked
 runtime artifacts remain visible until explicitly migrated. Initialization
 refreshes a private codebase map rather than rewriting a shared authored map.
-The generated runner is checked by content and ownership, so stale generated
-install guidance is refreshed while custom and newer runners are preserved.
 
 New `init-repo` policy stubs use `enforce`; existing authored policies remain unchanged. Initialization does not guess behavioral commands. Engineer inspects the product's tests and prepares any missing declarations through `ae checks configure --file - --json`. That bounded writer can run before an implement gate and changes only the selected check configuration; it never runs commands or grants trust. A person reviews the resulting command arrays and pinned policy files before approving changed execution authority. Engineer then resumes the accepted task without repeating intake or requesting the same approval again. Installing AE or passing doctor does not grant that approval or prove a task. Unreadable, redirected, nonregular or oversized pinned sources cannot establish current trust.
 

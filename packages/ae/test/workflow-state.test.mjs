@@ -133,7 +133,7 @@ test('blocked start returns actual missing prerequisites and unchanged revision'
 
 test('observed context is reconciled by successful decisions and old replays cannot accept a new turn', t => {
   const f = fixture(t);
-  const observe = eventId => observeHostIntent({ workspace: f.workspace, sessionId: 'workflow-host-session', prompt: `User request ${eventId}`, eventId, host: 'copilot' });
+  const observe = eventId => observeHostIntent({ workspace: f.workspace, home: f.home, sessionId: 'workflow-host-session', prompt: `User request ${eventId}`, eventId, host: 'copilot' });
   const first = observe('turn-one');
   const initial = f.invoke(['orient', '--read', '--context-version', '2', '--plan', f.plan]);
   const workflow = initial.value.workflow;
@@ -167,5 +167,5 @@ test('observed context is reconciled by successful decisions and old replays can
   const dryRun = f.invoke(['plan-update', '--plan', f.plan, '--file', '-', '--dry-run'], unchanged);
   assert.equal(dryRun.status, 0, dryRun.stderr + dryRun.stdout);
   assert.equal(dryRun.value.workflow.observedIntent.state, 'pending');
-  assert.equal(inspectHostIntent({ workspace: f.workspace, planPath: f.plan, revision: f.revision() }).state, 'pending');
+  assert.equal(inspectHostIntent({ workspace: f.workspace, home: f.home, planPath: f.plan, revision: f.revision() }).state, 'pending');
 });

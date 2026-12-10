@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { structuralIndexDir } from '../lib/repo-map/structural-index.mjs';
+import { readStructuralIndex } from '../lib/structural/shape.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -52,9 +53,10 @@ test('ae index --structural builds the index, prints the ledger row and inert di
   assert.match(r.stdout, /2 files/, 'file count reported');
   assert.match(r.stdout, /Structural Index Digest/, 'the budgeted agent digest renders');
   const dir = structuralIndexDir(ws, { home });
-  for (const name of ['files.json', 'symbols.json', 'graph.json', 'meta.json']) {
-    assert.ok(fs.existsSync(path.join(dir, name)), `${name} persisted under HARNESS_HOME`);
-  }
+  assert.ok(fs.existsSync(path.join(dir, 'structural.sqlite')), 'structural.sqlite persisted under HARNESS_HOME');
+  const index = readStructuralIndex(ws, { home });
+  assert.equal(index.present, true);
+  assert.ok(index.meta && index.files && index.symbols && index.graph);
   fs.rmSync(ws, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
 });

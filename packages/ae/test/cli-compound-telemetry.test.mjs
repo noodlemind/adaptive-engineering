@@ -11,9 +11,8 @@ import { CONTEXT_PACK_MAX_BYTES, buildContextPack } from '../lib/context-pack.mj
 import { extractGoalFromPlan } from '../lib/plan-goal.mjs';
 import { loadPlan } from '../lib/plan-parse.mjs';
 import { createEvidenceBinding, readEvidence, validateEvidence, writeEvidence } from '../lib/evidence.mjs';
-import { ensureHarnessDir } from '../lib/session.mjs';
+import { ensureHarnessDir, sessionPath } from '../lib/session.mjs';
 import { installGlobalHarnessShim, globalHarnessShimPath, INSTALL_FIX_HINT } from '../lib/global-bin.mjs';
-import { harnessRunnerSource, RUNNER_VERSION, writeHarnessRunner } from '../lib/resolve-harness-bin.mjs';
 import { installHarnessBin } from '../lib/install-harness-bin.mjs';
 import { recordSkillUsage } from '../lib/telemetry.mjs';
 import { mergeVSCodeSettings, parseVSCodeSettings } from '../lib/vscode-settings.mjs';
@@ -23,7 +22,8 @@ import { listCommands } from '../lib/registry.mjs';
 import { HELP_COMMAND_ORDER } from '../bin/ae.mjs';
 import YAML from 'yaml';
 import { approveProject } from '../lib/trust.mjs';
-import { tempDir, runHarness, writePlan, packageRoot, binPath } from './helpers/index.mjs';
+import { tempDir, runHarness, writePlan, packageRoot, binPath, cliHarnessHome } from './helpers/index.mjs';
+import { eventPath } from '../lib/events.mjs';
 import {
   writeKnowledgeSolution,
   runIndex,
@@ -39,7 +39,7 @@ import {
 } from './helpers/cli-fixtures.mjs';
 
 function readEvents(workspace) {
-  const eventsPath = path.join(workspace, '.harness', 'events.jsonl');
+  const eventsPath = eventPath(workspace, { home: cliHarnessHome() });
   if (!fs.existsSync(eventsPath)) return [];
   return fs
     .readFileSync(eventsPath, 'utf8')
@@ -128,7 +128,7 @@ test('compound preserves malformed telemetry and still records session state', (
   assert.deepEqual(body.telemetry.updated, []);
   assert.match(body.telemetry.error, /invalid skill usage telemetry/i);
   assert.equal(fs.readFileSync(usagePath, 'utf8'), 'skills: [unterminated');
-  assert.ok(JSON.parse(fs.readFileSync(path.join(workspace, '.harness', 'session.json'), 'utf8')).lastCompoundAt);
+  assert.ok(JSON.parse(fs.readFileSync(sessionPath(workspace, { home: cliHarnessHome() }), 'utf8')).lastCompoundAt);
 });
 
 test('gate and compound reject evidence after the plan or scoped workspace changes', () => {

@@ -10,6 +10,7 @@ import { ensureBucket } from '../lib/knowledge/layer.mjs';
 import { renderLearning } from '../lib/knowledge/apply.mjs';
 import { writeStoreFile } from '../lib/knowledge/store-io.mjs';
 import { collectEpisodes } from '../lib/knowledge/consolidate.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { ensureStore, readLedger, writeRecheckConfig, writeStoreConfig } from '../lib/knowledge/store.mjs';
 
 function fixture(t, count = 2) {
@@ -64,7 +65,7 @@ test('changed sources and tampered frozen packets fail closed', t => {
   assert.equal(stale.status, 1);
   assert.equal(stale.value.retry.eligible, false);
   assert.match(stale.value.rejected[0].reason, /stale/);
-  const fresh = f.candidates(), file = path.join(f.ws, fresh.packetPath);
+  const fresh = f.candidates(), file = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), fresh.packetPath);
   fs.writeFileSync(file, JSON.stringify({ ...fresh, governed: [{ id: 'design/x', action: 'retire' }] }));
   const tampered = f.apply({ ...input, packet: fresh.id, operation: 'tampered', ops: [{ ...input.ops[0], episodes: [{ id: fresh.clusters[0].episodes[0].id }] }] });
   assert.equal(tampered.status, 1);
@@ -91,7 +92,7 @@ test('committed store receipt recovers an interrupted outer receipt without dupl
   const input = { schema: 2, packet: packet.id, operation: 'interrupted', attempt: 1, ops: [{ op: 'NOOP', reason: 'Derivable.', episodes: [{ id }] }] };
   assert.equal(f.apply(input).status, 0);
   const { dir } = ensureStore(f.ws, { home: f.home }), ledger = readLedger(dir);
-  fs.rmSync(path.join(f.ws, '.harness/consolidation/operations'), { recursive: true, force: true });
+  fs.rmSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'consolidation/operations'), { recursive: true, force: true });
   assert.equal(f.apply(input).status, 0);
   assert.deepEqual(readLedger(dir), ledger);
 });
@@ -125,7 +126,7 @@ test('damaged outer operation receipts cannot claim an accepted result', t => {
   const f = fixture(t), packet = f.candidates(), id = packet.clusters[0].episodes[0].id;
   const input = { schema: 2, packet: packet.id, operation: 'damaged-receipt', attempt: 1, ops: [{ op: 'NOOP', reason: 'Derivable.', episodes: [{ id }] }] };
   assert.equal(f.apply(input).status, 0);
-  const dir = path.join(f.ws, '.harness/consolidation/operations');
+  const dir = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'consolidation/operations');
   const file = fs.readdirSync(dir).find(name => /^[a-f0-9]{64}\.json$/.test(name));
   const receipt = JSON.parse(fs.readFileSync(path.join(dir, file)));
   receipt.attempts[1].result.applied = [{ op: 'ADD', id: 'invented/claim' }];
@@ -138,7 +139,7 @@ test('candidate dry-run returns the same bounded packet without persisting it', 
   const r = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/ae.mjs'), 'consolidate', '--candidates', '--dry-run', '--workspace', f.ws, '--harness-home', f.home, '--copilot-home', f.copilot, '--json'], { encoding: 'utf8', env: { ...process.env, HARNESS_NO_EVENTS: '1' } });
   assert.equal(r.status, 0, r.stderr);
   const packet = JSON.parse(r.stdout);
-  assert.equal(fs.existsSync(path.join(f.ws, packet.packetPath)), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), packet.packetPath)), false);
   assert.equal(f.candidates().id, packet.id);
 });
 
@@ -149,7 +150,7 @@ test('accepted repair attempt recovers after outer history disappears', t => {
   const repaired = { ...input, attempt: 2, ops: [{ ...input.ops[0], body: 'Preserve the accepted evidence boundary.' }] };
   assert.equal(f.apply(repaired).status, 0);
   const { dir } = ensureStore(f.ws, { home: f.home }), ledger = readLedger(dir);
-  fs.rmSync(path.join(f.ws, '.harness/consolidation/operations'), { recursive: true, force: true });
+  fs.rmSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'consolidation/operations'), { recursive: true, force: true });
   const recovered = f.apply(repaired);
   assert.equal(recovered.status, 0, recovered.stderr + recovered.stdout);
   assert.equal(recovered.value.replayed, true);

@@ -12,7 +12,7 @@ import {
 } from '../lib/learning-feedback.mjs';
 import { feedbackPruningCheck } from '../lib/doctor.mjs';
 import { publishReviewRecord, recordHash } from '../lib/review.mjs';
-import { projectStoreDir } from '../lib/project-layout.mjs';
+import { checkoutRuntimeDir, projectStoreDir } from '../lib/project-layout.mjs';
 import { ensureStore } from '../lib/knowledge/store.mjs';
 import { knowledgeFeedbackStatus } from '../lib/knowledge/status.mjs';
 import { branchKeyFor } from '../lib/git-context.mjs';
@@ -67,16 +67,16 @@ test('exposure records count deliveries, keep the newest entries under the cap a
   assert.equal(second.entries[0].version, learningVersion(c.learnings[0]));
   const many = Array.from({ length: EXPOSURE_ENTRY_CAP + 6 }, (_, i) => ({ id: `logic/item-${String(i).padStart(3, '0')}` }));
   recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: many, now: new Date('2026-11-09T02:00:00Z') });
-  const capped = readExposure(c.ws, PLAN);
+  const capped = readExposure(c.ws, PLAN, { home: c.home });
   assert.equal(capped.entries.length, EXPOSURE_ENTRY_CAP);
   assert.equal(capped.entries.some(e => e.id === c.id), false, 'the oldest entry is dropped first');
-  assert.equal(readExposure(c.ws, 'docs/plans/other.md'), null);
+  assert.equal(readExposure(c.ws, 'docs/plans/other.md', { home: c.home }), null);
 });
 
 test('recalled and findings validation rejects malformed, duplicate and unknown entries', t => {
   const c = seeded(t);
   recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [{ id: c.id }] });
-  const check = extra => () => validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', ...extra }, { recordRoot: c.ws, planPath: PLAN });
+  const check = extra => () => validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', ...extra }, { recordRoot: c.ws, planPath: PLAN, home: c.home });
   assert.equal(check({})(), null);
   assert.throws(check({ recalled: [] }), /nonempty/);
   assert.throws(check({ recalled: [{ id: c.id, verdict: 'great' }] }), /verdict/);
@@ -185,11 +185,11 @@ test('exposure totals sum every plan record in the workspace and skip records wh
   const c = seeded(t);
   expose(c, PLAN, c.id, 2);
   expose(c, 'docs/plans/other.md', c.id, 1);
-  const forged = path.join(c.ws, '.harness/learning/exposures', `plan-${'0'.repeat(64)}.json`);
+  const forged = path.join(checkoutRuntimeDir(c.ws, { home: c.home }), 'learning/exposures', `plan-${'0'.repeat(64)}.json`);
   fs.writeFileSync(forged, JSON.stringify({ version: 1, plan: 'docs/plans/forged.md', entries: [{ id: c.id, count: 50, lastExposedAt: '2027-01-01T00:00:00.000Z' }] }));
   const layer = c.learnings[0].layer === 'branch' ? 'branch' : 'golden';
-  assert.deepEqual(exposureTotals(c.ws).get(c.id), { exposed: 3, last_exposed: '2026-11-01T01:00:00.000Z', layers: { [layer]: { exposed: 3, last_exposed: '2026-11-01T01:00:00.000Z' } } });
-  assert.equal(exposureTotals(path.join(c.ws, 'missing')).size, 0);
+  assert.deepEqual(exposureTotals(c.ws, { home: c.home }).get(c.id), { exposed: 3, last_exposed: '2026-11-01T01:00:00.000Z', layers: { [layer]: { exposed: 3, last_exposed: '2026-11-01T01:00:00.000Z' } } });
+  assert.equal(exposureTotals(path.join(c.ws, 'missing'), { home: c.home }).size, 0);
 });
 
 test('doctor pruning hint: off reports nothing; 4 exposures no hint; 5 with zero helped hints; 5 with one helped does not', t => {
@@ -270,10 +270,10 @@ test('review 2: every exposure record is read, so no plan vanishes past 512 reco
   for (let i = 0; n < 512; i++) {
     const p = `docs/plans/x${i}.md`;
     if (recordHash(p) >= recordHash(target)) continue;
-    publishReviewRecord(c.ws, `.harness/learning/exposures/plan-${recordHash(p)}.json`, { version: 1, plan: p, entries: [{ id: 'logic/other', count: 1, lastExposedAt: '2026-11-01T00:00:00.000Z' }] });
+    publishReviewRecord(c.ws, `learning/exposures/plan-${recordHash(p)}.json`, { version: 1, plan: p, entries: [{ id: 'logic/other', count: 1, lastExposedAt: '2026-11-01T00:00:00.000Z' }] }, { home: c.home });
     n++;
   }
-  assert.equal(exposureTotals(c.ws).get(c.id).exposed, 6);
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get(c.id).exposed, 6);
 });
 
 test('review 3: a protected golden learning and its branch twin give one status row and one K8 candidate, and exposure stays in its layer', t => {
@@ -299,13 +299,13 @@ test('review 3: a protected golden learning and its branch twin give one status 
   assert.deepEqual(layered.map(l => Boolean(l.subordinate)), [false, true], 'precondition: golden plus subordinate twin');
   // Orient passes both twins; one pack delivers the ID once, credited to the golden layer.
   for (let i = 0; i < 5; i++) recordExposure({ recordRoot: ws, workspace: ws, home, planPath: 'docs/plans/p.md', delivered: layered });
-  assert.deepEqual(exposureTotals(ws).get('sql/dup').layers, { golden: { exposed: 5, last_exposed: exposureTotals(ws).get('sql/dup').last_exposed } });
+  assert.deepEqual(exposureTotals(ws, { home }).get('sql/dup').layers, { golden: { exposed: 5, last_exposed: exposureTotals(ws, { home }).get('sql/dup').last_exposed } });
   writeFeedbackConfig(ws, { home, feedback: 'suggest' });
   const status = knowledgeFeedbackStatus({ workspace: ws, home });
   assert.deepEqual(status.learnings.map(r => [r.id, r.exposed]), [['sql/dup', 5]]);
   assert.deepEqual(feedbackPruningCheck({ workspace: ws, home }).pruningCandidates, ['sql/dup']);
   // Branch-layer exposure is not credited to the golden learning.
-  publishReviewRecord(ws, `.harness/learning/exposures/plan-${recordHash('docs/plans/q.md')}.json`, { version: 1, plan: 'docs/plans/q.md', entries: [{ id: 'sql/dup', layer: 'branch', count: 9, lastExposedAt: '2026-11-01T00:00:00.000Z' }] });
+  publishReviewRecord(ws, `learning/exposures/plan-${recordHash('docs/plans/q.md')}.json`, { version: 1, plan: 'docs/plans/q.md', entries: [{ id: 'sql/dup', layer: 'branch', count: 9, lastExposedAt: '2026-11-01T00:00:00.000Z' }] }, { home });
   assert.equal(knowledgeFeedbackStatus({ workspace: ws, home }).learnings[0].exposed, 5);
 });
 
@@ -339,24 +339,24 @@ test('second pass 1: exposure is kept per layer, so a twin-only delivery does no
   const c = twins(t);
   for (let i = 0; i < 5; i++) recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [c.golden, c.twin] });
   recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [c.twin] });
-  const layers = exposureTotals(c.ws).get('sql/dup').layers;
+  const layers = exposureTotals(c.ws, { home: c.home }).get('sql/dup').layers;
   assert.deepEqual([layers.golden.exposed, layers.branch.exposed], [5, 1]);
-  assert.deepEqual(readExposure(c.ws, PLAN).entries.map(e => [e.id, e.layer, e.count]), [['sql/dup', 'branch', 1], ['sql/dup', 'golden', 5]]);
+  assert.deepEqual(readExposure(c.ws, PLAN, { home: c.home }).entries.map(e => [e.id, e.layer, e.count]), [['sql/dup', 'branch', 1], ['sql/dup', 'golden', 5]]);
   writeFeedbackConfig(c.ws, { home: c.home, feedback: 'suggest' });
   assert.deepEqual(knowledgeFeedbackStatus({ workspace: c.ws, home: c.home }).learnings.map(r => [r.id, r.exposed]), [['sql/dup', 5]]);
   assert.deepEqual(feedbackPruningCheck({ workspace: c.ws, home: c.home }).pruningCandidates, ['sql/dup']);
   // An older entry without per-layer keying still reads as its single layer.
-  publishReviewRecord(c.ws, `.harness/learning/exposures/plan-${recordHash('docs/plans/old.md')}.json`, { version: 1, plan: 'docs/plans/old.md', entries: [{ id: 'sql/dup', count: 2, lastExposedAt: '2026-11-01T00:00:00.000Z' }] });
-  assert.equal(exposureTotals(c.ws).get('sql/dup').layers.golden.exposed, 7);
+  publishReviewRecord(c.ws, `learning/exposures/plan-${recordHash('docs/plans/old.md')}.json`, { version: 1, plan: 'docs/plans/old.md', entries: [{ id: 'sql/dup', count: 2, lastExposedAt: '2026-11-01T00:00:00.000Z' }] }, { home: c.home });
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get('sql/dup').layers.golden.exposed, 7);
 });
 
 test('second pass 2: the golden entry carries the golden version, so a wrong verdict on it reaches review_required', t => {
   const c = twins(t);
   recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [c.golden, c.twin] });
-  const entry = readExposure(c.ws, PLAN).entries.find(e => e.layer === 'golden');
+  const entry = readExposure(c.ws, PLAN, { home: c.home }).entries.find(e => e.layer === 'golden');
   assert.equal(entry.version, learningVersion(c.golden));
   assert.notEqual(entry.version, learningVersion(c.twin));
-  const fields = validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id: 'sql/dup', verdict: 'wrong' }] }, { recordRoot: c.ws, planPath: PLAN });
+  const fields = validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id: 'sql/dup', verdict: 'wrong' }] }, { recordRoot: c.ws, planPath: PLAN, home: c.home });
   publishFeedbackRecord({ workspace: c.ws, home: c.home, operation: operation('golden-wrong'), planPath: PLAN, captureDate: '2026-11-09', feedback: fields });
   assert.deepEqual(feedbackSummary({ workspace: c.ws, home: c.home, learnings: [c.golden] }).review_required, ['sql/dup']);
 });
@@ -378,9 +378,9 @@ test('second pass 4: an exposure file above the 32 KiB record cap is skipped', t
   const c = seeded(t);
   const plan = 'docs/plans/big.md';
   const filler = Array.from({ length: 400 }, (_, i) => ({ id: `logic/filler-${String(i).padStart(4, '0')}-${'x'.repeat(40)}`, count: 1, lastExposedAt: '2026-11-01T00:00:00.000Z' }));
-  publishReviewRecord(c.ws, `.harness/learning/exposures/plan-${recordHash(plan)}.json`, { version: 1, plan, entries: [{ id: c.id, count: 9, lastExposedAt: '2026-11-01T00:00:00.000Z' }, ...filler] });
-  assert.ok(fs.statSync(path.join(c.ws, `.harness/learning/exposures/plan-${recordHash(plan)}.json`)).size > 32 * 1024);
-  assert.equal(exposureTotals(c.ws).get(c.id), undefined);
+  publishReviewRecord(c.ws, `learning/exposures/plan-${recordHash(plan)}.json`, { version: 1, plan, entries: [{ id: c.id, count: 9, lastExposedAt: '2026-11-01T00:00:00.000Z' }, ...filler] }, { home: c.home });
+  assert.ok(fs.statSync(path.join(checkoutRuntimeDir(c.ws, { home: c.home }), `learning/exposures/plan-${recordHash(plan)}.json`)).size > 32 * 1024);
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get(c.id), undefined);
 });
 
 test('second pass 6: delivery detection matches the layer mark, so a twin-only line does not credit the golden', () => {
@@ -480,18 +480,18 @@ test('fourth pass 4: malformed prior exposure entries are dropped on the next me
     { id: 'logic/bad-time', count: 2, lastExposedAt: 7 },
     { id: 7, count: 1, lastExposedAt: '2026-11-01T00:00:00.000Z' },
     { id: 'logic/good', count: 2, lastExposedAt: '2026-11-01T00:00:00.000Z' },
-  ] });
+  ] }, { home: c.home });
   recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [c.learnings[0]], now: new Date(Date.UTC(2026, 10, 2)) });
-  assert.deepEqual(readExposure(c.ws, PLAN).entries.map(e => [e.id, e.count]).sort(), [[c.id, 1], ['logic/good', 2]].sort());
+  assert.deepEqual(readExposure(c.ws, PLAN, { home: c.home }).entries.map(e => [e.id, e.count]).sort(), [[c.id, 1], ['logic/good', 2]].sort());
 });
 
 test('fifth pass 3: hand-edited exposure counts saturate at a safe integer and only strict ISO times order last_exposed', t => {
   const c = seeded(t);
-  const write = (plan, entries) => publishReviewRecord(c.ws, exposureRel(plan), { version: 1, plan, entries });
+  const write = (plan, entries) => publishReviewRecord(c.ws, exposureRel(plan), { version: 1, plan, entries }, { home: c.home });
   write('docs/plans/a.md', [{ id: c.id, count: 1e308, lastExposedAt: '2026-11-01T00:00:00.000Z' }, { id: 'logic/safe', count: Number.MAX_SAFE_INTEGER, lastExposedAt: '2026-11-01T00:00:00.000Z' }]);
   write('docs/plans/b.md', [{ id: c.id, count: 1e308, lastExposedAt: 'zzzz' }, { id: 'logic/safe', count: Number.MAX_SAFE_INTEGER, lastExposedAt: '2026-11-03T00:00:00.000Z' }]);
   write('docs/plans/c.md', [{ id: c.id, count: 2, lastExposedAt: '2026-11-02T00:00:00.000Z' }, { id: 'logic/safe', count: 3, lastExposedAt: '2026-11-02T00:00:00Z' }]);
-  const totals = exposureTotals(c.ws);
+  const totals = exposureTotals(c.ws, { home: c.home });
   assert.equal(totals.get(c.id).exposed, 2, 'counts beyond the safe integer range are not accepted');
   assert.equal(totals.get(c.id).last_exposed, '2026-11-02T00:00:00.000Z', 'a non-ISO time never beats a real one');
   const safe = totals.get('logic/safe');
@@ -502,7 +502,7 @@ test('fifth pass 3: hand-edited exposure counts saturate at a safe integer and o
   // A merge drops an out-of-range prior count and saturates a maximal one.
   write(PLAN, [{ id: 'logic/huge', count: 1e308, lastExposedAt: '2026-11-01T00:00:00.000Z' }, { id: c.id, count: Number.MAX_SAFE_INTEGER, lastExposedAt: '2026-11-01T00:00:00.000Z' }]);
   recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [c.learnings[0]], now: new Date(Date.UTC(2026, 10, 2)) });
-  const merged = readExposure(c.ws, PLAN).entries;
+  const merged = readExposure(c.ws, PLAN, { home: c.home }).entries;
   assert.equal(merged.some(e => e.id === 'logic/huge'), false);
   assert.ok(merged.filter(e => e.id === c.id).every(e => e.count <= Number.MAX_SAFE_INTEGER));
 });
@@ -510,16 +510,17 @@ test('fifth pass 3: hand-edited exposure counts saturate at a safe integer and o
 test('third pass E: an exposure record of 32 KiB plus its trailing newline is still read', t => {
   const c = seeded(t);
   const plan = 'docs/plans/edge.md';
-  const rel = `.harness/learning/exposures/plan-${recordHash(plan)}.json`;
+  const rel = `learning/exposures/plan-${recordHash(plan)}.json`;
   const entries = [{ id: c.id, count: 3, lastExposedAt: '2026-11-01T00:00:00.000Z' }];
   const text = () => `${JSON.stringify({ version: 1, plan, entries }, null, 2)}\n`;
   for (let i = 0; Buffer.byteLength(text()) < 32 * 1024 + 1 - 400; i++) entries.push({ id: `logic/f-${String(i).padStart(4, '0')}`, count: 1, lastExposedAt: '2026-11-01T00:00:00.000Z' });
   const last = entries.at(-1);
   while (Buffer.byteLength(text()) < 32 * 1024 + 1) last.id += 'x';
   assert.equal(Buffer.byteLength(text()), 32 * 1024 + 1, 'precondition: a file one byte over the cap, as earlier writers produced');
-  fs.mkdirSync(path.dirname(path.join(c.ws, rel)), { recursive: true });
-  fs.writeFileSync(path.join(c.ws, rel), text());
-  assert.equal(exposureTotals(c.ws).get(c.id).exposed, 3);
+  const file = path.join(checkoutRuntimeDir(c.ws, { home: c.home }), rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text());
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get(c.id).exposed, 3);
 });
 
 test('third pass F: the K8 candidate list is capped at 20 with a count of the rest', t => {
@@ -530,7 +531,7 @@ test('third pass F: the K8 candidate list is capped at 20 with a count of the re
   }
   const learnings = loadLayeredLearnings({ workspace: c.ws, home: c.home }).learnings;
   assert.equal(learnings.length, 25);
-  publishReviewRecord(c.ws, exposureRel(PLAN), { version: 1, plan: PLAN, entries: learnings.map(l => ({ id: l.id, layer: l.layer === 'branch' ? 'branch' : 'golden', count: 5, lastExposedAt: '2026-11-01T00:00:00.000Z' })) });
+  publishReviewRecord(c.ws, exposureRel(PLAN), { version: 1, plan: PLAN, entries: learnings.map(l => ({ id: l.id, layer: l.layer === 'branch' ? 'branch' : 'golden', count: 5, lastExposedAt: '2026-11-01T00:00:00.000Z' })) }, { home: c.home });
   writeFeedbackConfig(c.ws, { home: c.home, feedback: 'suggest' });
   const k8 = feedbackPruningCheck({ workspace: c.ws, home: c.home });
   assert.equal(k8.pruningCandidates.length, 20);
@@ -556,14 +557,14 @@ test('sixth pass 4: the exposure reader counts exactly the entries the writer wo
     { id: c.id, count: 5, lastExposedAt: '2026-11-01T00:00:00Z' },
     { id: 'logic/no-time', count: 4 },
     { id: 'logic/good', count: 2, lastExposedAt: '2026-11-01T00:00:00.000Z' },
-  ] });
-  const totals = exposureTotals(c.ws);
+  ] }, { home: c.home });
+  const totals = exposureTotals(c.ws, { home: c.home });
   assert.equal(totals.get(c.id), undefined, 'an entry without a strict ISO time is not counted');
   assert.equal(totals.get('logic/no-time'), undefined);
   assert.equal(totals.get('logic/good').exposed, 2);
   // The writer drops the same entries, so a merge leaves the reader's totals as they were.
   recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: plan, delivered: ['logic/other'], now: new Date(Date.UTC(2026, 10, 2)) });
-  assert.deepEqual(readExposure(c.ws, plan).entries.map(e => e.id).sort(), ['logic/good', 'logic/other']);
-  const after = exposureTotals(c.ws);
+  assert.deepEqual(readExposure(c.ws, plan, { home: c.home }).entries.map(e => e.id).sort(), ['logic/good', 'logic/other']);
+  const after = exposureTotals(c.ws, { home: c.home });
   assert.deepEqual([after.get(c.id), after.get('logic/no-time'), after.get('logic/good')], [undefined, undefined, totals.get('logic/good')]);
 });

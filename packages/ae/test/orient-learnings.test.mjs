@@ -9,6 +9,8 @@ import { test } from 'node:test';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { ensureStore } from '../lib/knowledge/store.mjs';
 import { writeChecks } from './helpers/cli-fixtures.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { eventPath } from '../lib/events.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -81,7 +83,7 @@ test('orient surfaces matching learnings with attribution and advisory fencing',
   assert.ok(Array.isArray(out.learnings), 'orient JSON gains learnings');
   assert.equal(out.learnings[0].id, 'sql/not-null-large-tables');
 
-  const pack = fs.readFileSync(path.join(c.ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /## Learnings \(memory\)/);
   assert.match(pack, /Retrieved learnings: sql\/not-null-large-tables/);
   assert.match(pack, /two-step default\+backfill/);
@@ -91,7 +93,7 @@ test('insight-only learnings render the advisory fence; retired ones never appea
   const c = seededContext();
   const res = orient(c, 'retrying rate limited requests jitter');
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  const pack = fs.readFileSync(path.join(c.ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(c.ws, { home: c.harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /\[unverified memory — advisory\]/);
 
   // Retire the sql learning by hand; it must vanish from the next orient.
@@ -139,11 +141,11 @@ test('orient records only the learning ids that SURVIVED into the 2KB pack, neve
   const ranked = output.learnings.map((l) => l.id);
   assert.equal(ranked.length, 3, 'all three learnings rank');
 
-  const pack = fs.readFileSync(path.join(ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: harnessHome }), 'context-pack.md'), 'utf8');
   assert.match(pack, /truncated to 2KB budget/, 'the pack must actually truncate for this test to be meaningful');
 
   const events = fs
-    .readFileSync(path.join(ws, '.harness', 'events.jsonl'), 'utf8')
+    .readFileSync(eventPath(ws, { home: harnessHome }), 'utf8')
     .trim()
     .split('\n')
     .map((l) => JSON.parse(l));
@@ -158,14 +160,15 @@ test('orient records only the learning ids that SURVIVED into the 2KB pack, neve
 
 test('orient without any knowledge store still works and reports no learnings', () => {
   const ws = tempDir('ol-empty-');
+  const emptyHarnessHome = tempDir('ol-ehh-');
   const res = spawnSync(
     process.execPath,
     [binPath, 'orient', '--query', 'anything at all', '--workspace', ws, '--copilot-home', tempDir('ol-eh-'), '--json'],
-    { encoding: 'utf8', env: { ...process.env, HARNESS_HOME: tempDir('ol-ehh-') } }
+    { encoding: 'utf8', env: { ...process.env, HARNESS_HOME: emptyHarnessHome } }
   );
   assert.equal(res.status, 0, res.stderr || res.stdout);
   const out = JSON.parse(res.stdout);
   assert.deepEqual(out.learnings, []);
-  const pack = fs.readFileSync(path.join(ws, '.harness', 'context-pack.md'), 'utf8');
+  const pack = fs.readFileSync(path.join(checkoutRuntimeDir(ws, { home: emptyHarnessHome }), 'context-pack.md'), 'utf8');
   assert.doesNotMatch(pack, /## Learnings/);
 });

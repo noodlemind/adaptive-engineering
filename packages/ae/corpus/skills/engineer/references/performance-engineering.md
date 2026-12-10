@@ -15,7 +15,7 @@ These are judgment criteria. A lexical match, an import, or an unfamiliar packag
 
 ## 1. Select the domain and exact sources
 
-Read performance context returned by `ae orient` or the prepared review packet. A conventional `.github/harness/performance.json` enables this context. Follow invalid-profile diagnostics; malformed configuration is not an absent profile. With no profile, apply the code principles and investigate the requested scope normally.
+Read performance context returned by `ae orient` or the prepared review packet. A conventional `.ae-project/performance.json` enables this context. Follow invalid-profile diagnostics; malformed configuration is not an absent profile. With no profile, apply the code principles and investigate the requested scope normally.
 
 Use `self` for this checkout or repository IDs resolved by the existing `domain_version: 2` configuration and current domain snapshot. Keep machine-local roots in that domain's bindings. Do not infer membership from a URL, matching project names, or an IDE inventory. A profile's `domain` and explicit `--domain` must agree.
 
@@ -74,13 +74,7 @@ JSON keys and collection IDs must be unique. Unknown fields and nonfinite number
 
 ## 3. Analyze both lenses
 
-```bash
-ae performance analyze --json
-ae performance analyze --domain catalogue --json
-ae performance analyze --file .github/harness/performance.json --dry-run --json
-```
-
-Analyze reads selected local files and produces a JSON report and a self-contained HTML report under `.harness/performance/<report-id>/`. Each artifact is bounded to 16 MiB; an oversized projection is refused before publication and requires a smaller source selection. It executes no product code and makes no network requests. Dry-run creates no report files. Open the returned HTML path for journey selection, linked architecture and implementation views, source and evidence details, goals, coverage, and unknowns.
+Inspect the selected local files statically across both lenses below, and measure any runtime claim through the existing named checks. Do not invent benchmark scores from static code reading.
 
 | Lens | Questions to judge | Evidence limits |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ import { tokenize } from '../tokenize.mjs';
 import { estimateTokens } from '../token-meter.mjs';
 import { extract as lexicalExtract, SOURCE_EXTENSIONS } from './lexical-extractor.mjs';
 import { writeFileContained } from '../fs-safe.mjs';
-import { codebaseMapWriteRel } from '../project-layout.mjs';
+import { codebaseMapWriteRel, ensureCheckoutRuntimeDir, WORKSPACE_MAP_REL } from '../project-layout.mjs';
 import { trackedSourceFiles, readSourceFile, inspectSourceFile, MAX_FILES_SCANNED } from './scan.mjs';
 import { readStructuralIndex } from './structural-index.mjs';
 import { importEdges } from './imports.mjs';
@@ -213,21 +213,22 @@ export function buildNeighborhood({ workspace, files = [], maxFiles = MAX_FILES_
  * when that file or docs/plans already exists; otherwise the map lives under
  * gitignored .harness/codebase-map.md.
  */
-export function writeCodebaseMap({ workspace, dryRun = false, maxTokens = 2500, local = false }) {
+export function writeCodebaseMap({ workspace, dryRun = false, maxTokens = 2500, local = false, home }) {
   // The map stays lexical-only (preferStructural: false): it must
   // be byte-identical across hosts for the same tree, and whether a given
   // host has built a structural index is host-local state that must never
   // leak into a committed artifact.
   const map = buildRepoMap({ workspace, query: '', maxTokens, title: 'Codebase Map', preferStructural: false });
   if (map.empty) return null;
-  const rel = local ? '.harness/codebase-map.md' : codebaseMapWriteRel(workspace);
+  const writeWorkspace = !local && codebaseMapWriteRel(workspace) === WORKSPACE_MAP_REL;
+  const rel = writeWorkspace ? WORKSPACE_MAP_REL : 'codebase-map.md';
   if (!dryRun) {
-    // Refuse to write through a symlinked `docs/` (or a pre-planted symlink
-    // at the target itself) — a naive mkdir+write would otherwise follow
-    // either straight out of the workspace. writeFileContained also writes
-    // atomically (tmp + rename), so a concurrent reader never observes a
-    // partial map.
-    const full = writeFileContained(workspace, rel, map.body + '\n');
+    const targetRoot = writeWorkspace ? workspace : ensureCheckoutRuntimeDir(workspace, { home, dryRun: false });
+    if (!targetRoot) return null;
+    // Refuse to write through a symlinked target ancestor — writeFileContained
+    // also writes atomically (tmp + rename), so a concurrent reader never
+    // observes a partial map.
+    const full = writeFileContained(targetRoot, rel, map.body + '\n');
     if (!full) return null;
   }
   return { path: rel.split(path.sep).join('/'), tokens: map.tokens, files: map.files.length };

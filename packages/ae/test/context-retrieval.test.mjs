@@ -8,7 +8,6 @@ import { runGet } from '../lib/get-cmd.mjs';
 import { lookupEntity } from '../lib/retrieval/lookup.mjs';
 import { runSearch } from '../lib/retrieval/search.mjs';
 import { createRetrievalResult, federate } from '../lib/retrieval/kernel.mjs';
-import { dispatchToolCall, renderToolResult } from '../lib/agent-loop.mjs';
 import { projectStoreDir } from '../lib/project-layout.mjs';
 import { repoId } from '../lib/knowledge/store.mjs';
 
@@ -88,39 +87,8 @@ test('legacy cursors also refuse a different source generation', () => {
   assert.throws(() => federate({ sources: source('new'), cursor: first.nextCursor }), error => error.code === 'E_CURSOR_STALE');
 });
 
-test('the read tool exposes the same source-bound context to the model', async (t) => {
-  const f = fixture(t);
-  const initial = f.get({ path: 'a.mjs' });
-  const outcome = await dispatchToolCall({ id: 'read-context', name: 'read', input: { path: `a.mjs@sha256:${initial.sha256}`, offset: 3, lines: 1, contextVersion: 2 } }, { workspace: f.workspace, copilotHome: f.copilotHome });
-  assert.equal(outcome.dispatched, true);
-  assert.equal(outcome.result.evidence.sha256, initial.sha256);
-  assert.equal(outcome.result.context.declaration.text, 'export function alpha() {');
-  assert.match(renderToolResult(outcome.result), /export function alpha/);
-});
-
-for (const contextVersion of [1, 2]) {
-  test(`agent search pages visit every match once with context version ${contextVersion}`, async (t) => {
-    const f = fixture(t);
-    for (let index = 0; index < 25; index++) f.write(`page-${index}.mjs`, 'export const paginationMarker = 1;\n');
-    initGit(f.workspace);
-    const expected = Array.from({ length: 25 }, (_, index) => `page-${index}.mjs`).sort();
-    const seen = [];
-    let cursor;
-    for (let page = 0; page < 10; page++) {
-      const outcome = await dispatchToolCall({ id: `search-${page}`, name: 'search', input: { query: 'paginationMarker', contextVersion, cursor, limit: 20 } }, { workspace: f.workspace, copilotHome: f.copilotHome });
-      assert.equal(outcome.dispatched, true, outcome.reason);
-      assert.equal(outcome.result.status, 'ok', JSON.stringify(outcome.result));
-      seen.push(...outcome.result.search.results.map(row => row.id));
-      cursor = outcome.result.search.nextCursor;
-      if (!cursor) break;
-    }
-    assert.equal(cursor, null);
-    assert.deepEqual(seen.sort(), expected);
-  });
-}
-
 for (const scope of ['product', 'global', 'product-user']) {
-  test(`knowledge references expand through path readers for ${scope} documents`, async (t) => {
+  test(`knowledge references expand through path readers for ${scope} documents`, (t) => {
     const f = fixture(t);
     f.write('lesson-id', 'A workspace file with the same name as the document ID.\n');
     const home = path.join(f.copilotHome, 'control');
@@ -137,15 +105,7 @@ for (const scope of ['product', 'global', 'product-user']) {
     assert.equal(typeof reference, 'string');
     const expanded = runGet({ workspace: f.workspace, copilotHome: f.copilotHome, home, flags: { path: reference, contextVersion: 2 } });
     assert.equal(expanded.excerpt, '# Reference lesson\n\nA scope-specific body.\n');
-    const read = () => dispatchToolCall({ id: 'knowledge-read', name: 'read', input: { path: reference, contextVersion: 2 } }, { workspace: f.workspace, copilotHome: f.copilotHome, harnessHome: home });
-    const outcome = await read();
-    assert.equal(outcome.dispatched, true, outcome.reason);
-    assert.equal(outcome.result.status, 'ok', JSON.stringify(outcome.result));
-    assert.equal(outcome.result.evidence.sha256, expanded.sha256);
-    assert.match(renderToolResult(outcome.result), /A scope-specific body/);
     fs.writeFileSync(document, '# Changed lesson\n');
     assert.throws(() => runGet({ workspace: f.workspace, copilotHome: f.copilotHome, home, flags: { path: reference } }), error => error.code === 'E_SOURCE_CHANGED');
-    const stale = await read();
-    assert.match(stale.reason, /source changed/);
   });
 }

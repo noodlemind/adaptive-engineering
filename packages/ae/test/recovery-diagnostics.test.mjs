@@ -98,7 +98,7 @@ for (const checkId of ['H2', 'H9']) {
     assert.ifError(repaired.error);
     assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr);
     const installation = JSON.parse(repaired.stdout);
-    assert.equal(installation.vscodeBridge, null);
+    assert.equal(installation.vscodeBridge, undefined);
     assert.equal(installation.intellij, null);
     assert.ok(fs.existsSync(path.join(f.copilot, 'knowledge', 'profile.md')));
     assert.ok(fs.existsSync(path.join(f.copilot, 'agents', 'engineer.agent.md')));

@@ -50,11 +50,11 @@ export function buildGrowthReport({
   now = () => new Date().toISOString(),
 } = {}) {
   const redactor = createRedactor();
-  const list = Array.isArray(events) ? events : loadReportEvents({ workspace });
-  const store = readStoreConfig(workspace, { home: home || copilotHome });
+  const list = Array.isArray(events) ? events : loadReportEvents({ workspace, home });
+  const store = readStoreConfig(workspace, { home });
   let promotion = [];
   try {
-    const status = consolidateStatus({ workspace, copilotHome, home: home || copilotHome, withRecheck: false });
+    const status = consolidateStatus({ workspace, copilotHome, home, withRecheck: false });
     promotion = (status.promotionCandidates || []).map((l) => ({
       id: l.id || l.fm?.id || l.path,
       ...(l.domain ? { domain: l.domain } : {}),

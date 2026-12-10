@@ -8,6 +8,7 @@ import { configureDiscovery, discoveryPolicy } from '../lib/capability-catalog.m
 import { decisionPolicyFromDiscovery, prepareDecision, recordDecision } from '../lib/decision-agent.mjs';
 import { installHarnessBin } from '../lib/install-harness-bin.mjs';
 import { writeLock } from '../lib/lock.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 function fixture(t) {
@@ -78,7 +79,7 @@ test('a configured Copilot hook admits only the selected installed acquisition w
 test('a custom hydrated post hook respects its own excluded skills without COPILOT_HOME', t => {
   const f = fixture(t);
   f.hook('record-successful-edit.mjs', { cwd: f.workspace, session_id: 'custom-session', tool_name: 'Read', tool_input: { file_path: f.source }, tool_response: { content: f.body, truncated: false }, success: true });
-  const session = path.join(f.workspace, '.harness/session.json');
+  const session = sessionPath(f.workspace, { home: f.home });
   const value = fs.existsSync(session) ? JSON.parse(fs.readFileSync(session, 'utf8')) : null;
   assert.equal(value?.activatedSkills?.['excluded-workflow'], undefined);
 });

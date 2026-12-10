@@ -24,7 +24,7 @@ For code changes, read `<copilot-home>/skills/engineer/references/performance-en
 | one-writer | When `orient --read` stored a non-empty file list, a product path must be one of those files. `mkdir` may create a parent of a listed file. |
 | parent-reads-the-diff | The implementer report is evidence. The Engineer reads the diff and writes the summary the person sees. |
 | verify-between-units | Run focused TDD checks between units; collect required review before authoritative `ae verify`. |
-| spec-before-code | Read in-repo specs and intents named by orient before implementing. A repo with none yet runs `ae prepare`, then a person edits the starter files. Ambiguity is `needs-info`, not a guess. If shipped behavior contradicts a locked spec, update that spec in the same PR or a stacked PR. |
+| spec-before-code | Read in-repo specs and intents named by orient before implementing. When none exist yet, optionally run `ae prepare` or lock intent directly from the request. Ambiguity is `needs-info`, not a guess. If shipped behavior contradicts a locked spec, update that spec in the same PR or a stacked PR. |
 | isolate-issue-work | Automatic issue work runs in a linked git worktree from `ae worktree`, not the current default-branch checkout. |
 
 ## smallest-change
@@ -105,7 +105,7 @@ Run focused tests through the failing-test, minimal-fix, cleanup TDD loop for ea
 
 ## spec-before-code
 
-Orient lists in-repo specs, ADRs, RFCs, intent files, and issue notes. A repository with none of those yet runs `ae prepare`, then a person supplies the missing intent in the starter files. Read those paths before implementing. Record them on plan `intent_sources`. Under content-v1, lock writes `{ path, sha256 }` for each source on that tip and later changed, missing, or unreadable selected bytes block current authority. Accept reviewed source changes with an explicit plan-intent amendment, then refresh the gate; relock does not silently accept new bytes. Legacy plans retain their paths-only guarantee until explicit migration. If a source is ambiguous, capture `needs-info` and missing questions through plan decisions. Do not invent the requirement. If shipped behavior contradicts a locked spec, update that spec in the same PR or a stacked PR. Do not rewrite the spec from the code in silence.
+Orient lists in-repo specs, ADRs, RFCs, intent files, and issue notes. When none exist yet, optionally run `ae prepare` to scaffold starter files or lock intent directly from the request. Read those paths before implementing. Record them on plan `intent_sources`. Under content-v1, lock writes `{ path, sha256 }` for each source on that tip and later changed, missing, or unreadable selected bytes block current authority. Accept reviewed source changes with an explicit plan-intent amendment, then refresh the gate; relock does not silently accept new bytes. Legacy plans retain their paths-only guarantee until explicit migration. If a source is ambiguous, capture `needs-info` and missing questions through plan decisions. Do not invent the requirement. If shipped behavior contradicts a locked spec, update that spec in the same PR or a stacked PR. Do not rewrite the spec from the code in silence.
 
 ## isolate-issue-work
 

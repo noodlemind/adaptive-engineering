@@ -6,6 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { CONFIG_KEYS, CONFIG_SCHEMA, coerceValue, resolveConfig, setConfigValue } from '../lib/config.mjs';
+import { configResultOf } from '../lib/config-cmd.mjs';
+import { inspectResultOf } from '../lib/inspect-cmd.mjs';
 import { EXIT } from '../lib/style.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,8 +23,8 @@ function scopes() {
 }
 
 function writeProjectConfig({ workspace }, body) {
-  fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, '.github', 'harness', 'config.yaml'), body);
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(workspace, '.ae-project', 'config.yaml'), body);
 }
 
 function run(argv, { workspace, copilotHome }) {
@@ -278,4 +280,23 @@ test('a list is normalized whether one scope or two contributed it', () => {
   const s = scopes();
   setConfigValue({ scope: 'user', key: 'exec.allow_env', value: 'A,A', ...s });
   assert.deepEqual(resolveConfig(s).values['exec.allow_env'], ['A']);
+});
+
+test('config and inspect positionals are not swallowed by boolean or value flags', async () => {
+  const s = scopes();
+  const shown = await configResultOf(['--json', 'show', '--workspace', s.workspace, '--copilot-home', s.copilotHome], {});
+  assert.equal(shown.verb, 'show');
+
+  const got = await configResultOf(['--json', 'get', 'exec.network', '--workspace', s.workspace, '--copilot-home', s.copilotHome], {});
+  assert.equal(got.verb, 'get');
+  assert.equal(got.key, 'exec.network');
+
+  const updated = await configResultOf(['--json', 'set', 'exec.timeout_seconds', '30', '--workspace', s.workspace, '--copilot-home', s.copilotHome], {});
+  assert.equal(updated.verb, 'set');
+  assert.equal(updated.key, 'exec.timeout_seconds');
+  assert.equal(updated.value, 30);
+
+  const inspected = await inspectResultOf(['--workspace', s.workspace, '--copilot-home', s.copilotHome, 'permissions'], {});
+  assert.equal(inspected.verb, 'permissions');
+  assert.equal(inspected.workspace, s.workspace);
 });

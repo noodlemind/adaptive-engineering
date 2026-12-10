@@ -6,11 +6,13 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { binPath, runHarness } from './helpers/cli.mjs';
-import { initGit, recordSuccessfulEdit, writeChecks, writeVersionedPlan, writeNoLearningDecision } from './helpers/cli-fixtures.mjs';
+import { sessionPath as aeSessionPath } from '../lib/session.mjs';
+import { initGit, writeChecks, writeVersionedPlan, writeNoLearningDecision } from './helpers/cli-fixtures.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(packageRoot, '../..');
 const editHook = path.join(repoRoot, 'packages', 'ae', 'corpus', 'hooks', 'require-plan-gate.mjs');
+const recordHook = path.join(repoRoot, 'packages', 'ae', 'corpus', 'hooks', 'record-successful-edit.mjs');
 const stopHook = path.join(repoRoot, 'packages', 'ae', 'corpus', 'hooks', 'require-verification.mjs');
 
 function normalizedDiff(text) {
@@ -73,6 +75,15 @@ function stop(c) {
   });
 }
 
+function recordEdit(c, file) {
+  return jsonLine(spawnSync(process.execPath, [recordHook], {
+    cwd: c.ws,
+    input: JSON.stringify({ workspace: c.ws, tool_input: { file_path: file } }),
+    encoding: 'utf8',
+    env: hookEnv(c),
+  }));
+}
+
 function jsonLine(result) {
   assert.equal(result.status, 0, result.stderr + result.stdout);
   const line = result.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1);
@@ -80,7 +91,7 @@ function jsonLine(result) {
 }
 
 function sessionOf(c) {
-  return JSON.parse(fs.readFileSync(path.join(c.ws, '.harness', 'session.json'), 'utf8'));
+  return JSON.parse(fs.readFileSync(aeSessionPath(c.ws, { home: c.harnessHome }), 'utf8'));
 }
 
 test('verify stores the normalized diff and the next unchanged edit is unchanged-retry', () => {
@@ -92,7 +103,7 @@ test('verify stores the normalized diff and the next unchanged edit is unchanged
   assert.equal(first.continue, true);
   assert.equal(Object.hasOwn(sessionOf(c), 'diffFingerprint'), false);
 
-  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' });
+  recordEdit(c, 'src/example.js');
   const verified = harness(c, ['verify', '--plan', c.plan, '--base', 'HEAD']);
   assert.equal(verified.status, 0, verified.stderr + verified.stdout);
   assert.equal(JSON.parse(verified.stdout).outcome, 'passed');
@@ -130,7 +141,7 @@ test('an edit that supplies different bytes is allowed after verify', () => {
   const c = ctx();
   const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
   assert.equal(gate.status, 0, gate.stderr + gate.stdout);
-  recordSuccessfulEdit(c.ws, { file_path: 'src/example.js' });
+  recordEdit(c, 'src/example.js');
   const verified = harness(c, ['verify', '--plan', c.plan, '--base', 'HEAD']);
   assert.equal(verified.status, 0, verified.stderr + verified.stdout);
   const blocked = jsonLine(edit(c, 'src/example.js'));
@@ -158,10 +169,10 @@ test('the edit hook denies when the current diff cannot be read', () => {
   const c = ctx();
   const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
   assert.equal(gate.status, 0, gate.stderr + gate.stdout);
-  const sessionPath = path.join(c.ws, '.harness', 'session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const sp = aeSessionPath(c.ws, { home: c.harnessHome });
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   session.diffFingerprint = 'diff --git a/src/example.js\n';
-  fs.writeFileSync(sessionPath, JSON.stringify(session));
+  fs.writeFileSync(sp, JSON.stringify(session));
   const unavailableGitEnv = hookEnv(c);
   for (const key of Object.keys(unavailableGitEnv)) {
     if (key.toUpperCase() === 'PATH') delete unavailableGitEnv[key];

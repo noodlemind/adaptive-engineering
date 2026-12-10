@@ -102,3 +102,22 @@ test('hydrated SubagentStop observer resolves installed authority and records do
   assert.equal(JSON.parse(result.stdout).observed, true);
   assert.equal(recordDecision({ ...f, input: { schema: 1, requestId: f.packet.requestId } }).authorized, true);
 });
+
+test('decision hooks reject stdin payloads exceeding 2 MiB cleanly before buffering unbounded data', t => {
+  const f = fixture(t);
+  const hydrated = path.join(f.copilotHome, 'hooks');
+  fs.cpSync(path.join(packageRoot, 'corpus/hooks'), hydrated, { recursive: true });
+  const bin = path.join(packageRoot, 'bin/ae.mjs');
+  const env = { ...process.env, AE_HOME: f.home, HARNESS_HOME: f.home, AE_BIN: bin, HARNESS_BIN: bin, COPILOT_HOME: f.copilotHome };
+  const oversized = `{"session_id":"session-copilot","pad":"${'x'.repeat(2 * 1024 * 1024 + 64)}"}`;
+
+  const guardRes = spawnSync(process.execPath, [path.join(hydrated, 'guard-decision.mjs')], { cwd: f.workspace, env, input: oversized, encoding: 'utf8', timeout: 10000 });
+  assert.equal(guardRes.status, 0, guardRes.stderr);
+  assert.equal(JSON.parse(guardRes.stdout).permissionDecision, 'deny');
+  assert.match(JSON.parse(guardRes.stdout).permissionDecisionReason, /exceeds its bound/i);
+
+  const observeRes = spawnSync(process.execPath, [path.join(hydrated, 'observe-decision.mjs')], { cwd: f.workspace, env, input: oversized, encoding: 'utf8', timeout: 10000 });
+  assert.equal(observeRes.status, 0, observeRes.stderr);
+  assert.equal(JSON.parse(observeRes.stdout).observed, false);
+  assert.match(JSON.parse(observeRes.stdout).reason, /exceeds its bound/i);
+});

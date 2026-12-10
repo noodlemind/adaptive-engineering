@@ -135,7 +135,7 @@ export function seedPaymentProject(fx) {
   writeFile(fx.workspace, 'src/payment.mjs', 'export function capturePayment() { throw new Error("Payment capture not implemented"); }\n');
   writeFile(fx.workspace, 'test/payment.test.mjs', PAYMENT_TEST);
   writeFile(fx.workspace, 'docs/specs/retry.md', '# Payment delivery retries\n\nThe same payment delivery can arrive more than once. Within an order, a repeated request must return its original receipt and leave exactly one ledger entry. A request identity reused with another amount must reject without mutation. Separate orders can use the same request identity independently. Keep integer minor currency units and existing invalid-order/input protections.\n');
-  writeFile(fx.workspace, '.github/harness/checks.yaml', `version: 1\nchecks:\n  payment-behavior:\n    command: ${JSON.stringify([process.execPath, '--test', 'test/payment.test.mjs'])}\n`);
+  writeFile(fx.workspace, '.ae-project/checks.yaml', `version: 1\nchecks:\n  payment-behavior:\n    command: ${JSON.stringify([process.execPath, '--test', 'test/payment.test.mjs'])}\n`);
   fx.plan = 'docs/plans/2026-11-06-payment-retries.md';
   writeFile(fx.workspace, fx.plan, `---
 plan_schema: 1

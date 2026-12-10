@@ -10,121 +10,13 @@ import { initGit, writeVersionedPlan, writeChecks } from './helpers/cli-fixtures
 import { approveProject } from '../lib/trust.mjs';
 import { planDigest } from '../lib/evidence.mjs';
 import { reviewHash } from '../lib/review-preparation.mjs';
-import { resolvePlanUpdateFile, convertFullPlan } from '../lib/plan-update.mjs';
-import { readPlanConversionGuard, planConversionPublished, planConversionPending, conversionPointerRel, projectStoreDir } from '../lib/project-layout.mjs';
+import { resolvePlanUpdateFile } from '../lib/plan-update.mjs';
+import { readPlanConversionGuard, planConversionPublished, planConversionPending, conversionPointerRel, projectStoreDir, checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { loadPlan, reloadPlan } from '../lib/plan-parse.mjs';
-import { experimentFixture as conversionFixture, experimentContract } from './helpers/experiment-command-fixtures.mjs';
+import { sessionPath as aeSessionPath } from '../lib/session.mjs';
 
 const bin = path.resolve(import.meta.dirname, '../bin/ae.mjs');
 const hash = value => createHash('sha256').update(value).digest('hex');
-
-test('registered sibling checkouts retain shared legacy in-repo conversion guards without owning sibling mutations', t => {
-  const f = conversionFixture(t, { linked: false });
-  const replaceMetadata = (file, bytes) => {
-    assert.ok(fs.lstatSync(file).isFile());
-    const fd = fs.openSync(file, 'r+');
-    try {
-      assert.ok(fs.fstatSync(fd).isFile());
-      fs.writeFileSync(fd, bytes);
-      fs.ftruncateSync(fd, Buffer.byteLength(bytes));
-    } finally { fs.closeSync(fd); }
-  };
-  f.git(f.primary, 'remote', 'add', 'origin', 'https://example.test/team/shared-plans.git');
-  const created = f.create({ experiment: undefined, status: 'open' });
-  const old = path.join(f.primary, 'docs/plans', path.basename(created.path));
-  fs.mkdirSync(path.dirname(old), { recursive: true });
-  fs.renameSync(created.path, old);
-  const ordinary = f.create({ experiment: undefined, status: 'open', slug: 'unrelated-ordinary' });
-  const sibling = path.join(f.root, 'registered-sibling');
-  f.git(f.primary, 'worktree', 'add', '--detach', sibling, 'HEAD');
-  assert.equal(projectStoreDir(f.primary, { home: f.home }), projectStoreDir(sibling, { home: f.home }));
-  const input = { version: 1, id: 'linked-legacy-conversion', action: 'convert', expect: hash(fs.readFileSync(old)), rationale: 'Accept the finite JSON obligations.', authority: { scope: 'experiment-intent', basis: 'Explicit accepted conversion fixture.' }, changes: { experiment: experimentContract() } };
-  const unlink = fs.unlinkSync;
-  t.mock.method(fs, 'unlinkSync', file => { if (path.resolve(String(file)) === old) throw new Error('owned retirement interruption'); return unlink(file); });
-  assert.throws(() => convertFullPlan({ workspace: f.primary, home: f.home, planPath: old, input }), /owned retirement interruption/);
-  t.mock.restoreAll();
-  const actual = { primaryGuard: readPlanConversionGuard(f.primary, old, { home: f.home }).state,
-    siblingGuard: readPlanConversionGuard(sibling, old, { home: f.home }).state,
-    primaryReadable: Boolean(loadPlan(f.primary, ordinary.path, { home: f.home })), siblingReadable: Boolean(loadPlan(sibling, ordinary.path, { home: f.home })) };
-  t.diagnostic(JSON.stringify(actual));
-  assert.deepEqual(actual, { primaryGuard: 'pending', siblingGuard: 'pending', primaryReadable: true, siblingReadable: true });
-  const root = projectStoreDir(f.primary, { home: f.home }), pointerFile = path.join(root, conversionPointerRel(old));
-  const pointer = JSON.parse(fs.readFileSync(pointerFile)), journal = path.join(root, pointer.record);
-  const saved = [fs.readFileSync(old), fs.readFileSync(pointerFile), fs.readFileSync(journal)];
-  assert.throws(() => convertFullPlan({ workspace: sibling, home: f.home, planPath: old, input }), /outside.*safe.*store/);
-  assert.deepEqual([fs.readFileSync(old), fs.readFileSync(pointerFile), fs.readFileSync(journal)], saved);
-  const hidden = path.join(f.root, '.hidden');
-  f.git(f.primary, 'worktree', 'add', '--detach', hidden, 'HEAD');
-  const hiddenGitDir = f.git(hidden, 'rev-parse', '--absolute-git-dir').trim();
-  const dottedGitDir = path.join(path.dirname(hiddenGitDir), '.hidden');
-  if (hiddenGitDir !== dottedGitDir) {
-    fs.renameSync(hiddenGitDir, dottedGitDir);
-    replaceMetadata(path.join(hidden, '.git'), `gitdir: ${dottedGitDir}\n`);
-  }
-  assert.equal(readPlanConversionGuard(hidden, old, { home: f.home }).state, 'pending');
-  assert.ok(loadPlan(hidden, ordinary.path, { home: f.home }));
-  const clone = path.join(f.root, 'same-origin-clone');
-  f.git(f.primary, 'clone', '--quiet', f.primary, clone);
-  f.git(clone, 'remote', 'set-url', 'origin', 'https://example.test/team/shared-plans.git');
-  assert.equal(projectStoreDir(clone, { home: f.home }), root);
-  assert.equal(readPlanConversionGuard(clone, old, { home: f.home }).state, 'invalid');
-  const copied = path.join(f.root, 'unregistered-copy');
-  fs.cpSync(sibling, copied, { recursive: true });
-  assert.equal(readPlanConversionGuard(copied, old, { home: f.home }).state, 'invalid');
-  if (sibling.startsWith('/private/var/')) {
-    const callerAlias = sibling.slice('/private'.length);
-    assert.equal(readPlanConversionGuard(callerAlias, old, { home: f.home }).state, 'pending');
-    assert.ok(loadPlan(callerAlias, ordinary.path, { home: f.home }));
-  }
-  const customParent = path.join(f.root, 'custom-parent');
-  fs.symlinkSync(f.root, customParent, process.platform === 'win32' ? 'junction' : 'dir');
-  const gitDir = f.git(sibling, 'rev-parse', '--absolute-git-dir').trim();
-  const backlink = path.join(gitDir, 'gitdir'), backlinkBytes = fs.readFileSync(backlink);
-  try {
-    replaceMetadata(backlink, `${path.join(customParent, 'registered-sibling', '.git')}\n`);
-    assert.equal(readPlanConversionGuard(sibling, old, { home: f.home }).state, 'invalid');
-    assert.equal(loadPlan(sibling, ordinary.path, { home: f.home }), null);
-    assert.deepEqual([fs.readFileSync(old), fs.readFileSync(pointerFile), fs.readFileSync(journal)], saved);
-  } finally { replaceMetadata(backlink, backlinkBytes); }
-  assert.deepEqual(fs.readFileSync(backlink), backlinkBytes);
-  assert.deepEqual([fs.readFileSync(old), fs.readFileSync(pointerFile), fs.readFileSync(journal)], saved);
-});
-
-for (const pending of [true, false]) test(`retired conversion case aliases reuse the ${pending ? 'pending' : 'completed'} canonical operation identity`, t => {
-  const f = conversionFixture(t, { linked: false });
-  const created = f.create({ experiment: undefined, status: 'open' }), old = created.path;
-  const alias = path.join(path.dirname(old), path.basename(old).replace('bounded', 'BOUNDED'));
-  assert.notEqual(alias, old);
-  const input = { version: 1, id: 'case-replay-conversion', action: 'convert', expect: hash(fs.readFileSync(old)), rationale: 'Accept the finite JSON obligations.', authority: { scope: 'experiment-intent', basis: 'Explicit accepted conversion fixture.' }, changes: { experiment: experimentContract() } };
-  if (pending) {
-    const unlink = fs.unlinkSync;
-    t.mock.method(fs, 'unlinkSync', file => { const result = unlink(file); if (path.resolve(String(file)) === old) throw new Error('owned post-retirement interruption'); return result; });
-    assert.throws(() => convertFullPlan({ workspace: f.primary, home: f.home, planPath: old, input }), /owned post-retirement interruption/);
-    t.mock.restoreAll();
-  } else convertFullPlan({ workspace: f.primary, home: f.home, planPath: old, input });
-  assert.equal(fs.existsSync(old), false);
-  const root = projectStoreDir(f.primary, { home: f.home }), pointerFile = path.join(root, conversionPointerRel(old));
-  const pointerBytes = fs.readFileSync(pointerFile), pointer = JSON.parse(pointerBytes), journalFile = path.join(root, pointer.record);
-  const before = JSON.parse(fs.readFileSync(journalFile)), files = fs.readdirSync(path.dirname(journalFile)).sort();
-  const relative = path.relative;
-  t.mock.method(path, 'relative', (from, to) => relative(from === alias ? old : from, to === alias ? old : to));
-  assert.equal(readPlanConversionGuard(f.primary, alias, { home: f.home }).legacy, false);
-  const replay = convertFullPlan({ workspace: f.primary, home: f.home, planPath: alias, input });
-  assert.equal(replay.replayed, true);
-  assert.equal(replay.path, old.replace(/\.md$/, '.hplan'));
-  assert.equal(replay.previousPath, old);
-  assert.deepEqual(fs.readFileSync(pointerFile), pointerBytes);
-  const after = JSON.parse(fs.readFileSync(journalFile));
-  assert.equal(after.state, 'completed');
-  assert.deepEqual(after.value, before.value);
-  assert.equal(after.id, before.id);
-  assert.deepEqual(fs.readdirSync(path.dirname(journalFile)).sort(), files);
-  assert.equal(loadPlan(f.primary, replay.path, { home: f.home }).fm.plan_id, before.value.planId);
-  assert.throws(() => convertFullPlan({ workspace: f.primary, home: f.home, planPath: alias, input: { ...input, rationale: 'Different authored payload.' } }), /reserved|different|corrupt/);
-  assert.throws(() => convertFullPlan({ workspace: f.primary, home: f.home, planPath: alias, input: { ...input, id: 'another-conversion-operation' } }), /reserved|different|corrupt/);
-  assert.deepEqual(fs.readFileSync(pointerFile), pointerBytes);
-  assert.deepEqual(JSON.parse(fs.readFileSync(journalFile)), after);
-});
 
 test('managed mutator and legacy in-repo reader share native physical plan identity', t => {
   const f = fixture(t), realpath = fs.realpathSync, native = realpath.native;
@@ -172,8 +64,6 @@ for (const retired of [false, true]) test(`legacy alias conversion guard survive
   assert.equal(planConversionPublished(f.ws, f.old, { home: f.home }), true);
   assert.equal(planConversionPending(f.ws, f.old.replace(/\.md$/, '.hplan'), { home: f.home }), true);
   assert.equal(loadPlan(f.ws, f.old, { home: f.home }), null);
-  assert.throws(() => convertFullPlan({ workspace: f.ws, home: f.home, planPath: f.old, input: f.input }), /legacy|repair.*authority/);
-  assert.equal(fs.existsSync(path.join(f.root, conversionPointerRel(f.old))), false);
   assert.deepEqual([fs.readFileSync(f.pointer), fs.readFileSync(f.journal)], saved);
 });
 
@@ -194,7 +84,6 @@ for (const state of ['pending', 'completed']) test(`a retired short-basename ${s
     assert.equal(readPlanConversionGuard(f.ws, query, { home: f.home }).state, 'invalid');
     assert.equal(planConversionPublished(f.ws, query, { home: f.home }), true);
     assert.equal(planConversionPending(f.ws, query.replace(/\.md$/, '.hplan'), { home: f.home }), true);
-    assert.throws(() => convertFullPlan({ workspace: f.ws, home: f.home, planPath: query, input: f.input }), /legacy|corrupt|repair.*authority/);
   }
   assert.deepEqual([fs.readFileSync(pointer), fs.readFileSync(f.journal)], saved);
 });
@@ -228,7 +117,6 @@ for (const problem of ['missing-journal', 'corrupt-journal', 'unreadable-journal
   assert.equal(readPlanConversionGuard(f.ws, f.old, { home: f.home }).state, 'invalid');
   assert.equal(planConversionPublished(f.ws, f.old, { home: f.home }), true);
   assert.equal(planConversionPending(f.ws, f.old.replace(/\.md$/, '.hplan'), { home: f.home }), true);
-  assert.throws(() => convertFullPlan({ workspace: f.ws, home: f.home, planPath: f.old, input: f.input }), /legacy|corrupt|repair.*authority/);
   assert.deepEqual(fs.readdirSync(f.dir).map(name => [name, fs.lstatSync(path.join(f.dir, name)).isFile() ? fs.readFileSync(path.join(f.dir, name)) : null]), before);
 });
 
@@ -243,7 +131,6 @@ test('a canonical reservation cannot hide a later legacy guard with no journal',
   });
   const before = fs.readFileSync(expected);
   assert.equal(readPlanConversionGuard(f.ws, f.old, { home: f.home }).state, 'invalid');
-  assert.throws(() => convertFullPlan({ workspace: f.ws, home: f.home, planPath: f.old, input: f.input }), /legacy|corrupt|repair.*authority/);
   assert.deepEqual(fs.readFileSync(expected), before);
 });
 
@@ -421,14 +308,14 @@ test('start owns readiness, state and gate, with replay and interrupted gate rec
   const first = f.op(input);
   assert.equal(first.status, 0, first.stderr + first.stdout);
   assert.equal(YAML.parse(f.text().split('---')[1]).status, 'in-progress');
-  const sessionFile = path.join(f.ws, '.harness/session.json');
+  const sessionFile = aeSessionPath(f.ws, { home: f.home });
   const session = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
   assert.equal(session.gateStatus, 'pass');
   assert.equal(session.gatedPlan, f.plan);
   const after = f.text();
   assert.equal(f.op(input).value.operation, first.value.operation);
   assert.equal(f.text(), after);
-  const receiptFile = path.join(f.ws, first.value.operationPath);
+  const receiptFile = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), first.value.operationPath);
   const receipt = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
   fs.writeFileSync(receiptFile, JSON.stringify({ ...receipt, state: 'pending' }));
   fs.rmSync(sessionFile);
@@ -453,7 +340,7 @@ test('stale decisions and reused operation identity cannot overwrite accepted wo
 for (const content of ['{"version":1,', 'null', 'false', '0']) test(`a corrupt structured operation journal cannot be overwritten (${content})`, t => {
   const f = fixture(t), before = f.text();
   const input = f.decision('finding', { finding: { id: 'observed-1', text: 'Inspect the boundary.' } });
-  const journal = path.join(f.ws, '.harness/operations/plans', `${reviewHash({ plan: f.plan, operation: input.id })}.json`);
+  const journal = path.join(checkoutRuntimeDir(f.ws, { home: f.home }), 'operations/plans', `${reviewHash({ plan: f.plan, operation: input.id })}.json`);
   fs.mkdirSync(path.dirname(journal), { recursive: true });
   fs.writeFileSync(journal, content);
   const result = f.op(input);
@@ -471,7 +358,7 @@ test('blocked start returns prerequisites without publishing a transition or pas
   assert.equal(result.value.status, 'blocked');
   assert.ok(result.value.missing.length > 0);
   assert.equal(f.text(), before);
-  assert.equal(fs.existsSync(path.join(f.ws, '.harness/session.json')), false);
+  assert.equal(fs.existsSync(aeSessionPath(f.ws, { home: f.home })), false);
 });
 
 for (const format of ['full', 'short']) test(`new ${format} plans block selected source drift until a scoped amendment`, t => {
@@ -492,6 +379,7 @@ for (const format of ['full', 'short']) test(`new ${format} plans block selected
   assert.equal(digest.digest, null);
   const input = { version: 1, id: 'spec-amendment', action: 'amend', expect: hash(before), rationale: 'The accepted spec now requires a stable API.', authority: { scope: 'plan-intent', basis: 'user-request' }, intentSources: [{ path: f.source, oldHash: binding.sha256, newHash: hash(fs.readFileSync(path.join(f.ws, f.source))) }] };
   const file = path.join(f.ws, '.harness/amend.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(input));
   const amended = f.cli('plan-update', '--plan', plan, '--file', file);
   assert.equal(amended.status, 0, amended.stderr + amended.stdout);
@@ -588,7 +476,7 @@ test('capture can create an unlocked structured full draft without invented chec
   const f = fixture(t), file = path.join(f.ws, '.harness/capture.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ version: 1, format: 'full', slug: 'capture-only', goal: 'Investigate the reproducible failure.', acceptance: ['The reproduced failure is recorded.'], status: 'open' }));
-  fs.rmSync(path.join(f.ws, '.github/harness/checks.yaml'));
+  fs.rmSync(path.join(f.ws, '.ae-project/checks.yaml'));
   const created = f.cli('plan-new', '--file', file);
   assert.equal(created.status, 0, created.stderr);
   const value = JSON.parse(created.stdout), fm = YAML.parse(fs.readFileSync(value.path, 'utf8').split('---')[1]);
@@ -739,8 +627,8 @@ test('dry-run start publishes no plan, receipt, or gate transition', t => {
   const result = f.cli('plan-update', '--plan', f.plan, '--file', file, '--dry-run');
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.equal(f.text(), before);
-  assert.equal(fs.existsSync(path.join(f.ws, '.harness/session.json')), false);
-  assert.equal(fs.existsSync(path.join(f.ws, JSON.parse(result.stdout).operationPath)), false);
+  assert.equal(fs.existsSync(aeSessionPath(f.ws, { home: f.home })), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(f.ws, { home: f.home }), JSON.parse(result.stdout).operationPath)), false);
 });
 
 test('gap fulfillment binds current evidence and stale evidence blocks readiness', t => {
@@ -871,23 +759,24 @@ test('skillsUsed amendments require an actual complete read in the current sessi
   const source = path.resolve(import.meta.dirname, '../corpus/skills/caffeinated/SKILL.md');
   const input = () => f.decision('amend', { rationale: 'Record the internal procedure actually loaded.', changes: { skillsUsed: ['caffeinated'] } });
   assert.equal(f.op(input()).status, 2);
-  const sessionPath = path.join(f.ws, '.harness/session.json');
-  const session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const sessionFile = aeSessionPath(f.ws, { home: f.home });
+  const session = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
   const loaded = fs.readFileSync(source, 'utf8');
   assert.match(loaded, /todo sync/);
-  const hookRead = metadata => spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../corpus/hooks/record-successful-edit.mjs')], { cwd: f.ws, encoding: 'utf8', input: JSON.stringify({ workspace: f.ws, cwd: f.ws, session_id: session.sessionId, tool_name: 'read_file', tool_input: { filePath: source, startLine: 1, endLine: 1 }, success: true, ...metadata }) });
+  const hookEnv = { ...process.env, AE_HOME: f.home, HARNESS_HOME: f.home };
+  const hookRead = metadata => spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../corpus/hooks/record-successful-edit.mjs')], { cwd: f.ws, env: hookEnv, encoding: 'utf8', input: JSON.stringify({ workspace: f.ws, cwd: f.ws, session_id: session.sessionId, tool_name: 'read_file', tool_input: { filePath: source, startLine: 1, endLine: 1 }, success: true, ...metadata }) });
   assert.equal(hookRead({ tool_response: { content: loaded.split('\n')[0] } }).status, 0);
   assert.equal(f.op({ ...input(), id: 'partial-skill-read' }).status, 2, 'unproven complete native read cannot establish provenance');
   const recorded = hookRead({ tool_input: { filePath: source }, tool_response: { truncated: false } });
   assert.equal(recorded.status, 0, recorded.stderr);
-  const actual = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  const actual = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
   assert.equal(actual.activatedSkills.caffeinated.sessionId, session.sessionId);
   const amended = f.op({ ...input(), id: 'actual-skill-read' });
   assert.equal(amended.status, 0, amended.stdout + amended.stderr);
   assert.ok(YAML.parse(f.text().split('---')[1]).skills_used.includes('caffeinated'));
-  const control = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../corpus/hooks/require-plan-gate.mjs')], { cwd: f.ws, encoding: 'utf8', input: JSON.stringify({ workspace: f.ws, session_id: 'another-session', tool_name: 'Bash', tool_input: { command: 'ae plan-update --plan ' + f.plan + ' --file .harness/operation.json' } }) });
+  const control = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../corpus/hooks/require-plan-gate.mjs')], { cwd: f.ws, env: hookEnv, encoding: 'utf8', input: JSON.stringify({ workspace: f.ws, session_id: 'another-session', tool_name: 'Bash', tool_input: { command: 'ae plan-update --plan ' + f.plan + ' --file .harness/operation.json' } }) });
   assert.equal(control.status, 0, control.stderr);
-  assert.equal(JSON.parse(fs.readFileSync(sessionPath)).sessionId, 'another-session');
+  assert.equal(JSON.parse(fs.readFileSync(sessionFile)).sessionId, 'another-session');
   const stale = f.op({ ...input(), id: 'stale-skill-read' });
   assert.equal(stale.status, 2);
 });

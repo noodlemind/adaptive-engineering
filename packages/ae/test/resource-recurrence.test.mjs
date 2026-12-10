@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { recordHash } from '../lib/review.mjs';
-import { solutionsWriteTarget } from '../lib/project-layout.mjs';
+import { solutionsWriteTarget, checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { verifiedEpisodeRecurrence, retainVerifiedPublication } from '../lib/resource-recurrence.mjs';
 import { resourceCandidates, proposeResource } from '../lib/resource-candidates.mjs';
 import { adaptationContext } from '../lib/adaptive-context.mjs';
@@ -19,11 +19,12 @@ function fixture(t) {
   fs.mkdirSync(workspace); fs.mkdirSync(copilotHome);
   const options = { workspace, home, copilotHome };
   const put = (root, rel, value) => { const file = path.join(root, rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value)); return file; };
+  const rt = checkoutRuntimeDir(workspace, { home });
   const lesson = (task, patch = {}) => {
     const plan = `/external/plans/${task}.md`, binding = { planDigest: digest(task) }, checks = [{ id: 'behavior', status: 'passed', proof: 'behavior' }, { id: 'criteria-evidence', status: 'passed' }];
-    const evidence = { version: 5, plan, binding, outcome: 'passed', checks, evidencePath: `.harness/evidence/${task}.json` };
-    put(workspace, `.harness/evidence/history/${digest(JSON.stringify(evidence))}.json`, evidence);
-    put(workspace, evidence.evidencePath, evidence);
+    const evidence = { version: 5, plan, binding, outcome: 'passed', checks, evidencePath: `evidence/${task}.json` };
+    put(rt, `evidence/history/${digest(JSON.stringify(evidence))}.json`, evidence);
+    put(rt, evidence.evidencePath, evidence);
     const verificationIdentity = recordHash({ version: evidence.version, plan, binding, outcome: 'passed', checks: checks.map(x => ({ id: x.id, status: x.status, proof: x.proof || null })), review: null });
     const proof = { version: 1, plan, binding, verificationIdentity, evidencePath: evidence.evidencePath, review: null };
     const target = solutionsWriteTarget(workspace, { home }), relative = `${target.dirRel}/java/${task}.md`;
@@ -33,7 +34,7 @@ function fixture(t) {
     const decision = { operation: `lesson-${task}`, decision: 'publish', rationale: 'Useful repeated procedure.', scope: 'private' };
     const destination = { base: target.base, dirRel: target.dirRel };
     const record = { version: 1, state: 'done', operation: recordHash(decision.operation), decision, destination, proof, digest: recordHash({ decision, proof: verificationIdentity, destination }), result: { pass: true, indexed: true, publicationVersion: 1, path: relative, publishedPath: episodeFile, publishedHash: recordHash(doc) } };
-    const receiptPath = put(workspace, `.harness/learning/${record.operation}.json`, record);
+    const receiptPath = put(rt, `learning/${record.operation}.json`, record);
     return { episodeFile, receiptPath, record, resource, plan };
   };
   return { ...options, options, put, lesson };
@@ -66,7 +67,7 @@ test('replaying the same task is not another distinct use and changed resource v
   const f = fixture(t); const one = f.lesson('one');
   const duplicate = { ...one.record, operation: recordHash('replay'), decision: { ...one.record.decision, operation: 'replay' } };
   duplicate.digest = recordHash({ decision: duplicate.decision, proof: duplicate.proof.verificationIdentity, destination: duplicate.destination });
-  f.put(f.workspace, `.harness/learning/${duplicate.operation}.json`, duplicate);
+  f.put(checkoutRuntimeDir(f.workspace, { home: f.home }), `learning/${duplicate.operation}.json`, duplicate);
   assert.equal(verifiedEpisodeRecurrence(f.options).claimRecurrence.length, 0);
   const two = f.lesson('two');
   const updated = fs.readFileSync(two.episodeFile, 'utf8').replace(digest('source'), digest('new-source'));
@@ -99,7 +100,7 @@ test('retained private proof remains usable after the original worktree runtime 
   const f = fixture(t); const one = f.lesson('one'), two = f.lesson('two');
   assert.equal(retainVerifiedPublication({ ...f.options, record: one.record }).retained, true);
   assert.equal(retainVerifiedPublication({ ...f.options, record: two.record }).retained, true);
-  fs.rmSync(path.join(f.workspace, '.harness'), { recursive: true });
+  fs.rmSync(checkoutRuntimeDir(f.workspace, { home: f.home }), { recursive: true });
   const found = verifiedEpisodeRecurrence(f.options);
   assert.equal(found.claimRecurrence.length, 1); assert.equal(found.resourceUseRecurrence[0].count, 2);
   assert.ok(found.resourceUseRecurrence[0].evidence.every(ref => ref.source === 'user'));
@@ -110,7 +111,7 @@ test('orientation reports omitted oversized recurrence evidence as partial inste
   for (const revision of ['one', 'two']) {
     const findings = Array.from({ length: 5 }, (_, index) => ({ id: `claim-${index}`, file: `src/feature-${index}.js`, title: `Recurring transaction defect ${index}: ${'detail '.repeat(2500)}` }));
     const value = { version: 2, scope: { revision }, findings, residual_risks: [] }, id = reviewHash(value);
-    f.put(f.workspace, `.harness/reviews/records/${id}.json`, { ...value, id, recordedAt: '2026-11-05' });
+    f.put(checkoutRuntimeDir(f.workspace, { home: f.home }), `reviews/records/${id}.json`, { ...value, id, recordedAt: '2026-11-05' });
   }
   const packet = resourceCandidates({ ...f.options, dryRun: true });
   assert.ok(packet.omitted.candidates >= 5); assert.equal(packet.candidates.length, 0);

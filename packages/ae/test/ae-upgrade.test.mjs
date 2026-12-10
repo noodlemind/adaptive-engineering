@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { installHarnessBin } from '../lib/install-harness-bin.mjs';
 import { installGlobalHarnessShim } from '../lib/global-bin.mjs';
-import { installVSCodeBridge } from '../lib/install-vscode-bridge.mjs';
 import { adoptStorageAlias, storageIdForRepo } from '../lib/storage-aliases.mjs';
 
 function fixture(run) {
@@ -81,21 +80,6 @@ test('installation refuses to replace an unrelated ae command', () => fixture(ho
   fs.writeFileSync(path.join(home, 'bin/ae'), custom);
   assert.throws(() => installGlobalHarnessShim(home, {}, () => {}), { code: 'E_TARGET' });
   assert.equal(fs.readFileSync(path.join(home, 'bin/ae'), 'utf8'), custom);
-}));
-
-test('bridge upgrade retires only the matching former bridge after copying the candidate', () => fixture(root => {
-  const packageRoot = path.join(root, 'package');
-  const extensionsDir = path.join(root, 'extensions');
-  const source = path.join(packageRoot, 'vscode-extension');
-  const legacy = path.join(extensionsDir, 'harness-copilot-bridge');
-  fs.mkdirSync(source, { recursive: true });
-  fs.mkdirSync(legacy, { recursive: true });
-  fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: 'ae-copilot-bridge', publisher: 'harness', version: '0.1.1' }));
-  fs.writeFileSync(path.join(source, 'extension.cjs'), 'module.exports = {};\n');
-  fs.writeFileSync(path.join(legacy, 'package.json'), JSON.stringify({ name: 'harness-copilot-bridge', publisher: 'harness', version: '0.1.1' }));
-  const result = installVSCodeBridge({ packageRoot, extensionsDir });
-  assert.ok(fs.existsSync(path.join(result.path, 'extension.cjs')));
-  assert.equal(fs.existsSync(legacy), false);
 }));
 
 test('an explicit repository rename preserves the original physical plan store', () => fixture(home => {

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { normalizeToolPayload, toolMutationSucceeded } from '../corpus/hooks/lib/tool-payload.mjs';
 import { initGit, writeVersionedPlan } from './helpers/cli-fixtures.mjs';
 import { runGet } from '../lib/get-cmd.mjs';
-import { afterDeliveryTool } from '../lib/agent-delivery.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const hook = path.resolve(import.meta.dirname, '../corpus/hooks/record-successful-edit.mjs');
 const bin = path.resolve(import.meta.dirname, '../bin/ae.mjs');
@@ -26,7 +26,7 @@ function fixture(t, workspaceName = 'product') {
     const payload = { cwd: ws, session_id: 'host-session', tool_name: 'Read', tool_input: input, tool_response: result, ...extra };
     const run = spawnSync(process.execPath, [hook], { cwd: ws, env, input: JSON.stringify(payload), encoding: 'utf8' });
     assert.equal(run.status, 0, run.stdout + run.stderr);
-    const session = path.join(ws, '.harness/session.json');
+    const session = sessionPath(ws, { home: state });
     return fs.existsSync(session) ? JSON.parse(fs.readFileSync(session)).activatedSkills?.['create-primitive'] : undefined;
   };
   return { root, ws, home, state, source, env, read };
@@ -83,17 +83,6 @@ test('an actual workspace path containing skills does not prevent an installed w
   assert.equal(f.read()?.complete, true);
 });
 
-test('headless read bytes changing before post-record cannot establish activation', t => {
-  const f = fixture(t);
-  const read = runGet({ workspace: f.ws, copilotHome: f.home, flags: { path: 'skills/create-primitive/SKILL.md', lines: 500, maxBytes: 20000 } });
-  assert.equal(read.truncated, false);
-  Object.assign(read, { status: 'ok', exitCode: 0 });
-  fs.appendFileSync(f.source, 'Changed after the read.\n');
-  const recorded = afterDeliveryTool({ name: 'read', input: { path: 'skills/create-primitive/SKILL.md' } }, read, { workspace: f.ws, copilotHome: f.home, harnessHome: f.state, sessionId: 'headless' });
-  assert.equal(recorded.pass, true);
-  assert.equal(fs.existsSync(path.join(f.ws, '.harness/session.json')), false);
-});
-
 test('a different Copilot home cannot supply the selected workflow activation', t => {
   const f = fixture(t), other = path.join(f.root, 'other-home/skills/create-primitive/SKILL.md');
   fs.mkdirSync(path.dirname(other), { recursive: true }); fs.writeFileSync(other, body);
@@ -110,7 +99,7 @@ test('a hydrated hook cannot activate its old home after a different home is sel
     input: JSON.stringify({ cwd: f.ws, session_id: 'host', tool_name: 'Read', tool_input: { filePath: f.source }, tool_response: { truncated: false } }),
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(fs.existsSync(path.join(f.ws, '.harness/session.json')), false);
+  assert.equal(fs.existsSync(sessionPath(f.ws, { home: f.state })), false);
 });
 
 test('a custom hydrated hook resolves its own profile when no home override is set', t => {
@@ -122,7 +111,7 @@ test('a custom hydrated hook resolves its own profile when no home override is s
     input: JSON.stringify({ cwd: f.ws, session_id: 'host', tool_name: 'Read', tool_input: { filePath: f.source }, tool_response: { truncated: false } }),
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.ws, '.harness/session.json'))).activatedSkills['create-primitive'].source.sha256, hash(body));
+  assert.equal(JSON.parse(fs.readFileSync(sessionPath(f.ws, { home: f.state }))).activatedSkills['create-primitive'].source.sha256, hash(body));
 });
 
 test('a symlinked workflow cannot stand in for the selected source', t => {
@@ -199,7 +188,7 @@ test('changed workflow bytes invalidate a recorded activation before plan proven
   const decision = (action, extra = {}) => ({ version: 1, id: action, action, expect: hash(fs.readFileSync(full)), ...extra });
   const op = input => spawnSync(process.execPath, [bin, 'plan-update', '--plan', plan, '--file', '-', '--workspace', f.ws, '--copilot-home', f.home, '--ae-home', f.state, '--json'], { cwd: f.ws, env: f.env, encoding: 'utf8', input: JSON.stringify(input) });
   const start = op(decision('start')); assert.equal(start.status, 0, start.stdout + start.stderr);
-  const session = JSON.parse(fs.readFileSync(path.join(f.ws, '.harness/session.json')));
+  const session = JSON.parse(fs.readFileSync(sessionPath(f.ws, { home: f.state })));
   assert.equal(f.read(undefined, undefined, { session_id: session.sessionId })?.complete, true);
   fs.appendFileSync(f.source, 'Changed instructions.\n');
   const amended = op(decision('amend', { rationale: 'Record the actual workflow used.', changes: { skillsUsed: ['create-primitive'] } }));

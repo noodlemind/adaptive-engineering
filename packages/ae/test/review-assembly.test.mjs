@@ -12,6 +12,7 @@ import { loadPlan } from '../lib/plan-parse.mjs';
 import { reviewCoverageFacts } from '../lib/report-facts.mjs';
 import { syncAssetsToTarget } from '../lib/sync.mjs';
 import { mergeVSCodeSettings } from '../lib/vscode-settings.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { initGit, writeVersionedPlan } from './helpers/cli-fixtures.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,7 +28,7 @@ function fixture(t, { changed = true, copyPackage = false } = {}) {
     }
   }
   const ws = path.join(dir, 'product');
-  fs.mkdirSync(ws);
+  fs.mkdirSync(path.join(ws, '.harness'), { recursive: true });
   fs.writeFileSync(path.join(ws, '.gitignore'), '.harness/\n');
   const plan = writeVersionedPlan(ws);
   fs.writeFileSync(path.join(ws, plan), fs.readFileSync(path.join(ws, plan), 'utf8').replace('required: []', 'required: [code-review]'));
@@ -221,7 +222,8 @@ test('missing, timed-out and malformed results remain failed coverage with retri
   assert.equal(assembled.value.coverage.complete, false);
   assert.ok(assembled.value.failures.some(f => f.errors.some(e => /outside the file/.test(e))));
   assert.ok(assembled.value.report.includes('Incomplete'));
-  const raw = JSON.parse(fs.readFileSync(path.join(f.ws, assembled.value.recordPath), 'utf8'));
+  const rt = checkoutRuntimeDir(f.ws, { home: path.join(f.dir, 'home') });
+  const raw = JSON.parse(fs.readFileSync(path.join(rt, assembled.value.recordPath), 'utf8'));
   assert.equal(raw.results.find(r => r.raw.status === 'timed-out').raw.status, 'timed-out');
 });
 
@@ -391,7 +393,7 @@ test('document review definition drift still stales a standalone packet', t => {
 test('governing policy drift still stales a standalone document packet', t => {
   const f = fixture(t, { changed: false });
   const packet = prepareDocument(f, f.plan);
-  fs.writeFileSync(path.join(f.ws, '.github/harness/policy.yaml'), 'enforcement: enforce\n');
+  fs.writeFileSync(path.join(f.ws, '.ae-project/policy.yaml'), 'enforcement: enforce\n');
   const result = assembleDocument(f, packet);
   assert.equal(result.status, 2);
   assert.match(result.stderr + result.stdout, /stale|changed/i);
@@ -432,13 +434,14 @@ test('dry runs leave stored review coverage untouched', t => {
   assert.equal(output.status, 0, output.stderr);
   const proposed = JSON.parse(output.stdout);
   assert.equal(proposed.persisted, false);
-  assert.equal(fs.existsSync(path.join(f.ws, proposed.packetPath)), false);
+  const rt = checkoutRuntimeDir(f.ws, { home: path.join(f.dir, 'home') });
+  assert.equal(fs.existsSync(path.join(rt, proposed.packetPath)), false);
   const packet = f.prepare(), file = path.join(f.ws, '.harness/dry-results.json');
   fs.writeFileSync(file, JSON.stringify({ packet: packet.id, results: packet.required.map(clean) }));
   const assembled = f.cli('assemble', '--plan', f.plan, '--packet', packet.id, '--file', file, '--dry-run');
   assert.equal(assembled.status, 0, assembled.stderr);
   assert.equal(JSON.parse(assembled.stdout).persisted, false);
-  assert.equal(fs.existsSync(path.join(f.ws, '.harness/reviews/latest')), false);
+  assert.equal(fs.existsSync(path.join(rt, 'reviews/latest')), false);
 });
 
 test('packet excerpts and report rows are bounded with full evidence references', t => {
@@ -452,7 +455,7 @@ test('packet excerpts and report rows are bounded with full evidence references'
   const record = f.assemble(packet, results).value;
   assert.ok(Buffer.byteLength(record.report) <= 16384);
   assert.ok(record.reportOmittedRows > 0);
-  const full = JSON.parse(fs.readFileSync(path.join(f.ws, record.recordPath), 'utf8'));
+  const full = JSON.parse(fs.readFileSync(path.join(checkoutRuntimeDir(f.ws, { home: path.join(f.dir, 'home') }), record.recordPath), 'utf8'));
   assert.equal(full.findings.length, 150);
 });
 
@@ -601,8 +604,9 @@ function separate(reviewer, via) {
 }
 
 function coverageIdentity(f) {
-  const plan = loadPlan(f.ws, f.plan);
-  return reviewCoverageFacts({ workspace: f.ws, plan, copilotHome: path.join(f.dir, 'copilot') });
+  const home = path.join(f.dir, 'home');
+  const plan = loadPlan(f.ws, f.plan, { home });
+  return reviewCoverageFacts({ workspace: f.ws, plan, copilotHome: path.join(f.dir, 'copilot'), home });
 }
 
 test('a direct specialist invocation counts as a separate review', t => {

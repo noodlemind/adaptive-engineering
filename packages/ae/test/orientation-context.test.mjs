@@ -10,6 +10,8 @@ import { buildContextRecord } from '../lib/context-record.mjs';
 import { validateContextSnapshot } from '../lib/task-handoff.mjs';
 import { addIsolatedWorktree } from '../lib/worktree.mjs';
 import { trustStatus } from '../lib/trust.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 function fixture(t) {
   const f = makeScopes();
@@ -40,7 +42,9 @@ test('version two is opt-in and a cold read writes no context artifacts', (t) =>
   assert.match(result.evidence[0].sha256, /^[a-f0-9]{64}$/);
   assert.equal(result.coverage.semanticCompleteness, 'unverified');
   assert.equal(fs.existsSync(path.join(f.workspace, '.harness', 'context-pack.md')), false);
+  assert.equal(fs.existsSync(path.join(checkoutRuntimeDir(f.workspace, { home: cliHarnessHome() }), 'context-pack.md')), false);
   assert.equal(fs.existsSync(path.join(f.workspace, '.harness', 'session.json')), false);
+  assert.equal(fs.existsSync(sessionPath(f.workspace, { home: cliHarnessHome() })), false);
 });
 
 test('both orientation paths assemble the same facts and stable context identity', (t) => {
@@ -60,7 +64,7 @@ test('orientation exposes its trust diagnosis and bound recovery without another
   const result = f.invoke(...args), read = f.invoke('--read', ...args);
   assert.deepEqual(result.trust, read.slice.trust);
   assert.equal(result.trust.cause, 'never-approved');
-  assert.deepEqual(result.trust.binding, { workspace: f.workspace, home, copilotHome: f.copilotHome, store: path.join(home, 'trust.yaml') });
+  assert.deepEqual(result.trust.binding, { workspace: f.workspace, home, copilotHome: f.copilotHome, store: result.trust.store });
   assert.equal(result.trust.recovery.owner, 'person');
   assert.equal(result.trust.recovery.kind, 'review-and-approve');
   assert.deepEqual(result.trust.recovery.command.slice(2), ['trust', 'approve', '--workspace', f.workspace, '--ae-home', home, '--copilot-home', f.copilotHome, '--json']);
@@ -80,8 +84,9 @@ test('orientation exposes its trust diagnosis and bound recovery without another
 
 test('orientation retains Engineer trust inspection while checks need preparation', t => {
   const f = fixture(t), home = path.join(f.copilotHome, 'ae state');
-  fs.mkdirSync(home);
-  fs.writeFileSync(path.join(home, 'trust.yaml'), 'projects: [broken');
+  const dry = f.invoke('--ae-home', home, '--dry-run');
+  fs.mkdirSync(path.dirname(dry.trust.store), { recursive: true });
+  fs.writeFileSync(dry.trust.store, 'version: 2\nstatus: [broken');
   const result = f.invoke('--ae-home', home, '--dry-run');
   assert.equal(result.checkReadiness.ready, false);
   assert.equal(result.trust.recovery.owner, 'engineer');
@@ -92,15 +97,15 @@ test('orientation retains Engineer trust inspection while checks need preparatio
 
 test('orientation withholds conditional child approval until named checks are ready', t => {
   const f = fixture(t), home = path.join(f.copilotHome, 'ae state');
-  fs.mkdirSync(path.join(f.workspace, '.github/harness'), { recursive: true });
-  fs.writeFileSync(path.join(f.workspace, '.github/harness/checks.yaml'), 'version: 1\nchecks: {}\n');
-  fs.writeFileSync(path.join(f.workspace, '.github/harness/policy.yaml'), 'enforcement: enforce\n');
-  assert.equal(git(f.workspace, ['add', '.github/harness']).status, 0);
+  fs.mkdirSync(path.join(f.workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(f.workspace, '.ae-project/checks.yaml'), 'version: 1\nchecks: {}\n');
+  fs.writeFileSync(path.join(f.workspace, '.ae-project/policy.yaml'), 'enforcement: enforce\n');
+  assert.equal(git(f.workspace, ['add', '.ae-project']).status, 0);
   assert.equal(git(f.workspace, ['commit', '-qm', 'policy with empty checks']).status, 0);
   approveProject({ workspace: f.workspace, copilotHome: f.copilotHome, home });
   const child = addIsolatedWorktree({ workspace: f.workspace, slug: 'orientation-recovery', from: 'HEAD' });
   t.after(() => fs.rmSync(child.path, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(child.path, '.github/harness/policy.yaml'), 'enforcement: warn\n');
+  fs.writeFileSync(path.join(child.path, '.ae-project/policy.yaml'), 'enforcement: warn\n');
   const scopes = { workspace: child.path, copilotHome: f.copilotHome, home };
   const invoke = (...args) => {
     const result = runHarness(['orient', '--workspace', child.path, '--copilot-home', f.copilotHome, '--ae-home', home, '--context-version', '2', '--file', 'a.mjs', '--dry-run', '--json', ...args], { trust: false, env: { CI: '1' } });
@@ -156,8 +161,8 @@ test('the shared parser rejects missing or unsupported context versions', () => 
 test('policy changes during context assembly invalidate the record', (t) => {
   const f = fixture(t);
   const facts = collectOrientationFacts({ workspace: f.workspace, copilotHome: f.copilotHome, flags: { contextVersion: 2 }, files: ['a.mjs'] });
-  fs.mkdirSync(path.join(f.workspace, '.github/harness'), { recursive: true });
-  fs.writeFileSync(path.join(f.workspace, '.github/harness/policy.yaml'), 'version: 1\n');
+  fs.mkdirSync(path.join(f.workspace, '.ae-project'), { recursive: true });
+  fs.writeFileSync(path.join(f.workspace, '.ae-project/policy.yaml'), 'version: 1\n');
   const result = buildContextRecord({ workspace: f.workspace, facts });
   assert.equal(result.coverage.sourceState, 'changed-or-unavailable');
 });
@@ -200,7 +205,7 @@ test('bare version two expansion restores selected files and accepts the equals 
 test('an explicit version two read records source identities for later edit checks', (t) => {
   const f = fixture(t);
   const record = f.invoke('--read', '--context-version', '2', '--query', 'alpha', '--file', 'a.mjs');
-  const session = JSON.parse(fs.readFileSync(path.join(f.workspace, '.harness/session.json'), 'utf8'));
+  const session = JSON.parse(fs.readFileSync(sessionPath(f.workspace, { home: cliHarnessHome() }), 'utf8'));
   assert.equal(session.contextSnapshot.version, 2);
   assert.equal(session.contextSnapshot.state, 'validated');
   assert.equal(session.contextSnapshot.evidence[0].sha256, record.evidence[0].sha256);
@@ -209,11 +214,12 @@ test('an explicit version two read records source identities for later edit chec
 test('bare version two refresh replaces a stale session snapshot before edits resume', (t) => {
   const f = fixture(t);
   f.invoke('--read', '--context-version', '2', '--query', 'alpha', '--file', 'a.mjs');
-  const before = JSON.parse(fs.readFileSync(path.join(f.workspace, '.harness/session.json'), 'utf8')).contextSnapshot;
+  const sp = sessionPath(f.workspace, { home: cliHarnessHome() });
+  const before = JSON.parse(fs.readFileSync(sp, 'utf8')).contextSnapshot;
   fs.writeFileSync(path.join(f.workspace, 'a.mjs'), 'export const alpha = 2;\n');
   assert.equal(validateContextSnapshot({ workspace: f.workspace, snapshot: before, targets: ['a.mjs'], home: cliHarnessHome() }).pass, false);
   const current = f.invoke('--read', '--context-version', '2');
-  const session = JSON.parse(fs.readFileSync(path.join(f.workspace, '.harness/session.json'), 'utf8'));
+  const session = JSON.parse(fs.readFileSync(sp, 'utf8'));
   assert.equal(session.contextSnapshot.evidence[0].sha256, current.evidence[0].sha256);
   assert.equal(validateContextSnapshot({ workspace: f.workspace, snapshot: session.contextSnapshot, targets: ['a.mjs'], home: cliHarnessHome() }).pass, true);
   assert.equal(validateContextSnapshot({ workspace: f.workspace, snapshot: session.contextSnapshot, targets: ['a.mjs'], home: f.copilotHome }).pass, false);

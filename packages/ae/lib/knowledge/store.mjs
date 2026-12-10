@@ -19,6 +19,13 @@ import {
   reclaimSymlinkedStoreDirectory,
   QUARANTINE_DIR,
 } from './store-io.mjs';
+import {
+  knowledgeStoreMode,
+  configuredBlinkHome,
+  splitStoreLayerDir,
+  createKnowledgeBlinkClient,
+  listLearningsFromBlink,
+} from './blink-store.mjs';
 
 const INDEX_STUB = `# Learnings Index
 
@@ -868,7 +875,20 @@ export function listLearnings(dir) {
   // whole subtree — but refusing the WALK up front means the scan never even
   // enumerates names outside the store.
   const root = assertNoSymlinkAncestors(dir, 'learnings');
-  if (!root || !fs.existsSync(root)) return out;
+  if (!root) return out;
+  if (knowledgeStoreMode() === 'blink' && configuredBlinkHome()) {
+    const layer = splitStoreLayerDir(dir);
+    if (layer) {
+      const client = createKnowledgeBlinkClient({ storeRoot: layer.storeRoot });
+      return listLearningsFromBlink({
+        client,
+        dir,
+        layerRel: layer.layerRel,
+        parseFrontmatter: parseLearningFrontmatter,
+      });
+    }
+  }
+  if (!fs.existsSync(root)) return out;
   for (const domain of fs.readdirSync(root, { withFileTypes: true })) {
     if (!domain.isDirectory()) continue;
     const dPath = path.join(root, domain.name);

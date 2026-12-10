@@ -10,7 +10,8 @@ import { loadPolicy } from './policy.mjs';
 import { resolveIndexDir } from './recall-config.mjs';
 import { isIndexStale } from './postings-index.mjs';
 import { loadManifest } from './recall-rank.mjs';
-import { resolveHarnessBin, RUNNER_VERSION, workspaceRunnerStatus } from './resolve-harness-bin.mjs';
+import { resolveHarnessBin } from './resolve-harness-bin.mjs';
+import { createWorkspacePort, resolveBlinkSettings } from './workspace-port.mjs';
 import { globalHarnessShimPath, findHarnessOnPath } from './global-bin.mjs';
 import { readLock } from './lock.mjs';
 import { planDigest } from './evidence.mjs';
@@ -29,13 +30,14 @@ import { listBuckets, loadLayeredLearnings } from './knowledge/overlay.mjs';
 import { feedbackState, feedbackColumns, pruningCandidates, PRUNING_EXPOSURE_THRESHOLD } from './learning-feedback.mjs';
 import { branchExists } from './knowledge/layer.mjs';
 import { deriveGitContext, resolveDefaultBranch } from './git-context.mjs';
+import { eventPath } from './events.mjs';
 import { loadReportEvents, knowledgeSlos } from './report.mjs';
 import { recoveryDiagnostics } from './diagnostics.mjs';
 import { readStructuralIndex } from './repo-map/structural-index.mjs';
 import { grammarStatus, packageGrammarRoots } from './repo-map/treesitter-extractor.mjs';
 import { assertNoSymlinkAncestors } from './fs-safe.mjs';
 import { leftoverWorkspaceArtifacts } from './migrate-layout.mjs';
-import { planReadDirs } from './project-layout.mjs';
+import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, planReadDirs } from './project-layout.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import { nativeHookCommand } from './hosts/native-hook.mjs';
@@ -227,16 +229,16 @@ export async function runVSCodeHookProbe(hookRoot) {
   };
   try {
     fs.mkdirSync(path.join(workspace, 'docs', 'plans'), { recursive: true });
-    fs.mkdirSync(path.join(workspace, '.github', 'harness'), { recursive: true });
+    fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
     fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
     fs.writeFileSync(path.join(workspace, planRel), fixturePlan());
     fs.writeFileSync(path.join(workspace, 'src', 'schema.json'), '{}\n');
     fs.writeFileSync(
-      path.join(workspace, '.github', 'harness', 'policy.yaml'),
+      path.join(workspace, '.ae-project', 'policy.yaml'),
       'version: 1\nenforcement: enforce\ngate_ttl_minutes: 30\nevidence_ttl_hours: 24\n'
     );
     fs.writeFileSync(
-      path.join(workspace, '.github', 'harness', 'checks.yaml'),
+      path.join(workspace, '.ae-project', 'checks.yaml'),
       `version: 1\nchecks:\n  hook-probe:\n    command: ${JSON.stringify([process.execPath, '-e', 'process.exit(0)'])}\n`
     );
     const git = (args) => {
@@ -273,7 +275,7 @@ export async function runVSCodeHookProbe(hookRoot) {
     };
     const missing = probeHook(pre, workspace, mutation);
     result.missingGateDenied = hookBlocked(missing, 'PreToolUse');
-    const eventsPath = path.join(workspace, '.harness', 'events.jsonl');
+    const eventsPath = eventPath(workspace, { home: doctorCopilotHome });
     if (fs.existsSync(eventsPath)) {
       const events = fs.readFileSync(eventsPath, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
       result.recognized = events.some(
@@ -288,7 +290,7 @@ export async function runVSCodeHookProbe(hookRoot) {
       gatedPlanDigest: planDigest(fs.readFileSync(path.join(workspace, planRel), 'utf8')),
       gateStatus: 'pass',
       lastGateAt: new Date().toISOString(),
-    });
+    }, false, { home: doctorCopilotHome });
     const allowed = probeHook(pre, workspace, mutation);
     result.gatedAllowed = allowed.status === 0 && !hookBlocked(allowed, 'PreToolUse');
 
@@ -298,7 +300,7 @@ export async function runVSCodeHookProbe(hookRoot) {
       tool_input: { filePath: 'src/schema.json' },
       tool_response: 'File edited successfully',
     });
-    const afterPost = readSession(workspace);
+    const afterPost = readSession(workspace, { home: doctorCopilotHome });
     result.postRecorded = postResult.status === 0 && Boolean(afterPost?.lastEditAt);
 
     const deniedStop = probeHook(stop, workspace, { hook_event_name: 'Stop', stop_hook_active: false });
@@ -311,13 +313,14 @@ export async function runVSCodeHookProbe(hookRoot) {
     });
     if (verification.outcome === 'passed' && plan) {
       writeSession(workspace, {
-        ...readSession(workspace),
+        ...readSession(workspace, { home: doctorCopilotHome }),
         activePlan: planRel,
         lastVerifyAt: new Date().toISOString(),
         lastVerifyOutcome: verification.outcome,
         lastEvidencePath: verification.evidencePath,
-      });
-      const decisionPath = path.join(workspace, '.harness/doctor-learning.json');
+      }, false, { home: doctorCopilotHome });
+      const runtimeDir = ensureCheckoutRuntimeDir(workspace, { home: doctorCopilotHome }) || doctorCopilotHome;
+      const decisionPath = path.join(runtimeDir, 'doctor-learning.json');
       fs.writeFileSync(decisionPath, JSON.stringify({ operation: 'doctor-fixture-learning', decision: 'no-learning', rationale: 'Disposable verification fixture has no durable product lesson.' }));
       const learning = await runCompound({ workspace, copilotHome: doctorCopilotHome, flags: { plan: planRel, learningDecision: decisionPath } });
       if (!learning.pass) return result;
@@ -382,11 +385,68 @@ function selectedDoctorTarget(flags) {
 // call is only made once storeDir already exists (like orient.mjs) — doctor
 // must never materialize a store — and copilotHome is threaded through so
 // its episode/debt computation uses the same roots as every other caller.
-function knowledgeChecks({ workspace, copilotHome }) {
+export function blinkWorkspaceChecks({ workspace, copilotHome, home, client = null } = {}) {
+  const settings = resolveBlinkSettings({ workspace, copilotHome, home });
+  if (!settings.configured && !client) return [];
+  const checks = [];
+  let port;
+  try {
+    port = createWorkspacePort({ workspace, copilotHome, home, client });
+  } catch (error) {
+    checks.push({
+      id: 'B1',
+      name: 'Blink workspace reachable',
+      pass: false,
+      optional: true,
+      hint: error.message,
+    });
+    return checks;
+  }
+  let pingResult;
+  try {
+    pingResult = port.ping();
+  } catch (error) {
+    pingResult = { ok: false, error: error.message };
+  }
+  checks.push({
+    id: 'B1',
+    name: `Blink workspace reachable (${port.notebook})`,
+    pass: Boolean(pingResult?.ok),
+    optional: true,
+    hint: pingResult?.ok
+      ? `Blink store ready at ${port.blinkHome || 'injected-client'} (notebook ${port.notebook})`
+      : pingResult?.error || 'Install or build blink, or verify blink.home / AE_BLINK_HOME',
+  });
+  if (!pingResult?.ok) return checks;
+  try {
+    const hygiene = port.auditKnowledgeHygiene();
+    const issueTotal = hygiene.orphans.length + hygiene.dangling.length + hygiene.cycles.length;
+    checks.push({
+      id: 'B2',
+      name: 'Blink knowledge graph hygiene',
+      pass: issueTotal === 0,
+      optional: true,
+      hint: issueTotal === 0
+        ? `Clean (${hygiene.nodeCount} nodes, ${hygiene.edgeCount} edges)`
+        : `${hygiene.orphans.length} orphans, ${hygiene.dangling.length} dangling links, ${hygiene.cycles.length} cycles`,
+    });
+  } catch (error) {
+    checks.push({
+      id: 'B2',
+      name: 'Blink knowledge graph hygiene',
+      pass: false,
+      optional: true,
+      hint: error.message,
+    });
+  }
+  return checks;
+}
+
+function knowledgeChecks({ workspace, copilotHome, home }) {
   const checks = [];
 
   try {
-    const events = loadReportEvents({ workspace });
+    const events = loadReportEvents({ workspace, home });
     const hasConsolidateEvent = events.some(
       (e) => e.type === 'consolidate' && e.decision === 'apply' && e.result === 'pass'
     );
@@ -417,7 +477,7 @@ function knowledgeChecks({ workspace, copilotHome }) {
   }
 
   try {
-    const slos = knowledgeSlos(loadReportEvents({ workspace }));
+    const slos = knowledgeSlos(loadReportEvents({ workspace, home }));
     const noisy = slos.utilizationWeighted !== null && slos.utilizationWeighted < 0.15 && slos.surfacedOccurrences >= 20;
     checks.push({
       id: 'K3',
@@ -637,20 +697,22 @@ export function structuralChecks({ workspace, grammarRoots = packageGrammarRoots
       issues.push(`index meta still records a grammar integrity mismatch (${languages}) that the current wasm no longer has — re-run: ae index --structural`);
     }
     if (index.unreadable?.length) issues.push(`${index.unreadable.join('; ')} — delete the index directory and re-run: ae index --structural`);
-    const head = spawnGitSync(['-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 10_000 });
-    const headSha = head.status === 0 ? head.stdout.trim() : null;
-    if (index.meta.sha && headSha && index.meta.sha !== headSha) {
-      issues.push('meta.sha behind HEAD — re-run: ae index --structural');
+    if (index.meta) {
+      const head = spawnGitSync(['-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 10_000 });
+      const headSha = head.status === 0 ? head.stdout.trim() : null;
+      if (index.meta.sha && headSha && index.meta.sha !== headSha) {
+        issues.push('meta.sha behind HEAD — re-run: ae index --structural');
+      }
+      const filesIndexed = Math.max(index.meta.filesIndexed || Object.keys(index.files).length, 1);
+      const failRate = (index.meta.parseFailures || 0) / filesIndexed;
+      if (failRate > 0.2) issues.push(`parse-failure rate ${(failRate * 100).toFixed(0)}% — inspect grammar installation`);
+      let orphans = 0;
+      for (const rel of Object.keys(index.files).slice(0, 500)) {
+        const full = assertNoSymlinkAncestors(workspace, rel);
+        if (!full || !fs.existsSync(full)) orphans += 1;
+      }
+      if (orphans) issues.push(`${orphans} orphaned cache entries — pruned on the next ae index --structural`);
     }
-    const filesIndexed = Math.max(index.meta.filesIndexed || Object.keys(index.files).length, 1);
-    const failRate = (index.meta.parseFailures || 0) / filesIndexed;
-    if (failRate > 0.2) issues.push(`parse-failure rate ${(failRate * 100).toFixed(0)}% — inspect grammar installation`);
-    let orphans = 0;
-    for (const rel of Object.keys(index.files).slice(0, 500)) {
-      const full = assertNoSymlinkAncestors(workspace, rel);
-      if (!full || !fs.existsSync(full)) orphans += 1;
-    }
-    if (orphans) issues.push(`${orphans} orphaned cache entries — pruned on the next ae index --structural`);
     checks.push({
       id: 'S1',
       name: 'Structural index health',
@@ -904,25 +966,7 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
     ...(customizationOnly ? { status: 'n/a', optional: true } : {}),
     hint: customizationOnly ? 'n/a — IntelliJ installation provides customizations; use a separately installed CLI for Harness commands' : resolved.bin
       ? `Resolved via ${resolved.source}: ${resolved.bin}`
-      : 'Run: ae install, then init-repo (creates .harness/run.mjs)',
-  });
-  const runnerStatus = workspaceRunnerStatus(flags.workspace);
-  const runnerExists = runnerStatus.state !== 'missing';
-  const runnerCurrent = runnerStatus.state === 'current';
-  checks.push({
-    id: 'H13',
-    name: 'Workspace harness runner',
-    pass: runnerExists && runnerCurrent,
-    hint: !runnerExists
-      ? 'Run: ae init-repo'
-      : runnerCurrent
-        ? `.harness/run.mjs is current (v${RUNNER_VERSION})`
-        : runnerStatus.state === 'stale'
-          ? `.harness/run.mjs predates runner v${RUNNER_VERSION} or differs from its generated content — regenerate with: ae init-repo (or run ae upgrade from this workspace)`
-          : runnerStatus.state === 'newer'
-            ? '.harness/run.mjs requires a newer AE installation; upgrade the selected CLI before regenerating'
-            : '.harness/run.mjs is custom, unsafe or unreadable; preserve and inspect it, or use the installed ae command directly',
-    optional: true,
+      : 'Run: ae install',
   });
 
   const hooksJson = path.join(copilotHome, 'hooks', 'hooks.json');
@@ -1010,8 +1054,9 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
     ...(effectivePolicy ? { policy: effectivePolicy } : {}),
     ...(customizationOnly ? { optional: true } : {}),
   });
-  checks.push(...knowledgeChecks({ workspace, copilotHome }));
+  checks.push(...knowledgeChecks({ workspace, copilotHome, home: flags.harnessHome || flags.home }));
   checks.push(...structuralChecks({ workspace }));
+  checks.push(...blinkWorkspaceChecks({ workspace, copilotHome, home: flags.harnessHome || flags.home }));
 
   if (target === 'vscode' || target === 'cli') {
     checks.push(

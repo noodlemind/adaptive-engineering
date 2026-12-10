@@ -60,14 +60,16 @@ function fdMatchesCanonicalUnderRoot(full, fdStat, realRoot) {
 }
 
 export function assertNoSymlinkAncestors(root, rel) {
+  if (typeof root !== 'string' || typeof rel !== 'string' || root.includes('\0') || rel.includes('\0')) return null;
   const rootFull = path.resolve(root);
   try {
     if (fs.lstatSync(rootFull).isSymbolicLink()) return null;
-  } catch {
-      }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') return null;
+  }
   const full = path.resolve(rootFull, rel);
   const relative = path.relative(rootFull, full);
-  if (relative !== '' && (relative.startsWith('..') || path.isAbsolute(relative))) return null;
+  if (relative !== '' && (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))) return null;
   let cur = rootFull;
   const parts = relative === '' ? [] : relative.split(path.sep);
   for (const part of parts) {
@@ -75,8 +77,9 @@ export function assertNoSymlinkAncestors(root, rel) {
     let stat;
     try {
       stat = fs.lstatSync(cur);
-    } catch {
-      break; // nothing here yet — the rest of the path is safe to create
+    } catch (error) {
+      if (error?.code === 'ENOENT') break; // nothing here yet — the rest of the path is safe to create
+      return null;
     }
     if (stat.isSymbolicLink()) return null;
   }
@@ -382,9 +385,13 @@ export function writeFileContained(root, rel, content, { exclusive = false, mode
   if (mode !== undefined && (!Number.isInteger(mode) || mode < 0 || mode > 0o777)) return null;
   const rootFull = path.resolve(root);
   const full = assertNoSymlinkAncestors(rootFull, rel);
-  if (!full) return null;
+  if (!full || full === rootFull) return null;
   const parent = path.dirname(full);
-  fs.mkdirSync(parent, { recursive: true });
+  try {
+    fs.mkdirSync(parent, { recursive: true });
+  } catch {
+    return null;
+  }
   const tmp = path.join(parent, `.tmp-${path.basename(full)}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   let fd;
   try {
@@ -451,12 +458,12 @@ export function copyFileContainedExclusive(srcRoot, srcRel, destRoot, destRel) {
   const destBase = path.resolve(destRoot);
   const srcFull = assertNoSymlinkAncestors(srcBase, srcRel);
   const destFull = assertNoSymlinkAncestors(destBase, destRel);
-  if (!srcFull || !destFull) return null;
+  if (!srcFull || !destFull || srcFull === srcBase || destFull === destBase) return null;
 
-  const srcFlags = O_NOFOLLOW != null ? fs.constants.O_RDONLY | O_NOFOLLOW : fs.constants.O_RDONLY;
+  if (!isRegularFile(srcFull)) return null;
   let srcFd;
   try {
-    srcFd = fs.openSync(srcFull, srcFlags);
+    srcFd = openReadNoFollow(srcFull);
   } catch {
     return null;
   }
@@ -479,6 +486,13 @@ export function copyFileContainedExclusive(srcRoot, srcRel, destRoot, destRel) {
   try {
     const srcStat = fs.fstatSync(srcFd);
     if (!srcStat.isFile() || srcStat.size > DEFAULT_MAX_BYTES) return null;
+    if (O_NOFOLLOW === null) {
+      try {
+        if (fs.lstatSync(srcFull).isSymbolicLink()) return null;
+      } catch {
+        return null;
+      }
+    }
     const srcRealRoot = canonicalRoot(srcBase);
     if (srcRealRoot === null || !fdMatchesCanonicalUnderRoot(srcFull, srcStat, srcRealRoot)) return null;
 

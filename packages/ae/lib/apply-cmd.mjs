@@ -12,8 +12,8 @@ import { redactedJson } from './redact.mjs';
 import { inertLine } from './knowledge/store.mjs';
 import { safeResolveUnderRoot } from './path-safe.mjs';
 import { readFileNoFollow, writeFileContained } from './fs-safe.mjs';
-import { ensureHarnessDir } from './session.mjs';
-import { runEdit, runWrite, sha256, literalFlag } from './edit-cmd.mjs';
+import { ensureCheckoutRuntimeDir } from './project-layout.mjs';
+import { runEdit, runWrite, sha256, literalFlag, syntaxCheckContent, MIN_EXPECT_CHARS, isSuspiciousShrink } from './edit-cmd.mjs';
 
 const ui = createStyle({ argv: process.argv.slice(2) });
 
@@ -59,6 +59,7 @@ export function normalizeChange(raw) {
       new: hasEdit ? raw.new : undefined,
       content: hasWrite ? raw.content : undefined,
       expect: typeof raw.expect === 'string' ? raw.expect : null,
+      allowShrink: raw.allowShrink === true,
     },
   };
 }
@@ -76,15 +77,18 @@ export function preflightApply(workspace, changes) {
     const n = normalizeChange(raw);
     if (!n.ok) return { ok: false, reason: n.reason, prepared: [] };
     const c = n.change;
-    if (seen.has(c.path)) return { ok: false, reason: `duplicate path in batch: ${c.path}`, prepared: [] };
-    seen.add(c.path);
 
     const full = safeResolveUnderRoot(workspaceResolved, c.path);
     if (!full) return { ok: false, reason: `path escapes workspace: ${c.path}`, prepared: [] };
+    const dedupKey = process.platform === 'win32' ? full.toLowerCase() : full;
+    if (seen.has(dedupKey)) return { ok: false, reason: `duplicate path in batch: ${c.path}`, prepared: [] };
+    seen.add(dedupKey);
 
     let exists = false;
     let content = null;
-    if (fs.existsSync(full)) {
+    const lstat = fs.lstatSync(full, { throwIfNoEntry: false });
+    if (lstat) {
+      if (!lstat.isFile()) return { ok: false, reason: `cannot read ${c.path}`, prepared: [] };
       const rawText = readFileNoFollow(full, { root: workspaceResolved });
       if (rawText === null) return { ok: false, reason: `cannot read ${c.path}`, prepared: [] };
       if (rawText.includes('\u0000')) return { ok: false, reason: `${c.path} is binary`, prepared: [] };
@@ -94,8 +98,10 @@ export function preflightApply(workspace, changes) {
 
     if (c.kind === 'edit') {
       if (!exists) return { ok: false, reason: `no such file for edit: ${c.path}`, prepared: [] };
+      if (c.old === c.new) return { ok: false, reason: `no-change for ${c.path}: old and new are identical`, prepared: [] };
       let matches = 0;
       let at = content.indexOf(c.old);
+      const first = at;
       while (at !== -1) {
         matches += 1;
         if (matches > 1) break;
@@ -103,23 +109,35 @@ export function preflightApply(workspace, changes) {
       }
       if (matches === 0) return { ok: false, reason: `old text not found in ${c.path}`, prepared: [] };
       if (matches > 1) return { ok: false, reason: `old text appears more than once in ${c.path}`, prepared: [] };
-      const after = content.replace(c.old, c.new);
+      const after = content.slice(0, first) + c.new + content.slice(first + c.old.length);
+      const syntaxError = syntaxCheckContent(c.path, after);
+      if (syntaxError) return { ok: false, reason: `invalid syntax for ${c.path}: ${syntaxError}`, prepared: [] };
       prepared.push({ ...c, exists, before: content, after, sha256Before: sha256(content), sha256After: sha256(after) });
     } else {
-      if (exists && !c.expect) {
+      const expected = c.expect === null ? null : c.expect.trim().toLowerCase();
+      if (expected !== null && expected.length < MIN_EXPECT_CHARS) {
+        return { ok: false, reason: `expect too short for ${c.path}`, prepared: [] };
+      }
+      if (exists && !expected) {
         return { ok: false, reason: `${c.path} exists — pass expect (sha256) to replace`, prepared: [] };
       }
-      if (exists && c.expect) {
+      if (exists && expected) {
         const current = sha256(content);
-        if (!current.startsWith(c.expect.trim().toLowerCase())) {
+        if (!current.startsWith(expected)) {
           return { ok: false, reason: `stale expect for ${c.path}`, prepared: [] };
         }
       }
-      if (!exists && c.expect) {
+      if (!exists && expected) {
         return { ok: false, reason: `${c.path} missing but expect was set`, prepared: [] };
       }
+      if (exists && !c.allowShrink && isSuspiciousShrink(Buffer.byteLength(content, 'utf8'), Buffer.byteLength(c.content, 'utf8'))) {
+        return { ok: false, reason: `suspicious shrink for ${c.path}`, prepared: [] };
+      }
+      const syntaxError = syntaxCheckContent(c.path, c.content);
+      if (syntaxError) return { ok: false, reason: `invalid syntax for ${c.path}: ${syntaxError}`, prepared: [] };
       prepared.push({
         ...c,
+        expect: expected,
         exists,
         before: content,
         after: c.content,
@@ -136,7 +154,7 @@ export function preflightApply(workspace, changes) {
  * All-or-nothing multi-file apply. Uses the same edit/write primitives per file
  * after a successful preflight (single write path).
  */
-export function runApply({ workspace, changes, dryRun = false } = {}) {
+export function runApply({ workspace, changes, dryRun = false, home } = {}) {
   if (!Array.isArray(changes) || changes.length === 0) {
     return failed('empty', 'apply needs at least one change', 'pass --spec <json-file> or JSON on --changes');
   }
@@ -168,23 +186,24 @@ export function runApply({ workspace, changes, dryRun = false } = {}) {
     };
   }
 
-  if (ensureHarnessDir(workspace, false) === null) {
-    return failed('no-harness', '.harness is not a real directory', null);
+  if (ensureCheckoutRuntimeDir(workspace, { home, dryRun: false }) === null) {
+    return failed('no-harness', 'runtime state directory is not a real directory', null);
   }
 
   const applied = [];
   for (const p of pre.prepared) {
     let result;
     if (p.kind === 'edit') {
-      result = runEdit({ workspace, path: p.path, old: p.old, next: p.new, dryRun: false });
+      result = runEdit({ workspace, path: p.path, old: p.old, next: p.new, dryRun: false, home });
     } else {
       result = runWrite({
         workspace,
         path: p.path,
         content: p.content,
         expect: p.expect,
-        allowShrink: false,
+        allowShrink: p.allowShrink === true,
         dryRun: false,
+        home,
       });
     }
     if (result.status !== 'ok') {
@@ -227,6 +246,26 @@ export function runApply({ workspace, changes, dryRun = false } = {}) {
   };
 }
 
+const LITERAL_APPLY_FLAGS = Object.freeze(['--spec', '--changes']);
+
+function withoutLiteralApplyFlags(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--') {
+      out.push(...argv.slice(i));
+      break;
+    }
+    const name = LITERAL_APPLY_FLAGS.find((n) => token === n || token.startsWith(`${n}=`));
+    if (name) {
+      if (token === name) i += 1;
+      continue;
+    }
+    out.push(token);
+  }
+  return out;
+}
+
 /**
  * Parse --spec path (JSON array or { changes: [] }) or --changes inline JSON.
  */
@@ -242,7 +281,7 @@ export function parseApplySpec(argv) {
 
   let text = inline;
   if (specPath) {
-    const flags = parseFlags(argv);
+    const flags = parseFlags(withoutLiteralApplyFlags(argv));
     const workspace = path.resolve(flags.workspace);
     const full = safeResolveUnderRoot(workspace, specPath);
     if (!full || !fs.existsSync(full)) {
@@ -267,15 +306,13 @@ export function parseApplySpec(argv) {
 }
 
 export function applyResultOf(argv, ctx = {}) {
-  const flags = parseFlags(argv.filter((a) => {
-    // keep path flags for parseFlags workspace; strip JSON literals handled separately
-    return true;
-  }));
+  const flags = parseFlags(withoutLiteralApplyFlags(argv));
   const changes = parseApplySpec(argv);
   const result = runApply({
     workspace: path.resolve(flags.workspace),
     changes,
     dryRun: flags.dryRun || hasFlag(argv, '--dry-run'),
+    home: flags.harnessHome || flags.home,
   });
   emitAudit(ctx, result);
   return result;
@@ -320,7 +357,7 @@ export function applyExitFor(result) {
 
 export async function cmdApply(argv, ctx = {}) {
   const result = applyResultOf(argv, ctx);
-  render(result, parseFlags(argv));
+  render(result, parseFlags(withoutLiteralApplyFlags(argv)));
   ctx.reportStatus?.(result.status);
   return applyExitFor(result);
 }

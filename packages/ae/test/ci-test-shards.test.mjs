@@ -158,4 +158,7 @@ test('the local full-suite receipt is valid only for a passing run at a clean HE
   assert.match(checkReceipt(receipt, { head, dirty: true }), /uncommitted/);
   assert.match(checkReceipt({ ...receipt, passed: false }, { head, dirty: false }), /failed/);
   assert.match(receiptLine({ ...receipt, passed: false, dirty: true }), /^Full suite: FAIL .*\(uncommitted changes\)/);
+
+  const src = fs.readFileSync(new URL('../../../scripts/full-suite.mjs', import.meta.url), 'utf8');
+  assert.match(src, /manifest\.counts\?\.failed\b/);
 });

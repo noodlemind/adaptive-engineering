@@ -3,17 +3,13 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { EXIT } from './style.mjs';
 import { writeFileContained, readFileNoFollow, assertNoSymlinkAncestors, canonicalPath } from './fs-safe.mjs';
-import { DEFAULT_PROVIDER, PROVIDER_IDS } from './provider.mjs';
 
 import { projectAuthorityFile } from './project-authority.mjs';
+import { validateBlinkNotebookName } from './knowledge/blink-store.mjs';
 
 export const CONFIG_SCHEMA_VERSION = 1;
 
-export const AGENT_LIMITS = Object.freeze({
-  maxTurns: Object.freeze({ min: 1, max: 500 }),
-  maxSeconds: Object.freeze({ min: 1, max: 86_400 }),
-  toolTimeout: Object.freeze({ min: 1, max: 3600 }),
-});
+export { validateBlinkNotebookName };
 
 function usageError(message, hint) {
   return Object.assign(new Error(message), { code: 'E_USAGE', exit: EXIT.usage, hint });
@@ -81,193 +77,31 @@ export const CONFIG_SCHEMA = Object.freeze({
     restrict: (a, b) => a && b,
     description: 'whether `ae bash` may run a shell at all',
   },
-
-  'agent.enabled': {
-    type: 'boolean',
-    default: false,
-    merge: 'restrictive',
-    restrict: (a, b) => a && b,
-    description: 'master switch for the agent loop; off = no provider is ever started',
-  },
-    'agent.providers': {
-    type: 'list',
-    default: [DEFAULT_PROVIDER],
-    merge: 'restrictive',
-    restrict: (a, b) => {
-      const allowed = new Set(a);
-      return b.filter((id) => allowed.has(id));
-    },
-    description: 'enabled provider ids (disabled providers are hidden and cannot start)',
-    validate: (value) => {
-      if (!Array.isArray(value) || value.length === 0) {
-        throw usageError('agent.providers must list at least one known provider id');
-      }
-      const out = [];
-      const seen = new Set();
-      for (const raw of value) {
-        const id = String(raw ?? '').trim();
-        if (!id) continue;
-        if (!PROVIDER_IDS.includes(id)) {
-          throw usageError(
-            `unknown provider in agent.providers: ${id}`,
-            `known providers: ${PROVIDER_IDS.join(', ')}`,
-          );
-        }
-        if (seen.has(id)) continue;
-        seen.add(id);
-        out.push(id);
-      }
-      if (!out.length) {
-        throw usageError('agent.providers must list at least one known provider id');
-      }
-      return out;
-    },
-  },
-  'agent.provider': {
+  'blink.home': {
     type: 'string',
-    default: DEFAULT_PROVIDER,
-    merge: 'override',
-    description: 'default provider for `ae agent` (must also be in agent.providers)',
+    default: '',
+    merge: 'user',
+    description: 'centralized Blink workspace directory (e.g. ~/blink or a cloud-synced folder)',
+    validate: (value) => {
+      if (value && /[\x00-\x1f\x7f]/.test(value)) {
+        throw usageError('blink.home must not contain control characters');
+      }
+      return value;
+    },
   },
-  'agent.model': {
+  'blink.mode': {
+    type: 'enum',
+    values: ['fs', 'dual', 'blink'],
+    default: 'fs',
+    merge: 'user',
+    description: 'knowledge and workspace storage mode: fs, dual, or blink',
+  },
+  'blink.notebook': {
     type: 'string',
     default: '',
     merge: 'override',
-    description: 'default model id; empty means the provider default (or auto)',
-  },
-  'agent.max_turns': {
-    type: 'number',
-    default: 30,
-        merge: 'restrictive',
-    restrict: (a, b) => Math.min(a, b),
-    description: 'default turn budget for `ae agent` (--max-turns overrides)',
-    validate: (value) => {
-      const { min, max } = AGENT_LIMITS.maxTurns;
-      if (!Number.isInteger(value) || value < min || value > max) {
-        throw usageError(`agent.max_turns must be an integer from ${min} to ${max}`);
-      }
-      return value;
-    },
-  },
-  'agent.max_seconds': {
-    type: 'number',
-    default: 1800,
-    merge: 'restrictive',
-    restrict: (a, b) => Math.min(a, b),
-    description: 'default wall-clock budget in seconds for `ae agent` (--max-seconds overrides)',
-    validate: (value) => {
-      const { min, max } = AGENT_LIMITS.maxSeconds;
-      if (!Number.isInteger(value) || value < min || value > max) {
-        throw usageError(`agent.max_seconds must be an integer from ${min} to ${max}`);
-      }
-      return value;
-    },
-  },
-  'agent.profile': {
-    type: 'enum',
-    values: ['deliver', 'autonomous', 'bench', 'benchmark'],
-    default: 'autonomous',
-    merge: 'override',
-    description:
-      'optional agent track: deliver (product-minded) or autonomous/bench (verifier-shaped long-horizon; no plan/gate/compound). '
-      + 'benchmark is a test fixture alias. Does not enable agent.enabled.',
-  },
-
-    'tui.density': {
-    type: 'enum',
-    values: ['compact', 'comfortable'],
-        default: 'comfortable',
-    merge: 'override',
-    description: 'blank line between ledger blocks (comfortable, default) or none (compact)',
-  },
-  'tui.dividers': {
-    type: 'boolean',
-    default: false,
-    merge: 'override',
-    description: 'draw a rule between ledger blocks instead of relying on the tint',
-  },
-  'tui.statusline': {
-    type: 'list',
-        ordered: true,
-    default: ['plan', 'gate', 'agent', 'shell', 'run', 'knowledge'],
-    merge: 'override',
-    description: 'footer items, in order (plan, gate, agent, shell, run, knowledge)',
-    validate: (value) => {
-      const allowed = ['plan', 'gate', 'agent', 'shell', 'run', 'knowledge'];
-      for (const item of value) {
-        if (!allowed.includes(item)) {
-          throw usageError(`tui.statusline entries must be one of ${allowed.join(', ')} (got ${JSON.stringify(item)})`);
-        }
-      }
-      return value;
-    },
-  },
-  'tui.scheme': {
-    type: 'enum',
-    values: ['default', 'colorblind'],
-    default: 'default',
-    merge: 'override',
-        description: 'semantic palette: default, or colorblind (Okabe-Ito, no green/red axis)',
-  },
-  'tui.tint': {
-    type: 'enum',
-    values: ['auto', 'dark', 'light', 'off'],
-    default: 'auto',
-    merge: 'override',
-        description: 'block tint ground: auto-detect, force dark/light, or off for maximum contrast',
-  },
-  'tui.palette_chord': {
-    type: 'enum',
-    values: ['ctrl+p', 'ctrl+k', 'ctrl+space'],
-    default: 'ctrl+p',
-    merge: 'override',
-        description: 'chord that opens the command palette',
-  },
-  'tui.startup': {
-    type: 'list',
-    default: ['context', 'knowledge', 'shortcuts'],
-    merge: 'override',
-    description: 'sections shown when the ledger opens (context, knowledge, shortcuts)',
-    validate: (value) => {
-      const allowed = ['context', 'knowledge', 'shortcuts'];
-      for (const item of value) {
-        if (!allowed.includes(item)) {
-          throw usageError(`tui.startup entries must be one of ${allowed.join(', ')} (got ${JSON.stringify(item)})`);
-        }
-      }
-      return value;
-    },
-  },
-  'tui.verbosity': {
-    type: 'enum',
-    values: ['normal', 'screen-reader'],
-    default: 'normal',
-    merge: 'override',
-        description: 'screen-reader mode: no repainting region, no tints, status stated in words',
-  },
-  'tui.alt_screen': {
-    type: 'boolean',
-    default: false,
-    merge: 'override',
-        description: 'render in the alternate screen instead of the main buffer (costs scrollback)',
-  },
-  'tui.restore': {
-    type: 'number',
-    default: 8,
-    merge: 'override',
-    description: 'how many prior runs the ledger restores from the journal on open',
-    validate: (value) => {
-      if (!Number.isInteger(value) || value < 0 || value > 100) {
-        throw usageError('tui.restore must be an integer from 0 to 100');
-      }
-      return value;
-    },
-  },
-  'walkthrough.seen': {
-    type: 'boolean',
-    default: false,
-    merge: 'user',
-    description: 'first-run Adaptive Engineer walkthrough has been dismissed',
+    description: 'optional Blink notebook name (1-4 /-separated segments, e.g. project/api or team/platform)',
+    validate: (value) => (value ? validateBlinkNotebookName(value) : ''),
   },
 });
 

@@ -20,7 +20,7 @@ import { branchKeyFor } from '../lib/git-context.mjs';
 import {
   acceptedFeedbackRecord, exposureRel, exposureTotals, feedbackSummary, learningVersion, planReviewFindings, publishFeedbackRecord, readExposure, readFeedbackRecords, recordExposure, validateFeedbackFields,
 } from '../lib/learning-feedback.mjs';
-import { projectStoreDir } from '../lib/project-layout.mjs';
+import { projectStoreDir, checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { recordHash } from '../lib/review.mjs';
 import { initGit } from './helpers/cli-fixtures.mjs';
 
@@ -83,12 +83,12 @@ test('review_required and due use the full feedback history, not a hash-ordered 
 
 test('finding lookup filters review records by plan before any bound', t => {
   const c = seeded(t);
-  const dir = path.join(c.ws, '.harness/reviews/records');
+  const dir = path.join(checkoutRuntimeDir(c.ws, { home: c.home }), 'reviews/records');
   fs.mkdirSync(dir, { recursive: true });
   for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(dir, `0${sha(`other-${i}`).slice(1)}.json`), JSON.stringify({ version: 2, plan: 'docs/plans/other.md', findings: [] }));
   const finding = 'e'.repeat(64);
   fs.writeFileSync(path.join(dir, `${'f'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: PLAN, findings: [{ id: finding, reviewers: ['correctness'] }] }));
-  assert.deepEqual(planReviewFindings(c.ws, PLAN).get(finding), ['correctness']);
+  assert.deepEqual(planReviewFindings(c.ws, PLAN, null, { home: c.home }).get(finding), ['correctness']);
 });
 
 test('exposure carries the delivered layer\'s version when a protected golden and its branch twin share an ID', t => {
@@ -138,7 +138,7 @@ for (let i = 0; i < 25; i++) recordExposure({ recordRoot: ws, workspace: ws, hom
     child.on('exit', code => code === 0 ? resolve() : reject(new Error(err)));
   });
   await Promise.all([run('alpha'), run('beta')]);
-  assert.equal(readExposure(c.ws, PLAN).entries.length, 50, 'every delivered ID from both writers is retained');
+  assert.equal(readExposure(c.ws, PLAN, { home: c.home }).entries.length, 50, 'every delivered ID from both writers is retained');
 });
 
 test('readiness receipts archived by decision compaction stay citable', t => {
@@ -205,13 +205,14 @@ test('escaped notes that would exceed the feedback record limit are refused befo
   const ids = Array.from({ length: 64 }, (_, i) => `logic/item-${String(i).padStart(2, '0')}`);
   recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: ids.map(id => ({ id })) });
   const findings = Array.from({ length: 128 }, (_, i) => ({ id: sha(`finding-${i}`), reviewers: ['correctness'] }));
-  fs.mkdirSync(path.join(c.ws, '.harness/reviews/records'), { recursive: true });
-  fs.writeFileSync(path.join(c.ws, '.harness/reviews/records', `${'a'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: PLAN, findings }));
+  const recDir = path.join(checkoutRuntimeDir(c.ws, { home: c.home }), 'reviews/records');
+  fs.mkdirSync(recDir, { recursive: true });
+  fs.writeFileSync(path.join(recDir, `${'a'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: PLAN, findings }));
   const note = '\u0001'.repeat(280);
   const decision = { operation: 'x', decision: 'no-learning', rationale: 'r', recalled: ids.map(id => ({ id, verdict: 'helped', note })), findings: findings.map(({ id }) => ({ id, disposition: 'fixed', note })) };
-  assert.throws(() => validateFeedbackFields(decision, { recordRoot: c.ws, planPath: PLAN }), /feedback record limit/);
+  assert.throws(() => validateFeedbackFields(decision, { recordRoot: c.ws, planPath: PLAN, home: c.home }), /feedback record limit/);
   const plain = { ...decision, recalled: decision.recalled.map(entry => ({ ...entry, note: 'n'.repeat(280) })), findings: decision.findings.map(entry => ({ ...entry, note: 'n'.repeat(280) })) };
-  assert.ok(validateFeedbackFields(plain, { recordRoot: c.ws, planPath: PLAN }).findings.length === 128, 'a full record with plain notes still fits');
+  assert.ok(validateFeedbackFields(plain, { recordRoot: c.ws, planPath: PLAN, home: c.home }).findings.length === 128, 'a full record with plain notes still fits');
 });
 
 test('feedback history is never scanned while feedback is off, once per status or packet otherwise, and oversized records are refused', t => {
@@ -239,13 +240,13 @@ test('feedback history is never scanned while feedback is off, once per status o
 
 test('finding lookup reads only the header of another plan\'s review record', t => {
   const c = seeded(t);
-  const dir = path.join(c.ws, '.harness/reviews/records');
+  const dir = path.join(checkoutRuntimeDir(c.ws, { home: c.home }), 'reviews/records');
   fs.mkdirSync(dir, { recursive: true });
   const bulky = { version: 2, plan: 'docs/plans/other.md', findings: Array.from({ length: 400 }, (_, i) => ({ id: sha(`f-${i}`), reviewers: ['correctness'], summary: 'y'.repeat(200) })) };
   for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(dir, `0${sha(`bulky-${i}`).slice(1)}.json`), `${JSON.stringify(bulky, null, 2)}\n`);
   const finding = 'e'.repeat(64);
   fs.writeFileSync(path.join(dir, `${'f'.repeat(64)}.json`), `${JSON.stringify({ version: 2, plan: PLAN, findings: [{ id: finding, reviewers: ['tests'] }] }, null, 2)}\n`);
-  const run = observed(c, () => planReviewFindings(c.ws, PLAN));
+  const run = observed(c, () => planReviewFindings(c.ws, PLAN, null, { home: c.home }));
   assert.deepEqual(run.value.get(finding), ['tests']);
   assert.ok(run.bytes() < 20 * 8192 + 4096, `read ${run.bytes()} bytes; other plans' records are skipped from their header`);
 });
@@ -624,7 +625,7 @@ test('an index current for an older request still derives the plan\'s newest rec
 });
 
 const writeExposure = (c, entries) => {
-  const file = path.join(c.ws, exposureRel(PLAN));
+  const file = path.join(checkoutRuntimeDir(c.ws, { home: c.home }), exposureRel(PLAN));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify({ version: 1, plan: PLAN, entries }, null, 2)}\n`);
 };
@@ -667,7 +668,7 @@ test('F4b: a malformed ID with only a past time is dropped, and a count below on
 
 test('F5: the delivered gate accepts only well-formed exposure entries, with a hex version', t => {
   const c = seeded(t);
-  const check = id => () => validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id, verdict: 'helped' }] }, { recordRoot: c.ws, planPath: PLAN });
+  const check = id => () => validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id, verdict: 'helped' }] }, { recordRoot: c.ws, planPath: PLAN, home: c.home });
   const now = new Date().toISOString(), late = new Date(Date.now() + 60 * 60 * 1000).toISOString();
   writeExposure(c, [
     { id: 'ghost/one', lastExposedAt: 'never', count: -5, version: 'v'.repeat(2000) },
@@ -909,15 +910,15 @@ test('G4: a backward clock correction never deletes an exposure count', t => {
   const c = seeded(t);
   const late = new Date(Date.now() + 10 * 60 * 1000).toISOString();
   writeExposure(c, [{ id: c.id, layer: 'golden', firstExposedAt: late, lastExposedAt: late, count: 7 }]);
-  const gate = validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id: c.id, verdict: 'helped' }] }, { recordRoot: c.ws, planPath: PLAN });
+  const gate = validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id: c.id, verdict: 'helped' }] }, { recordRoot: c.ws, planPath: PLAN, home: c.home });
   assert.deepEqual(gate.recalled.map(entry => entry.id), [c.id], 'the gate accepts the entry');
-  assert.equal(exposureTotals(c.ws).get(c.id)?.exposed, 7, 'totals count it');
-  assert.ok(Date.parse(exposureTotals(c.ws).get(c.id).last_exposed) <= Date.now(), 'last_exposed reads as no later than the present');
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get(c.id)?.exposed, 7, 'totals count it');
+  assert.ok(Date.parse(exposureTotals(c.ws, { home: c.home }).get(c.id).last_exposed) <= Date.now(), 'last_exposed reads as no later than the present');
   const next = recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [{ id: 'real/learning' }] });
   assert.equal(next.entries.find(entry => entry.id === c.id)?.count, 7, 'the count survives another recordExposure');
   const again = recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [{ id: c.id }] });
   assert.equal(again.entries.find(entry => entry.id === c.id)?.count, 8);
-  assert.equal(exposureTotals(c.ws).get(c.id).exposed, 8);
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get(c.id).exposed, 8);
 });
 
 // Tenth review pass (PR #123): a transient read failure never downgrades an index, the reconciliation sweep is off the
@@ -1228,10 +1229,10 @@ test('K6: an exposure entry with a malformed first exposure is dropped; one late
     { id: 'ok/first', layer: 'golden', firstExposedAt: past, lastExposedAt: past, count: 2 },
   ]);
   for (const id of ['bad/first', 'loose/first']) {
-    assert.throws(() => validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id, verdict: 'helped' }] }, { recordRoot: c.ws, planPath: PLAN }), /never delivered/, id);
-    assert.equal(exposureTotals(c.ws).has(id), false, id);
+    assert.throws(() => validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id, verdict: 'helped' }] }, { recordRoot: c.ws, planPath: PLAN, home: c.home }), /never delivered/, id);
+    assert.equal(exposureTotals(c.ws, { home: c.home }).has(id), false, id);
   }
-  assert.equal(exposureTotals(c.ws).get('late/first')?.exposed, 2, 'a first exposure later than the last keeps its count');
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get('late/first')?.exposed, 2, 'a first exposure later than the last keeps its count');
   const next = recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [{ id: 'real/learning' }] });
   assert.deepEqual(next.entries.map(entry => entry.id).sort(), ['late/first', 'ok/first', 'real/learning']);
   assert.ok(next.entries.every(entry => entry.firstExposedAt === undefined || Date.parse(entry.firstExposedAt) <= Date.parse(entry.lastExposedAt)), 'no first exposure is carried forward later than the last');
@@ -1243,8 +1244,8 @@ test('K6b: legacy exposure data whose first exposure follows its last (a backwar
   // An earlier writer kept the first exposure and wrote a last exposure from a clock set back by an hour.
   const first = new Date(Date.now() - 10 * 60 * 1000).toISOString(), last = new Date(Date.now() - 70 * 60 * 1000).toISOString();
   writeExposure(c, [{ id: c.id, layer: 'golden', version: c.version, firstExposedAt: first, lastExposedAt: last, count: 5 }]);
-  assert.equal(exposureTotals(c.ws).get(c.id)?.exposed, 5, 'the count is not deleted');
-  const gate = validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id: c.id, verdict: 'helped' }] }, { recordRoot: c.ws, planPath: PLAN });
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get(c.id)?.exposed, 5, 'the count is not deleted');
+  const gate = validateFeedbackFields({ operation: 'x', decision: 'no-learning', rationale: 'r', recalled: [{ id: c.id, verdict: 'helped' }] }, { recordRoot: c.ws, planPath: PLAN, home: c.home });
   assert.deepEqual(gate.recalled.map(entry => [entry.id, entry.version]), [[c.id, c.version]], 'recalled cites the delivered learning');
   const again = recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [{ id: c.id }] });
   assert.equal(again.entries.find(entry => entry.id === c.id).count, 6, 'the next delivery adds to the legacy count');

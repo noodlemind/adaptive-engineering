@@ -59,7 +59,7 @@ function main() {
     if (observed.exit !== 0 || observed.value.truncated || observed.value.sha256 !== source.sha256) fail('Executed proof is unavailable, changed or exceeds the retrieval bound');
     try { verification = JSON.parse(observed.value.excerpt); } catch { fail('Executed proof must be JSON'); }
   }
-  const sessionRead = run('get', ['--path', '.harness/session.json', '--max-bytes', '65536', '--lines', '10000']);
+  const sessionRead = run('get', ['--path', 'session.json', '--max-bytes', '65536', '--lines', '10000']);
   if (sessionRead.exit !== 0 || sessionRead.value.truncated) fail('Recorded mutation session is unavailable or exceeds the retrieval bound');
   let session;
   try { session = JSON.parse(sessionRead.value.excerpt); } catch { fail('Recorded mutation session must be JSON'); }

@@ -79,7 +79,7 @@ Product scoped solution.
 }
 
 export function writeChecks(workspace, checks) {
-  const configDir = path.join(workspace, '.github', 'harness');
+  const configDir = path.join(workspace, '.ae-project');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(
     path.join(configDir, 'checks.yaml'),
@@ -115,7 +115,7 @@ export function writeVersionedPlan(workspace, {
 } = {}) {
   const plansDir = path.join(workspace, 'docs', 'plans');
   fs.mkdirSync(plansDir, { recursive: true });
-  if (!fs.existsSync(path.join(workspace, '.github/harness/checks.yaml')) && required.length) {
+  if (!fs.existsSync(path.join(workspace, '.ae-project/checks.yaml')) && required.length) {
     writeChecks(workspace, Object.fromEntries(required.map(name => [name, { command: [process.execPath, '-e', 'process.exit(0)'] }])));
   }
   const rel = `docs/plans/${name}`;
@@ -216,12 +216,12 @@ export function initGit(workspace) {
   assert.equal(run(['commit', '-qm', 'baseline']).status, 0);
 }
 
-export function runHook(name, workspace, toolInput = {}) {
+export function runHook(name, workspace, toolInput = {}, options = {}) {
   return spawnSync(process.execPath, [path.join(packageRoot, 'corpus', 'hooks', name)], {
     cwd: workspace,
     input: JSON.stringify({ workspace, tool_input: toolInput }),
     encoding: 'utf8',
-    env: { ...process.env, HARNESS_HOME: process.env.HARNESS_HOME || cliHarnessHome(), HARNESS_ENFORCEMENT: 'enforce', HARNESS_BIN: path.join(packageRoot, 'bin', 'ae.mjs') },
+    env: { ...process.env, HARNESS_HOME: process.env.HARNESS_HOME || cliHarnessHome(), HARNESS_ENFORCEMENT: 'enforce', HARNESS_BIN: path.join(packageRoot, 'bin', 'ae.mjs'), ...(options.env || {}) },
   });
 }
 
@@ -252,8 +252,8 @@ export function assertHookBlocked(result, pattern) {
   return response;
 }
 
-export function recordSuccessfulEdit(workspace, toolInput) {
-  return hookResponse(runHook('record-successful-edit.mjs', workspace, toolInput));
+export function recordSuccessfulEdit(workspace, toolInput, options = {}) {
+  return hookResponse(runHook('record-successful-edit.mjs', workspace, toolInput, options));
 }
 
 /** Shared technical notes for primitive-path gate tests. */

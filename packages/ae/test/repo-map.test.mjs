@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { tokenize } from '../lib/tokenize.mjs';
 import { extract } from '../lib/repo-map/lexical-extractor.mjs';
 import { buildRepoMap, writeCodebaseMap } from '../lib/repo-map/index.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { indexStatus } from '../lib/index-status.mjs';
 import { resolveIndexDir } from '../lib/recall-config.mjs';
 import { manifestCorpusContent } from '../lib/knowledge-manifest.mjs';
@@ -164,7 +165,7 @@ test('index --status reports drift deterministically', () => {
   fs.writeFileSync(path.join(indexDir, 'meta.json'), JSON.stringify({ version: POSTINGS_INDEX_VERSION - 1, headSha: head, updated: '2026-01-01', entryCount: 1 }));
   const obsoleteFormat = indexStatus({ workspace: ws, copilotHome: home, home: harnessHome });
   assert.equal(obsoleteFormat.stale, true);
-  assert.match(obsoleteFormat.knowledge.recommendation, /format 1 is obsolete.*ae index/i);
+  assert.match(obsoleteFormat.knowledge.recommendation, new RegExp(`format ${POSTINGS_INDEX_VERSION - 1} is obsolete.*ae index`, 'i'));
 
   fs.rmSync(ws, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
@@ -214,8 +215,8 @@ test('writeCodebaseMap does not follow a symlinked docs/ directory', () => {
 
   const result = writeCodebaseMap({ workspace: ws });
   assert.ok(result);
-  assert.equal(result.path, '.harness/codebase-map.md');
-  assert.ok(fs.existsSync(path.join(ws, '.harness', 'codebase-map.md')));
+  assert.equal(result.path, 'codebase-map.md');
+  assert.ok(fs.existsSync(path.join(checkoutRuntimeDir(ws), 'codebase-map.md')));
   assert.ok(!fs.existsSync(path.join(outside, 'codebase-map.md')), 'nothing written through the symlink');
 
   fs.rmSync(ws, { recursive: true, force: true });
@@ -240,8 +241,8 @@ test('writeCodebaseMap writes to session map when docs/plans is absent', () => {
   const { ws } = gitRepo({ 'a.js': 'export const a = 1;' });
   const result = writeCodebaseMap({ workspace: ws });
   assert.ok(result);
-  assert.equal(result.path, '.harness/codebase-map.md');
-  assert.ok(fs.existsSync(path.join(ws, '.harness', 'codebase-map.md')));
+  assert.equal(result.path, 'codebase-map.md');
+  assert.ok(fs.existsSync(path.join(checkoutRuntimeDir(ws), 'codebase-map.md')));
   fs.rmSync(ws, { recursive: true, force: true });
 });
 

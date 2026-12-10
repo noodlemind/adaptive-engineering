@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { test, after } from 'node:test';
 import { EXIT } from '../lib/style.mjs';
 import { dispatch, registerCommand } from '../lib/registry.mjs';
+import { eventPath } from '../lib/events.mjs';
+import { sessionPath } from '../lib/session.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -265,7 +267,7 @@ test('CLI: a non-lane-aware command (gate) rejects --output json-envelope with a
   assert.equal(result.status, 2);
   assert.match(result.stderr, /gate does not support --output json-envelope/);
   assert.match(result.stderr, /lane-bearing commands/);
-    assert.equal(fs.existsSync(path.join(workspace, '.harness', 'session.json')), false, 'gate must not have run at all');
+    assert.equal(fs.existsSync(sessionPath(workspace)), false, 'gate must not have run at all');
 });
 
 test('dispatch: a non-lane-aware command (gate) rejects ctx.output "json" with a structured E_USAGE error naming lane-bearing commands', async () => {
@@ -345,7 +347,7 @@ test('CLI: the agent_lane event byte count equals the bytes actually written to 
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.stdout.endsWith('\n'), 'the emitted text is newline-terminated (inside the budget)');
 
-  const eventsFile = path.join(workspace, '.harness', 'events.jsonl');
+  const eventsFile = eventPath(workspace);
   assert.ok(fs.existsSync(eventsFile), 'the agent lane run must have recorded events');
   const rows = fs.readFileSync(eventsFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   const metered = rows.find((r) => r.type === 'agent_lane');

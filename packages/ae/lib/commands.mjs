@@ -26,18 +26,16 @@ import { reconcileApprovedDelegation } from './hosts/personal-resource.mjs';
 import { withGitIdentityCache } from './git-observation-cache.mjs';
 import { leftoverWorkspaceArtifacts, runMigrateLayout } from './migrate-layout.mjs';
 import { migrateHome } from './migrate-home.mjs';
-import { selectIntent, intentSourcesCheck } from './intent-sources.mjs';
+import { intentSourcesCheck } from './intent-sources.mjs';
 import { runGate, publishGateSession } from './gate.mjs';
-import { prepareNextTool } from './prepare.mjs';
 import { runIndexKnowledge } from './index-knowledge.mjs';
 import { configuredVSCodeSettingsPaths, configureVSCodeSettings, preserveVSCodeHomes } from './vscode-settings.mjs';
 import { parseQueryFromArgv } from './argv.mjs';
 import { readEvents, summarizeEvents, writeEvent } from './events.mjs';
 import { usageFields } from './token-meter.mjs';
 import { installHarnessBin } from './install-harness-bin.mjs';
-import { resolveHarnessBin, agentHarnessCommand, writeHarnessRunner, RUNNER_VERSION } from './resolve-harness-bin.mjs';
+import { resolveHarnessBin, agentHarnessCommand } from './resolve-harness-bin.mjs';
 import { installGlobalHarnessShim, configureShellPath, globalHarnessShimPath } from './global-bin.mjs';
-import { installVSCodeBridge, uninstallVSCodeBridge } from './install-vscode-bridge.mjs';
 import { readSession, writeSession } from './session.mjs';
 import { loadPolicy, publishPolicySnapshot } from './policy.mjs';
 import { loadPlan } from './plan-parse.mjs';
@@ -47,11 +45,8 @@ import { migrateStrandedStore, purgeAll, purgeEpisode, rebuildStore } from './kn
 import { createStyle, keyWidthFor, clampNote, EXIT } from './style.mjs';
 import { redactedJson } from './redact.mjs';
 import { planRevision, planWorkflow } from './plan-decisions.mjs';
-import { sharedIntentCheck } from './domain-bindings.mjs';
-import { domainLinkCheck } from './domain-delivery.mjs';
-import { planHome } from './domain-context.mjs';
-import { experimentStatus, experimentEditabilityCheck } from './experiment-state.mjs';
-import { experimentInputsCheck } from './experiment-measurement.mjs';
+import { planHome } from './plan-authority.mjs';
+import { checkoutRuntimeDir } from './project-layout.mjs';
 import { gapEvidenceCheck } from './plan-readiness.mjs';
 import { validatePlanSchema } from './plan-schema.mjs';
 import { prepareConsolidationPacket, applyConsolidationProposal } from './knowledge/packet-ops.mjs';
@@ -59,7 +54,7 @@ import { prepareConsolidationPacket, applyConsolidationProposal } from './knowle
 import { ensureIndexes } from './ensure-indexes.mjs';
 import { indexStatus } from './index-status.mjs';
 import { buildStructuralIndex, readStructuralIndex, renderStructuralDigest, validateSinceRef } from './repo-map/structural-index.mjs';
-import { createTreesitterExtract } from './repo-map/treesitter-extractor.mjs';
+import { createTreesitterExtract, packageGrammarRoots } from './repo-map/treesitter-extractor.mjs';
 import { writeCodebaseMap } from './repo-map/index.mjs';
 import { KNOWLEDGE_COMMIT_MODES, KNOWLEDGE_MODES, inertLine, listLearnings, readStoreConfig, storeDir, writeStaleExclusions, writeStoreConfig, writeFeedbackConfig, writeRecheckConfig } from './knowledge/store.mjs';
 import { assertNoSymlinkAncestors } from './fs-safe.mjs';
@@ -179,7 +174,7 @@ export async function cmdInstallOrUpgrade(command, argv) {
   const copilotHome = resolveCopilotHome(flags.copilotHome);
   const retired = loadRetired(pkgRoot);
   const logger = (m) => log(flags, m);
-  const allStats = { vscode: null, intellij: null, vscodeBridge: null };
+  const allStats = { vscode: null, intellij: null };
   const ownershipWarnings = [];
   const selectedHomes = new Map();
   const homeKey = home => process.platform === 'win32' ? installationRoot(home).toLowerCase() : installationRoot(home);
@@ -240,13 +235,6 @@ export async function cmdInstallOrUpgrade(command, argv) {
     const binStats = installHarnessBin(pkgRoot, copilotHome, flags, logger);
     allStats.harnessBin = binStats;
     allStats.globalShim = installGlobalHarnessShim(copilotHome, flags, logger);
-    if (flags.targets.has('vscode')) {
-      allStats.vscodeBridge = installVSCodeBridge({
-        packageRoot: pkgRoot,
-        dryRun: flags.dryRun,
-        log: logger,
-      });
-    }
     if (flags.configurePath) {
       allStats.pathConfig = configureShellPath(copilotHome, flags, logger);
     }
@@ -263,15 +251,6 @@ export async function cmdInstallOrUpgrade(command, argv) {
     mergeIntelliJInstructions(assets, ij, flags, logger);
   }
 
-    const runnerWorkspace = path.resolve(flags.workspace);
-  if (fs.existsSync(path.join(runnerWorkspace, '.harness', 'run.mjs'))) {
-    try { allStats.runner = writeHarnessRunner(runnerWorkspace, flags.dryRun); }
-    catch (error) {
-      if (command !== 'upgrade') throw error;
-      allStats.runner = { path: path.join(runnerWorkspace, '.harness/run.mjs'), error: { code: error.code || null, message: error.message, hint: error.hint || null } };
-    }
-  }
-
   const files = new Set([...(allStats.vscode?.files || []), ...(allStats.harnessBin?.files || [])]);
   if (allStats.globalShim?.path) {
     files.add('bin/ae');
@@ -282,8 +261,6 @@ export async function cmdInstallOrUpgrade(command, argv) {
       if (rel.startsWith('.harness-bin/')) files.add(rel);
     }
   }
-  const vscodeBridge = allStats.vscodeBridge || previousLock?.vscodeBridge || null;
-
   for (const entry of selectedHomes.values()) {
     const ownedFiles = new Set();
     for (const rel of entry.owned.files) {
@@ -296,17 +273,16 @@ export async function cmdInstallOrUpgrade(command, argv) {
       for (const rel of allStats.intellij?.files || []) ownedFiles.add(rel);
       if (allStats.intellij?.files.some(rel => rel.startsWith('instructions/') && rel.endsWith('.instructions.md'))) ownedFiles.add('global-copilot-instructions.md');
     }
-    const bridge = atCopilot ? vscodeBridge || entry.previous?.vscodeBridge : null;
     writeLock(entry.home, {
       lockVersion: 2,
       installationRoot: installationRoot(entry.home),
       package: 'ae-harness', version, installedAt: new Date().toISOString(), command,
       targets: entry.installedTargets, files: [...ownedFiles].sort(), retiredApplied: retired,
-      ...(bridge ? { vscodeBridge: bridge } : {}),
     }, flags.dryRun);
   }
 
   const delegation = [...selectedHomes.values()].map(entry => ({ configHome: entry.home, ...reconcileApprovedDelegation({ configHome: entry.home, home: flags.harnessHome, host: 'copilot', dryRun: flags.dryRun }) }));
+  const runnerWorkspace = path.resolve(flags.workspace);
   const workspace = readWorkspaceOutcome({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome });
   const checkReadiness = workspace.checkReadiness || inspectCheckReadiness({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome });
   const installation = { status: flags.dryRun ? 'planned' : 'completed', runtime: path.join(copilotSelected ? path.join(copilotHome, '.ae-bin') : pkgRoot, 'bin/ae.mjs') };
@@ -319,7 +295,6 @@ export async function cmdInstallOrUpgrade(command, argv) {
           copilotHome,
           dryRun: flags.dryRun,
           vscode: allStats.vscode,
-          vscodeBridge: allStats.vscodeBridge,
           intellij: allStats.intellij,
           runner: allStats.runner ?? null,
           checkReadiness,
@@ -334,7 +309,7 @@ export async function cmdInstallOrUpgrade(command, argv) {
     );
   } else {
     console.log('');
-    const keyWidth = keyWidthFor([command, 'vscode/cli', 'VS Code bridge', 'intellij', 'global cli']);
+    const keyWidth = keyWidthFor([command, 'vscode/cli', 'intellij', 'global cli']);
     console.log(
       ui.line({ state: 'ok', key: command, value: version, note: copilotHome, keyWidth })
     );
@@ -353,16 +328,6 @@ export async function cmdInstallOrUpgrade(command, argv) {
         ui.line({
           key: 'intellij',
           value: `+${allStats.intellij.created} ~${allStats.intellij.updated} =${allStats.intellij.unchanged}`,
-          keyWidth,
-        })
-      );
-    }
-    if (allStats.vscodeBridge) {
-      console.log(
-        ui.line({
-          key: 'VS Code bridge',
-          value: `${allStats.vscodeBridge.id}@${allStats.vscodeBridge.version}`,
-          note: 'reload VS Code to activate',
           keyWidth,
         })
       );
@@ -467,19 +432,11 @@ function readStatusDomainResult(flags, copilotHome) {
     const plan = loadPlan(workspace, flags.plan, { home: flags.harnessHome });
     if (!plan) return { pass: false, version: null, digest: null, revision: null, schema: { pass: false, version: null }, message: 'Plan is missing, has an unsupported schema or extension, or is outside the selected project authority' };
     const home = planHome(workspace, plan);
-    const evidence = readEvidence(workspace, plan.path);
+    const evidence = readEvidence(workspace, plan.path, { home });
     const intent = intentSourcesCheck(plan, workspace);
     const gaps = gapEvidenceCheck(workspace, plan);
-    const shared = sharedIntentCheck(workspace, plan, { home });
-    const domainLink = domainLinkCheck({ workspace, plan, copilotHome, home });
     const schema = plan.fm.plan_schema !== undefined || plan.fm.plan_format !== undefined ? validatePlanSchema(plan) : { pass: true, version: null };
-    let experiment = null;
-    if (flags.contractDigest && plan.fm.experiment) {
-      experiment = experimentEditabilityCheck({ workspace, plan, home });
-      const state = experimentStatus({ workspace, plan, home });
-      if (experiment.pass && !experimentInputsCheck({ workspace, plan, accepted: state.series?.acceptedInputs, copilotHome, home }).pass) experiment = { pass: false, files: [], message: 'Frozen experiment inputs changed' };
-    }
-    const result = flags.validateCompletion ? validateCompletion({ workspace, plan, copilotHome }) : flags.contractDigest ? { version: Number(plan.fm.plan_schema) >= 4 ? 4 : Number(plan.fm.plan_schema) >= 3 ? 3 : plan.fm.intent_source_policy === 'content-v1' ? 2 : 1, digest: intent.pass && gaps.pass && schema.pass && shared.pass && domainLink.pass ? planDigest(plan.text) : null, revision: planRevision(plan.text), intent, gaps, shared, domainLink, schema, ...(experiment ? { experiment } : {}) }
+    const result = flags.validateCompletion ? validateCompletion({ workspace, plan, copilotHome }) : flags.contractDigest ? { version: plan.fm.intent_source_policy === 'content-v1' ? 2 : 1, digest: intent.pass && gaps.pass && schema.pass ? planDigest(plan.text) : null, revision: planRevision(plan.text), intent, gaps, schema }
       : { ...validateEvidence({ workspace, plan, evidence, maxAgeHours: loadPolicy(workspace, null, { copilotHome, home }).evidenceTtlHours, copilotHome }), evidenceIdentity: createHash('sha256').update(JSON.stringify(evidence)).digest('hex') };
     return flags.contractDigest ? { ...result, workflow: planWorkflow(plan, { workspace }) } : result;
   }
@@ -595,6 +552,16 @@ export async function cmdInitRepo(argv) {
         value: exitCode ? `seeded with ${migrateConflicts} migrate conflict(s)` : 'done',
       })
     );
+    if (stats.trust) {
+      console.log(
+        ui.line({
+          state: stats.trust.trusted ? 'ok' : 'warn',
+          key: 'trust',
+          value: stats.trust.state,
+          note: stats.trust.trusted ? 'approved' : 'run `ae trust approve` before Engineer can deliver',
+        })
+      );
+    }
     console.log(
       ui.paint(
         'muted',
@@ -602,7 +569,7 @@ export async function cmdInitRepo(argv) {
       )
     );
     if (exitCode) printNext('ae migrate  # resolve leftover docs/ conflicts');
-    else if (!selectIntent(workspace, '').length) printNext(prepareNextTool(workspace));
+    else if (!stats.trust?.trusted) printNext('ae trust approve  # review and approve project policy and checks before delivery');
     else printNext('ae index --status');
   }
   return exitCode;
@@ -673,9 +640,10 @@ export async function cmdIndex(argv) {
   }
 
     if (hasFlag(argv, '--structural')) {
+    const home = flags.harnessHome || flags.home || process.env.AE_HOME || process.env.HARNESS_HOME;
     const since = flags.since ? validateSinceRef(workspace, flags.since) : null;
-    const extractor = await createTreesitterExtract();
-    const result = await buildStructuralIndex({ workspace, extractor, since, dryRun: flags.dryRun, log: logger });
+    const extractor = await createTreesitterExtract({ grammarRoots: packageGrammarRoots() });
+    const result = await buildStructuralIndex({ workspace, home, extractor, since, dryRun: flags.dryRun, log: logger });
     const integrity = (result.meta.integrityFailures || []).length > 0;
     const persistFailed = !flags.dryRun && !result.written;
     writeEvent(workspace, flags, {
@@ -742,7 +710,7 @@ export async function cmdIndex(argv) {
       );
       // Agent lane (§9): the budgeted inert digest, never raw index JSON.
       if (result.written) {
-        const index = readStructuralIndex(workspace);
+        const index = readStructuralIndex(workspace, { home });
         if (index) {
           for (const line of renderStructuralDigest(index).body.split('\n')) {
             console.log(ui.paint('muted', `  ${line}`));
@@ -755,7 +723,7 @@ export async function cmdIndex(argv) {
 
   // Stamp the current git HEAD so `index --status` can measure drift later.
   const head = spawnSyncHead(workspace);
-  const home = flags.harnessHome || flags.home || process.env.HARNESS_HOME;
+  const home = flags.harnessHome || flags.home || process.env.AE_HOME || process.env.HARNESS_HOME;
   const result = runIndexKnowledge({
     knowledgeRoot,
     workspace,
@@ -766,7 +734,7 @@ export async function cmdIndex(argv) {
   });
   // Refresh the committed codebase map alongside the knowledge index.
   try {
-    const map = writeCodebaseMap({ workspace, dryRun: flags.dryRun });
+    const map = writeCodebaseMap({ workspace, dryRun: flags.dryRun, home });
     if (map) {
       result.codebaseMap = map;
       logger(`wrote ${map.path} (~${map.tokens} tokens)`);
@@ -776,7 +744,7 @@ export async function cmdIndex(argv) {
   }
     if (!flags.dryRun) {
     try {
-      const dir = storeDir(workspace);
+      const dir = storeDir(workspace, { home });
       if (fs.existsSync(dir)) {
         const excluded = {};
         for (const l of listLearnings(dir)) {
@@ -798,7 +766,7 @@ export async function cmdIndex(argv) {
   let code = null;
   let codeError = null;
   try {
-    const extractor = await createTreesitterExtract();
+    const extractor = await createTreesitterExtract({ grammarRoots: packageGrammarRoots() });
     code = await buildStructuralIndex({
       workspace,
       home,
@@ -894,9 +862,10 @@ export async function cmdOrient(argv) {
     return 0;
   }
   const { flags, workspace, query, result } = computed;
+  const runtimeDir = checkoutRuntimeDir(workspace, { home: flags.harnessHome || flags.home });
   const orientPack = (() => {
     try {
-      return fs.readFileSync(path.join(workspace, result.contextPack), 'utf8');
+      return result.contextPack ? fs.readFileSync(path.join(runtimeDir, result.contextPack), 'utf8') : '';
     } catch {
       return '';
     }
@@ -956,7 +925,7 @@ export async function cmdGate(argv) {
   result.projectPolicyIgnored = policy.projectPolicyIgnored;
   result.projectPolicyError = policy.projectPolicyError ?? null;
   result.policyExitCode = policyExitCode;
-  publishGateSession({ workspace, result, policy, dryRun: flags.dryRun });
+  publishGateSession({ workspace, result, policy, dryRun: flags.dryRun, home: flags.harnessHome || flags.home });
   writeEvent(workspace, flags, {
     type: 'gate',
     command: 'gate',
@@ -1026,7 +995,8 @@ export async function cmdVerify(argv, ctx = {}) {
       ? EXIT.timedOut
       : exitCodeForOutcome(result.outcome, result.enforcement);
 
-  const previous = readSession(workspace) || {};
+  const sessionHome = flags.harnessHome || flags.home;
+  const previous = readSession(workspace, { home: sessionHome }) || {};
   writeSession(
     workspace,
     {
@@ -1037,7 +1007,8 @@ export async function cmdVerify(argv, ctx = {}) {
       lastEvidencePath: result.evidencePath,
       ...(typeof diffFingerprint === 'string' ? { diffFingerprint } : {}),
     },
-    flags.dryRun
+    flags.dryRun,
+    { home: sessionHome }
   );
   writeEvent(workspace, flags, {
     type: 'verify',
@@ -1164,7 +1135,9 @@ export async function cmdRecall(argv) {
 export async function cmdEvents(argv) {
   const flags = parseFlags(argv);
   const workspace = path.resolve(flags.workspace);
+  const home = flags.harnessHome || flags.home;
   const events = readEvents(workspace, {
+    home,
     limit: Number.isFinite(flags.limit) ? flags.limit : 20,
     session: flags.session,
     failures: flags.failures,
@@ -1226,7 +1199,7 @@ export async function cmdReport(argv) {
   if (flags.facts) {
     if (flags.growth || flags.sync || flags.global || flags.check) throw Object.assign(new Error('--facts cannot combine with event report modes'), { code: 'E_USAGE', exit: 2 });
     const maxBytes = argv.some(a => a === '--max-bytes' || a.startsWith('--max-bytes=')) ? flags.maxBytes : 16384;
-    const facts = buildFactualReport({ workspace, copilotHome, planPath: flags.plan, maxBytes });
+    const facts = buildFactualReport({ workspace, copilotHome, home: flags.harnessHome, planPath: flags.plan, maxBytes });
     if (flags.json) emitJson(flags, facts);
     else console.log(JSON.stringify(facts));
     return 0;
@@ -1234,10 +1207,12 @@ export async function cmdReport(argv) {
 
   // Adaptive Engineering session-end growth report (kernel-only; no LLM).
   if (flags.growth) {
-    const events = loadReportEvents({ workspace });
+    const home = flags.harnessHome || flags.home;
+    const events = loadReportEvents({ workspace, home });
     const growth = buildGrowthReport({
       workspace,
       copilotHome,
+      home,
       events,
       plan: flags.plan || null,
     });
@@ -1247,17 +1222,18 @@ export async function cmdReport(argv) {
   }
 
 
+  const home = flags.harnessHome || flags.home;
   let base = null;
   if (flags.sync || flags.global) {
     if (flags.sync) {
-      const synced = store.syncWorkspaceEvents({ workspace });
+      const synced = store.syncWorkspaceEvents({ workspace, home });
       if (!flags.json) {
         console.log(ui.line({ state: 'ok', key: 'sync', value: `${synced.added} new event(s)`, note: synced.file }));
       }
     }
     if (flags.global) base = store.readGlobalEvents();
   }
-  if (base === null) base = loadReportEvents({ workspace });
+  if (base === null) base = loadReportEvents({ workspace, home });
 
   // Overlay real host usage (if any adapter has it) on top of harness estimates.
   const merged = mergeHostUsage(base, collectHostUsage({
@@ -1265,7 +1241,7 @@ export async function cmdReport(argv) {
     host: flags.host,
     copilotHome,
   }));
-  const report = buildReport({ workspace, copilotHome, events: merged });
+  const report = buildReport({ workspace, copilotHome, events: merged, home });
 
   if (flags.check) {
     if (hasBudgetBreach(report)) {
@@ -1905,7 +1881,7 @@ export async function cmdKnowledge(argv) {
     if (subcommand === 'promote') {
     const logger = (m) => log(flags, m);
     const ids = flags.ids ? flags.ids.split(',').map((s) => s.trim()).filter(Boolean) : null;
-    const result = buildPromotionOps({ workspace, branchKey: flags.branch, ids, all: flags.all, log: logger });
+    const result = buildPromotionOps({ workspace, home: flags.harnessHome, branchKey: flags.branch, ids, all: flags.all, log: logger });
     writeEvent(workspace, flags, {
       type: 'knowledge',
       command: 'knowledge',
@@ -2188,9 +2164,6 @@ export async function cmdUninstall(argv) {
       continue;
     }
     fs.rmSync(dest, { recursive: true, force: true });
-    removed++;
-  }
-  if (uninstallVSCodeBridge(lock.vscodeBridge, { dryRun: flags.dryRun, log: (message) => log(flags, message) })) {
     removed++;
   }
   if (!flags.dryRun) {

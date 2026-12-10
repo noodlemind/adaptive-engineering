@@ -5,7 +5,7 @@ import { planRevision } from './plan-decisions.mjs';
 import { trustStatus } from './trust.mjs';
 
 export function observeDeliveryAction({ operation, phase, workspace, sessionId, session, home, value, toolCallId, callSignature, eventTimestamp, explicitPlan }) {
-  const binding = { workspace, sessionId, lastEditAt: session?.lastEditAt, eventTimestamp };
+  const binding = { workspace, home, sessionId, lastEditAt: session?.lastEditAt, eventTimestamp };
   if (phase === 'pre' && operation === 'orient' && !armHostDelivery(binding)) return;
   if (operation === 'orient' && !explicitPlan) return;
   const call = correlateHostDeliveryCall({ ...binding, operation, phase, toolCallId, callSignature });
@@ -24,7 +24,7 @@ export function observeDeliveryAction({ operation, phase, workspace, sessionId, 
 }
 
 export function preEditDeliveryContinuation({ workspace, sessionId, session, home, copilotHome }) {
-  const delivery = hostDeliveryReceipt({ workspace, sessionId, lastEditAt: session.lastEditAt });
+  const delivery = hostDeliveryReceipt({ workspace, home, sessionId, lastEditAt: session.lastEditAt });
   if (!delivery) return null;
   const result = (stage, reason) => ({ reason: delivery.claim(stage) ? reason : null });
   const plan = delivery.planPath && loadPlan(workspace, delivery.planPath, { home });

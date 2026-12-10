@@ -157,11 +157,11 @@ jobs:
         host-setup.test.mjs install-boundaries.test.mjs install-lock-ownership.test.mjs
         install-runtime-transaction.test.mjs install-targets.test.mjs
         knowledge-path-safety.test.mjs listing-redaction.test.mjs
-        paths.test.mjs process-identity.test.mjs redact.test.mjs
+        paths.test.mjs redact.test.mjs
         runner-output.test.mjs runner-settlement.test.mjs runner.test.mjs
         setup-git-hygiene.test.mjs style.test.mjs
         test-process-isolation.test.mjs trust-boundaries.test.mjs trust-recovery.test.mjs
-        trust.test.mjs windows-authority.test.mjs windows-workflow.test.mjs
+        trust.test.mjs windows-workflow.test.mjs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
