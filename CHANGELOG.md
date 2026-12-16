@@ -5,6 +5,13 @@ All notable changes to Adaptive Engineering (`@clype/ae`) will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1](https://github.com/noodlemind/adaptive-engineering/compare/v1.0.0...v1.0.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **ae:** handle user-home cwd, leading global options, and copilot-home migration ([#142](https://github.com/noodlemind/adaptive-engineering/issues/142)) ([5d2b3b7](https://github.com/noodlemind/adaptive-engineering/commit/5d2b3b77a211187ecd277195a6b3e70a0a94b981))
+
 ## [1.0.0] - 2026-12-10
 
 ### Added
