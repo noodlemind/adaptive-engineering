@@ -261,23 +261,24 @@ test('migrate --merge copies missing copilot-home files into a populated --ae-ho
   assert.equal(missingFrom.status, 2);
   assert.match(missingFrom.stderr, /--merge requires --from-home/);
 
+  const slash = (p) => p.replaceAll('\\', '/');
   const dry = spawnSync(process.execPath, [bin, '--ae-home', aeHome, 'migrate', '--from-home', copilotHome, '--merge', '--dry-run', '--json'], { cwd: root, encoding: 'utf8' });
   assert.equal(dry.status, 0, dry.stdout + dry.stderr);
   const dryOut = JSON.parse(dry.stdout);
   assert.equal(dryOut.merge, true);
   assert.equal(dryOut.dryRun, true);
-  assert.deepEqual(dryOut.copied.sort(), ['knowledge/solutions/general/missing.md', 'projects/repo/plans/plan-2.md']);
-  assert.deepEqual(dryOut.alreadyPresent, ['knowledge/solutions/general/same.md']);
+  assert.deepEqual(dryOut.copied.map(slash).sort(), ['knowledge/solutions/general/missing.md', 'projects/repo/plans/plan-2.md']);
+  assert.deepEqual(dryOut.alreadyPresent.map(slash), ['knowledge/solutions/general/same.md']);
   assert.equal(dryOut.conflicts.length, 1);
-  assert.equal(dryOut.conflicts[0].path, 'knowledge/solutions/general/conflict.md');
+  assert.equal(slash(dryOut.conflicts[0].path), 'knowledge/solutions/general/conflict.md');
   assert.equal(fs.existsSync(path.join(aeHome, 'knowledge/solutions/general/missing.md')), false);
 
   const run = spawnSync(process.execPath, [bin, '--ae-home', aeHome, 'migrate', '--from-home', copilotHome, '--merge', '--json'], { cwd: root, encoding: 'utf8' });
   assert.equal(run.status, 5, run.stdout + run.stderr); // EXIT.syncConflict when differing files exist
   const out = JSON.parse(run.stdout);
   assert.equal(out.merge, true);
-  assert.deepEqual(out.copied.sort(), ['knowledge/solutions/general/missing.md', 'projects/repo/plans/plan-2.md']);
-  assert.deepEqual(out.alreadyPresent, ['knowledge/solutions/general/same.md']);
+  assert.deepEqual(out.copied.map(slash).sort(), ['knowledge/solutions/general/missing.md', 'projects/repo/plans/plan-2.md']);
+  assert.deepEqual(out.alreadyPresent.map(slash), ['knowledge/solutions/general/same.md']);
   assert.equal(out.conflicts.length, 1);
   assert.equal(fs.readFileSync(path.join(aeHome, 'knowledge/solutions/general/missing.md'), 'utf8'), '# missing in target\n');
   assert.equal(fs.readFileSync(path.join(aeHome, 'projects/repo/plans/plan-2.md'), 'utf8'), '# migrated plan\n');
