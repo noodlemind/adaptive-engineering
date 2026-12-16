@@ -292,3 +292,24 @@ test('migrate --merge copies missing copilot-home files into a populated --ae-ho
   assert.equal(clean.status, 0, clean.stdout + clean.stderr);
   assert.equal(JSON.parse(clean.stdout).unchanged, true);
 });
+
+test('home migration shell-quotes paths with spaces in next-step hints and reports missing parent cleanly', t => {
+  const f = fixture(t);
+  const spacedParent = path.join(f.root, 'Enterprise - Onedrive');
+  fs.mkdirSync(spacedParent, { recursive: true });
+  const spacedTarget = path.join(spacedParent, 'adaptive-engineering-home');
+
+  const res = f.run('--ae-home', spacedTarget);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const output = JSON.parse(res.stdout);
+  const expectedQuote = process.platform === 'win32' ? `"${output.target}"` : `'${output.target}'`;
+  assert.match(output.next[0], new RegExp(`AE_HOME=${expectedQuote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.match(output.next[1], new RegExp(`ae --ae-home ${expectedQuote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} upgrade`));
+
+  const missingParentTarget = path.join(spacedParent, 'missing-parent', 'adaptive-engineering-home');
+  const missingRes = f.run('--ae-home', missingParentTarget);
+  assert.notEqual(missingRes.status, 0);
+  const err = JSON.parse(missingRes.stderr);
+  assert.equal(err.error.code, 'E_MIGRATE_HOME');
+  assert.match(err.error.message, /destination parent directory does not exist/);
+});

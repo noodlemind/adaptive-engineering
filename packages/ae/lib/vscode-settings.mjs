@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { resolveCopilotHome, resolveCopilotRuntime, resolveVSCodeSettingsPaths } from './paths.mjs';
+import { readConfiguredGlobalHome, resolveCopilotHome, resolveCopilotRuntime, resolveVSCodeSettingsPaths } from './paths.mjs';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
 import { EXIT } from './style.mjs';
 
@@ -168,7 +168,7 @@ export function configuredVSCodeSettingsPaths({ copilotHome } = {}) {
 }
 
 export function preserveVSCodeHomes(flags, copilotHome, settingsPaths = resolveVSCodeSettingsPaths()) {
-  const selectHome = !(flags.harnessHome || flags.home || process.env.AE_HOME || process.env.HARNESS_HOME);
+  const selectHome = !(flags.harnessHome || flags.home || process.env.AE_HOME || process.env.HARNESS_HOME || readConfiguredGlobalHome());
   const selectSkills = !(flags.skillsHome || process.env.AE_SKILLS_HOME || process.env.HARNESS_SKILLS_HOME);
   if (!selectHome && !selectSkills) return;
   const bindings = settingsPaths.map(file => ownedVSCodeBinding(file, copilotHome)).filter(Boolean);

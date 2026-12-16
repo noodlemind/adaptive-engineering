@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { windowsTaskkillExecutable } from '../../corpus/hooks/lib/git-executable.mjs';
 import { validatePlanDecision } from '../plan-decisions.mjs';
 import { planCreationDecisionSchema, planUpdateDecisionSchema } from './plan-decision-schemas.mjs';
+import { canonicalizeStateHome } from '../paths.mjs';
 
 // Explicit legacy stdio compatibility. No claim of the 2026 per-request protocol.
 export const MCP_PROTOCOL_VERSIONS = Object.freeze(['2025-11-25', '2025-03-26', '2024-11-05']);
@@ -117,7 +118,7 @@ export function startMcpServer({ workspace = process.cwd(), home, corpusHome, sk
     if (active.size) throw Object.assign(new Error('An AE operation is already running; wait or cancel it'), { rpcCode: -32000 });
     const request = invocation(definition, args);
     request.argv.push('--json', '--no-events', '--workspace', workspace);
-    if (home) request.argv.push('--ae-home', path.resolve(home));
+    if (home) request.argv.push('--ae-home', canonicalizeStateHome(home));
     if (corpusHome) request.argv.push('--copilot-home', path.resolve(corpusHome));
     const env = { ...process.env, AE_HOST: 'mcp', HARNESS_HOST: 'mcp' };
     if (skillsHome) env.AE_SKILLS_HOME = env.HARNESS_SKILLS_HOME = path.resolve(skillsHome);
@@ -238,7 +239,7 @@ export async function cmdMcp(argv, ctx = {}) {
       const value = equal < 0 ? argv[++i] : token.slice(equal + 1);
       if (!value || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`Missing MCP value: ${name}`);
       if (options[key] !== undefined && key !== 'workspace' && key !== 'home') throw new Error(`Duplicate MCP option: ${name}`);
-      options[key] = value;
+      options[key] = key === 'home' ? canonicalizeStateHome(value) : value;
     }
     if (verb !== 'serve') throw new Error('Usage: ae mcp serve [--workspace <path>] [--ae-home <path>] [--copilot-home <path>] [--skills-home <path>]');
     await startMcpServer(options); return 0;

@@ -74,11 +74,24 @@ function digest(value) {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+function shellQuotePath(value) {
+  if (/^[A-Za-z0-9_./:@%+=,\\-]+$/.test(value)) return value;
+  if (process.platform === 'win32') return `"${value.replaceAll('"', '\\"')}"`;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 export function migrateHome({ from, to, dryRun = false, merge = false }) {
   const sourcePath = path.resolve(from), targetPath = path.resolve(to);
   if (fs.lstatSync(sourcePath).isSymbolicLink()) throw fail('source home must be a real directory');
   const source = fs.realpathSync(sourcePath);
-  const parent = fs.realpathSync(path.dirname(targetPath));
+  const parentPath = path.dirname(targetPath);
+  let parent;
+  try {
+    parent = fs.realpathSync(parentPath);
+  } catch (error) {
+    if (error?.code === 'ENOENT') throw fail(`destination parent directory does not exist: ${parentPath}`);
+    throw error;
+  }
   const target = path.join(parent, path.basename(targetPath));
   if (source === target || source.startsWith(target + path.sep) || target.startsWith(source + path.sep)) throw fail('source and destination homes must not overlap');
   if (!fs.statSync(source).isDirectory()) throw fail('source home must be a directory');
@@ -88,6 +101,7 @@ export function migrateHome({ from, to, dryRun = false, merge = false }) {
   const snapshot = { files: scanned.files, directories: scanned.directories };
   const sourceDigest = digest(snapshot);
   if (snapshot.files.some(entry => entry.path === RECEIPT)) throw fail('source is already a migrated home; select its original backup');
+  const quotedTarget = shellQuotePath(target);
   const base = {
     source, target, backup: source, sourceKind,
     ...(copilotHome ? { namespaces: scanned.namespaces, skippedHostEntries: scanned.skippedHostEntries } : {}),
@@ -95,8 +109,8 @@ export function migrateHome({ from, to, dryRun = false, merge = false }) {
     bytes: snapshot.files.reduce((sum, entry) => sum + entry.bytes, 0),
     sourceDigest,
     next: [
-      `Set AE_HOME=${target} and remove a conflicting HARNESS_HOME setting.`,
-      `If you use VS Code or a native host, refresh its binding: ae --ae-home ${target} upgrade (or ae --ae-home ${target} upgrade --host <id>).`,
+      `Set AE_HOME=${quotedTarget} and remove a conflicting HARNESS_HOME setting.`,
+      `If you use VS Code or a native host, refresh its binding: ae --ae-home ${quotedTarget} upgrade (or ae --ae-home ${quotedTarget} upgrade --host <id>).`,
       'Reload editor windows and run ae orient for each active checkout.',
       'Run ae index and ae index --structural for each checkout; rerun review and verify for active work.',
     ],

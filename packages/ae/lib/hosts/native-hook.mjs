@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readBoundedInput } from '../fs-safe.mjs';
+import { canonicalizeStateHome } from '../../corpus/hooks/lib/runtime-identity.mjs';
 import { windowsPowerShellExecutable } from '../../corpus/hooks/lib/git-executable.mjs';
 import { FILE_MUTATION_TOOLS, READ_ONLY_TOOLS, TERMINAL_TOOLS } from '../../corpus/hooks/lib/tool-payload.mjs';
 
@@ -70,7 +71,7 @@ function options(argv) {
   if (!EVENTS.has(out['--event'])) throw new Error('Unsupported native hook event');
   if (out['--event'] === 'prompt' && out['--host'] !== 'claude-code') throw new Error('Native prompt observation is unavailable for this host');
   for (const key of ['--config-home', '--skills-home', '--ae-home']) if (!path.isAbsolute(out[key] || '')) throw new Error('Native hook roots must be absolute paths');
-  return { host: out['--host'], event: out['--event'], configHome: out['--config-home'], skillsHome: out['--skills-home'], home: out['--ae-home'] };
+  return { host: out['--host'], event: out['--event'], configHome: out['--config-home'], skillsHome: out['--skills-home'], home: canonicalizeStateHome(out['--ae-home']) };
 }
 
 function normalize(raw, host, event) {

@@ -9,7 +9,7 @@ import { onboardingDiscovery } from '../adaptive-context.mjs';
 import { personalDelegationSelection } from './personal-resource.mjs';
 import { buildPluginPackage } from './plugin-package.mjs';
 import { readLock } from '../lock.mjs';
-import { resolveCopilotHome, resolveIntelliJHome, harnessGlobalHome, isImplicitNonWorkspaceCwd } from '../paths.mjs';
+import { resolveCopilotHome, resolveIntelliJHome, harnessGlobalHome, isImplicitNonWorkspaceCwd, canonicalizeStateHome } from '../paths.mjs';
 import { assertNoSymlinkAncestors } from '../fs-safe.mjs';
 import { redactedJson } from '../redact.mjs';
 import { readWorkspaceOutcome, unselectedWorkspaceOutcome, formatWorkspaceOutcome } from '../workspace-outcome.mjs';
@@ -34,7 +34,7 @@ function parse(argv) {
       seen.add(key);
       const value = equal < 0 ? argv[++i] : token.slice(equal + 1);
       if (!value || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${name} requires a value`);
-      result[key] = key === 'host' ? (aliases[value] || value) : path.resolve(value);
+      result[key] = key === 'host' ? (aliases[value] || value) : key === 'home' ? canonicalizeStateHome(value) : path.resolve(value);
       if (key === 'workspace') result.workspaceExplicit = true;
     } else if (!result.verb) result.verb = token;
     else throw new Error('Unexpected host argument');

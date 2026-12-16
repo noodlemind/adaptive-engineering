@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { assertNoSymlinkAncestors, readFileNoFollow } from '../fs-safe.mjs';
 import { acquireFileLock, releaseFileLock } from '../file-lock.mjs';
-import { harnessGlobalHome } from '../paths.mjs';
+import { harnessGlobalHome, canonicalizeStateHome } from '../paths.mjs';
 import { projectHostCorpus } from './projection.mjs';
 import { HOST_COMPILER_VERSION, detectHostEnvironment } from './host-profiles.mjs';
 import { nativeHookConfig } from './native-hook.mjs';
@@ -23,7 +23,7 @@ const equivalent = isDeepStrictEqual;
 const slash = value => value.replaceAll('\\', '/');
 
 export function resolveHostRoots(options) {
-  const home = path.resolve(options.home || harnessGlobalHome());
+  const home = canonicalizeStateHome(options.home || harnessGlobalHome());
   const defaultConfig = options.host === 'terminal' ? path.join(home, 'terminal') : path.join(os.homedir(), options.host === 'claude-code' ? '.claude' : `.${options.host}`);
   const configHome = path.resolve(options.configHome || defaultConfig);
   const skillsHome = path.resolve(options.skillsHome || (options.host === 'codex' ? path.join(os.homedir(), '.agents', 'skills') : path.join(configHome, 'skills')));

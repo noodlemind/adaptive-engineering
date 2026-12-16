@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { authorityBin } from './authority-bin.mjs';
 import { windowsEnvironmentValue, spawnGitSync } from './git-executable.mjs';
-import { runtimeHome, runtimeSetting, runtimeCopilotHome } from './runtime-identity.mjs';
+import { canonicalizeStateHome, runtimeHome, runtimeSetting, runtimeCopilotHome } from './runtime-identity.mjs';
 
 export const FILE_MUTATION_TOOLS = new Set([
   'Edit',
@@ -652,8 +652,10 @@ function selectedControlRoots(values, workspace) {
   runtimeSetting('HOST'); // Conflicting native aliases cannot select a different binding.
   for (const [flag, selected] of [['--ae-home', home], ['--copilot-home', copilot], ['--skills-home', skills]]) {
     if (!values.has(flag)) continue;
-    const value = values.get(flag);
-    if (!path.isAbsolute(value) || path.resolve(value) !== path.resolve(selected) || !nativeResourcePath(value, 'directory', flag === '--ae-home')) return false;
+    const raw = values.get(flag);
+    if (!path.isAbsolute(raw)) return false;
+    const value = flag === '--ae-home' ? canonicalizeStateHome(raw) : raw;
+    if (path.resolve(value) !== path.resolve(selected) || !nativeResourcePath(value, 'directory', flag === '--ae-home')) return false;
   }
   return true;
 }
@@ -723,7 +725,7 @@ function nativePersonalSkillControl(args, workspace) {
       if (!values.has('--workspace')) values.set('--workspace', workspace);
       if (!selectedControlRoots(values, workspace) || !values.has('--copilot-home') || !values.has('--ae-home')) return null;
       const config = path.resolve(runtimeCopilotHome()), state = path.resolve(runtimeHome());
-      if (path.resolve(values.get('--copilot-home')) !== config || path.resolve(values.get('--ae-home')) !== state) return null;
+      if (path.resolve(values.get('--copilot-home')) !== config || path.resolve(canonicalizeStateHome(values.get('--ae-home'))) !== state) return null;
       const lock = nativeResourceObject(path.join(config, '.harness-lock.json'));
       if (lock?.lockVersion !== 2 || !['ae-harness', '@clype/ae'].includes(lock.package) || lock.installationRoot !== config
         || !Array.isArray(lock.targets) || !lock.targets.length || lock.targets.some(target => !['cli', 'vscode', 'intellij'].includes(target))
@@ -741,12 +743,14 @@ function nativePersonalSkillControl(args, workspace) {
     if (!['claude-code', 'codex', 'cursor', 'terminal'].includes(host) || process.env.HARNESS_HOST && process.env.HARNESS_HOST !== host) return null;
     const bindings = [['--copilot-home', process.env.COPILOT_HOME], ['--skills-home', process.env.AE_SKILLS_HOME], ['--ae-home', process.env.AE_HOME]];
     for (const [flag, selected] of bindings) {
-      const value = values.get(flag);
-      if (!value || !selected || !path.isAbsolute(value) || !path.isAbsolute(selected) || path.resolve(value) !== path.resolve(selected)
-        || !nativeResourcePath(value, 'directory', flag === '--ae-home')) return null;
+      const raw = values.get(flag);
+      if (!raw || !selected || !path.isAbsolute(raw) || !path.isAbsolute(selected)) return null;
+      const value = flag === '--ae-home' ? canonicalizeStateHome(raw) : raw;
+      const target = flag === '--ae-home' ? canonicalizeStateHome(selected) : selected;
+      if (path.resolve(value) !== path.resolve(target) || !nativeResourcePath(value, 'directory', flag === '--ae-home')) return null;
     }
     if (process.env.HARNESS_SKILLS_HOME && path.resolve(process.env.HARNESS_SKILLS_HOME) !== path.resolve(process.env.AE_SKILLS_HOME)
-      || process.env.HARNESS_HOME && path.resolve(process.env.HARNESS_HOME) !== path.resolve(process.env.AE_HOME)) return null;
+      || process.env.HARNESS_HOME && path.resolve(canonicalizeStateHome(process.env.HARNESS_HOME)) !== path.resolve(canonicalizeStateHome(process.env.AE_HOME))) return null;
     if (values.has('--workspace') && path.resolve(values.get('--workspace')) !== path.resolve(workspace)) return null;
     const config = path.resolve(values.get('--copilot-home')), skills = path.resolve(values.get('--skills-home'));
     const manifest = nativeResourceObject(path.join(config, '.ae-host.json')), owner = nativeResourceObject(path.join(skills, '.ae-host-skills.json'));

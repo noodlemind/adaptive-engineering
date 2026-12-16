@@ -300,3 +300,163 @@ test('config and inspect positionals are not swallowed by boolean or value flags
   assert.equal(inspected.verb, 'permissions');
   assert.equal(inspected.workspace, s.workspace);
 });
+
+test('ae config set ae.home persists global default home, refreshes installed hosts, and unset reverts it', t => {
+  const fakeHome = tempDir('ae-global-home-');
+  t.after(() => fs.rmSync(fakeHome, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    HOME: fakeHome,
+    USERPROFILE: fakeHome,
+    XDG_CONFIG_HOME: path.join(fakeHome, '.config'),
+    TMPDIR: fs.realpathSync(os.tmpdir()) + path.sep,
+  };
+  for (const key of [
+    'AE_HOME', 'HARNESS_HOME', 'COPILOT_HOME',
+    'AE_SKILLS_HOME', 'HARNESS_SKILLS_HOME', 'AE_INTELLIJ_HOME',
+    'AE_BIN', 'HARNESS_BIN', 'HARNESS_NO_EVENTS',
+  ]) {
+    delete env[key];
+  }
+  const runCli = (args, cwd = fakeHome, extraEnv = {}) => spawnSync(process.execPath, [binPath, ...args], {
+    cwd,
+    env: { ...env, ...extraEnv },
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+
+  const cloudTarget = path.join(fakeHome, 'Library', 'CloudStorage', 'OneDrive-EnterpriseName');
+  fs.mkdirSync(cloudTarget, { recursive: true });
+  const symlinkedParent = path.join(fakeHome, 'OneDrive - Enterprise Name');
+  let homeAParam = path.join(cloudTarget, 'adaptive-engineering-home');
+  let homeAReal = homeAParam;
+  if (process.platform !== 'win32') {
+    fs.symlinkSync(cloudTarget, symlinkedParent, 'dir');
+    homeAParam = path.join(symlinkedParent, 'adaptive-engineering-home');
+  }
+
+  // Rejects project scope and symlinked leaf
+  const projErr = runCli(['config', 'set', 'ae.home', homeAParam, '--scope', 'project', '--json']);
+  assert.notEqual(projErr.status, 0);
+  assert.match(projErr.stdout + projErr.stderr, /user-scoped/);
+
+  if (process.platform !== 'win32') {
+    const leafTarget = path.join(fakeHome, 'leaf-target');
+    fs.mkdirSync(leafTarget, { recursive: true });
+    const symlinkLeaf = path.join(fakeHome, 'symlink-leaf');
+    fs.symlinkSync(leafTarget, symlinkLeaf, 'dir');
+    const leafErr = runCli(['config', 'set', 'ae.home', symlinkLeaf, '--json']);
+    assert.notEqual(leafErr.status, 0);
+    assert.match(leafErr.stdout + leafErr.stderr, /symlink|real directory/i);
+  }
+
+  // Set global ae.home once
+  const setA = runCli(['config', 'set', 'ae.home', homeAParam, '--json']);
+  assert.equal(setA.status, 0, setA.stdout + setA.stderr);
+  const setAOut = JSON.parse(setA.stdout);
+  assert.equal(setAOut.written, homeAReal);
+  assert.equal(setAOut.value, homeAReal);
+
+  const pointerPath = path.join(fakeHome, '.config', 'ae', 'home.json');
+  assert.equal(fs.existsSync(pointerPath), true);
+  assert.equal(JSON.parse(fs.readFileSync(pointerPath, 'utf8')).home, homeAReal);
+
+  const gotA = runCli(['config', 'get', 'ae.home', '--json']);
+  assert.equal(gotA.status, 0, gotA.stdout + gotA.stderr);
+  assert.equal(JSON.parse(gotA.stdout).value, homeAReal);
+  assert.equal(JSON.parse(gotA.stdout).source, 'user');
+
+  const showA = runCli(['config', 'show', '--json']);
+  assert.equal(showA.status, 0, showA.stdout + showA.stderr);
+  assert.equal(JSON.parse(showA.stdout).settings.find((item) => item.key === 'ae.home')?.value, homeAReal);
+
+  // Subsequent CLI commands & host setup use homeAReal automatically without --ae-home or AE_HOME
+  const installA = runCli(['install', '--target', 'cli', '--json']);
+  assert.equal(installA.status, 0, installA.stdout + installA.stderr);
+
+  const doctorA = runCli(['doctor', '--json']);
+  assert.equal(doctorA.status, 0, doctorA.stdout + doctorA.stderr);
+  assert.equal(JSON.parse(doctorA.stdout).pass, true);
+
+  const hookJsonA = JSON.parse(fs.readFileSync(path.join(fakeHome, '.copilot', 'hooks', 'hooks.json'), 'utf8'));
+  assert.equal(hookJsonA.hooks.UserPromptSubmit[0].env.AE_HOME, homeAReal);
+
+  const hostSetupA = runCli(['host', 'setup', '--host', 'claude-code', '--json']);
+  assert.equal(hostSetupA.status, 0, hostSetupA.stdout + hostSetupA.stderr);
+  assert.equal(JSON.parse(hostSetupA.stdout).roots.home, homeAReal);
+
+  const claudeSettingsA = fs.readFileSync(path.join(fakeHome, '.claude', 'settings.json'), 'utf8');
+  assert.match(claudeSettingsA, new RegExp(homeAReal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  const repo = path.join(fakeHome, 'repo');
+  fs.mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo, encoding: 'utf8' });
+
+  const initRes = runCli(['init-repo', '--workspace', repo, '--json'], repo);
+  assert.equal(initRes.status, 0, initRes.stdout + initRes.stderr);
+  assert.equal(fs.existsSync(path.join(homeAReal, 'projects')), true);
+
+  const orientRes = runCli(['orient', '--workspace', repo, '--json'], repo);
+  assert.equal(orientRes.status, 0, orientRes.stdout + orientRes.stderr);
+
+  // Explicit --ae-home still overrides the global default for a single command
+  const overrideHome = path.join(fakeHome, 'override-ae');
+  const overrideTrust = runCli(['--ae-home', overrideHome, 'trust', 'status', '--workspace', repo, '--json'], repo);
+  assert.equal(overrideTrust.status, 0, overrideTrust.stdout + overrideTrust.stderr);
+  assert.equal(JSON.parse(overrideTrust.stdout).binding.home, overrideHome);
+
+  // Changing global ae.home automatically refreshes already-installed hosts (Claude Code + Copilot)
+  const homeB = path.join(fakeHome, 'ae-home-b');
+  const setB = runCli(['config', 'set', 'ae.home', homeB, '--json']);
+  assert.equal(setB.status, 0, setB.stdout + setB.stderr);
+  const setBOut = JSON.parse(setB.stdout);
+  assert.equal(setBOut.value, homeB);
+  assert.ok(setBOut.refreshedHosts.some((item) => item.host === 'claude-code' && item.status === 'ok'), setB.stdout);
+  assert.ok(setBOut.refreshedHosts.some((item) => item.host === 'copilot' && item.status === 'ok'), setB.stdout);
+
+  const hookJsonB = JSON.parse(fs.readFileSync(path.join(fakeHome, '.copilot', 'hooks', 'hooks.json'), 'utf8'));
+  assert.equal(hookJsonB.hooks.UserPromptSubmit[0].env.AE_HOME, homeB);
+
+  const claudeSettingsB = fs.readFileSync(path.join(fakeHome, '.claude', 'settings.json'), 'utf8');
+  assert.match(claudeSettingsB, new RegExp(homeB.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  const claudeSkillB = fs.readFileSync(path.join(fakeHome, '.claude', 'skills', 'engineer', 'SKILL.md'), 'utf8');
+  assert.match(claudeSkillB, new RegExp(homeB.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  const hostStatusB = runCli(['host', 'status', '--host', 'claude-code', '--json']);
+  assert.equal(hostStatusB.status, 0, hostStatusB.stdout + hostStatusB.stderr);
+  assert.equal(JSON.parse(hostStatusB.stdout).roots.home, homeB);
+  assert.equal(JSON.parse(hostStatusB.stdout).assetState, 'current');
+
+  const doctorB = runCli(['doctor', '--json']);
+  assert.equal(doctorB.status, 0, doctorB.stdout + doctorB.stderr);
+  assert.equal(JSON.parse(doctorB.stdout).pass, true);
+
+  // Global shim respects the configured global home
+  const shim = path.join(fakeHome, '.copilot', 'bin', 'ae');
+  const shimTrust = spawnSync(process.execPath, [shim, 'trust', 'status', '--workspace', repo, '--json', '--no-events'], {
+    cwd: repo,
+    env,
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  assert.equal(shimTrust.status, 0, shimTrust.stdout + shimTrust.stderr);
+  assert.equal(JSON.parse(shimTrust.stdout).binding.home, homeB);
+
+  // ae config unset ae.home removes the pointer and reverts to ~/.ae + refreshes hosts
+  const unsetRes = runCli(['config', 'unset', 'ae.home', '--json']);
+  assert.equal(unsetRes.status, 0, unsetRes.stdout + unsetRes.stderr);
+  const unsetOut = JSON.parse(unsetRes.stdout);
+  assert.equal(unsetOut.verb, 'unset');
+  assert.ok(unsetOut.removed.includes('ae.home'));
+  assert.equal(fs.existsSync(pointerPath), false);
+  assert.equal(unsetOut.value, '');
+
+  const defaultHome = path.join(fakeHome, '.ae');
+  const hostStatusDefault = runCli(['host', 'status', '--host', 'claude-code', '--json']);
+  assert.equal(hostStatusDefault.status, 0, hostStatusDefault.stdout + hostStatusDefault.stderr);
+  assert.equal(JSON.parse(hostStatusDefault.stdout).roots.home, defaultHome);
+
+  const hookJsonDefault = JSON.parse(fs.readFileSync(path.join(fakeHome, '.copilot', 'hooks', 'hooks.json'), 'utf8'));
+  assert.equal(hookJsonDefault.hooks.UserPromptSubmit[0].env.AE_HOME, defaultHome);
+});

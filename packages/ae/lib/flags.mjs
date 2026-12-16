@@ -1,5 +1,6 @@
 import { EXIT } from './style.mjs';
 import path from 'node:path';
+import { canonicalizeStateHome } from './paths.mjs';
 import { validStorageSourceId } from './storage-aliases.mjs';
 
 function invalidFlag(name, value, hint) {
@@ -268,13 +269,15 @@ export function parseFlags(argv) {
       const flagName = a.startsWith('--ae-home=') ? '--ae-home' : '--harness-home';
       const value = a.split('=').slice(1).join('=');
       if (!value) invalidFlag(flagName, value, 'requires a directory path');
-      flags.harnessHome = value;
-      flags.home = value;
+      const normalized = canonicalizeStateHome(value);
+      flags.harnessHome = normalized;
+      flags.home = normalized;
     } else if (a === '--ae-home' || a === '--harness-home') {
       const next = scan[++i];
       if (next === undefined || next === '' || next.startsWith('--')) invalidFlag(a, next, 'requires a directory path');
-      flags.harnessHome = next;
-      flags.home = next;
+      const normalized = canonicalizeStateHome(next);
+      flags.harnessHome = normalized;
+      flags.home = normalized;
     }
     else if (a.startsWith('--target=')) {
       const value = a.slice('--target='.length);
