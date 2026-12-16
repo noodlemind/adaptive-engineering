@@ -77,7 +77,6 @@ Run `ae help <command>` for usage and options. Most commands accept `--json`, `-
 | `flows` / `diagrams` | Descriptive flow models and local diagrams; see [flows](../../docs/reference/flows.md) |
 | `domain` | Delivery across several repositories; see [domains](../../docs/reference/domains.md) |
 | `performance analyze` | Journey-based performance reports; see [performance](../../docs/reference/performance.md) |
-| `experiment` | Bounded, budgeted experiments; see [experiments](../../docs/reference/experiments.md) |
 | `edit` / `write` / `apply` / `undo` | Governed mutations (`undo` is operator-only) |
 | `exec` / `bash` | Governed process and shell execution |
 | `todo` | Durable playbook worklist |

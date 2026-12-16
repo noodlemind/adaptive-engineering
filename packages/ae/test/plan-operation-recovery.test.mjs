@@ -29,7 +29,7 @@ for (const stage of ['before-plan', 'after-plan', 'after-receipt']) {
       return JSON.parse(result.stdout);
     };
     cli('trust', 'approve');
-    const created = cli('plan-new', '--goal', 'Preserve product', '--acceptance', 'Product stays intact', '--constraint', 'No source edits', '--verification-check', 'behavior');
+    const created = cli('plan-new', '--goal', 'Preserve product', '--acceptance', 'Product stays intact', '--constraint', 'No source edits', '--verification-check', 'behavior', '--impacted', 'README.md');
     const input = { version: 1, id: 'accepted-finding', action: 'finding', expect: created.revision, finding: { id: 'observed-failure', text: 'The interrupted operation has one accepted finding.' } };
     const decision = path.join(root, 'decision.json');
     fs.writeFileSync(decision, JSON.stringify(input));

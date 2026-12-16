@@ -18,12 +18,24 @@ import { parseImpactedFiles } from './plan-scope.mjs';
 import { emptySnapshot, routeWorkspace } from './route.mjs';
 import { shortPlanDocument } from './plan-record.mjs';
 import { bindLockedIntentSources, lockIntentSources } from './intent-sources.mjs';
-import { planRevision, scopePaths, applyPlanNotes, renderPlanPhases, planState, planWorkflow, MAX_PLAN_TASKS_PER_PHASE } from './plan-decisions.mjs';
+import { planRevision, scopePaths, normalizeScopePath, applyPlanNotes, renderPlanPhases, planState, planWorkflow, MAX_PLAN_TASKS_PER_PHASE } from './plan-decisions.mjs';
 import { readBoundedInput, readFileNoFollow, writeFileContainedExclusive } from './fs-safe.mjs';
 import { locateVerification } from './verification-location.mjs';
 import { authorizeProjectPlan } from './plan-authority.mjs';
 import { validatePlanSchema } from './plan-schema.mjs';
 import { VALUE_FLAGS, positionalsOf } from './positionals.mjs';
+
+function usableImpacted(values) {
+  return [...new Set((values || []).map((value) => normalizeScopePath(value)).filter(Boolean))];
+}
+
+function blankShortScope(input) {
+  return input.format === 'short'
+    && Array.isArray(input.scope)
+    && input.scope.length > 0
+    && input.scope.every((value) => typeof value === 'string')
+    && usableImpacted(input.scope).length === 0;
+}
 
 const TYPES = ['feat', 'fix', 'docs', 'refactor', 'chore'];
 const RISKS = ['green', 'amber', 'red'];
@@ -360,7 +372,7 @@ export async function cmdPlanNew(argv) {
     for (const key of ['acceptance', 'constraints', 'intentSources', 'outputs']) if (input[key] !== undefined && (!Array.isArray(input[key]) || !input[key].every(value => typeof value === 'string' && value.trim()))) throw new Error(`plan-new: ${key} must be a list of text`);
     if (input.status !== undefined && !['open', 'planned', 'in-progress', 'needs-info'].includes(input.status)) throw new Error('plan-new: unsupported initial status');
     if (input.verificationRecipe !== undefined && (!input.verificationRecipe || typeof input.verificationRecipe !== 'string' || locateVerification(workspace, input.verificationRecipe).state !== 'selected')) throw new Error('plan-new: verificationRecipe requires a safe existing SKILL.md');
-    Object.assign(opts, { playbook: input.playbook, verificationRecipe: input.verificationRecipe, structured: true, slug: input.slug || shortSlug(input.goal), title: input.title, check: input.check, status: input.status, impacted: input.scope ? scopePaths(input.scope) : [], constraints: input.constraints || [], intentSources: input.intentSources || [], notes: input.notes || {}, phases: input.phases, outputs: input.outputs });
+    Object.assign(opts, { playbook: input.playbook, verificationRecipe: input.verificationRecipe, structured: true, slug: input.slug || shortSlug(input.goal), title: input.title, check: input.check, status: input.status, impacted: blankShortScope(input) ? [] : (input.scope ? scopePaths(input.scope) : []), constraints: input.constraints || [], intentSources: input.intentSources || [], notes: input.notes || {}, phases: input.phases, outputs: input.outputs });
     if (input.format === 'short') { opts.goal = input.goal; opts.acceptance = input.acceptance || []; }
     else { opts.type = input.type || 'feat'; opts.intent = input.goal; opts.criteria = input.acceptance || []; opts.risk = input.risk; opts.skillsUsed = input.skillsUsed || []; opts.planSchema = 2; }
   }
@@ -383,6 +395,10 @@ export async function cmdPlanNew(argv) {
     const constraints = opts.constraints.filter((value) => typeof value === 'string' && value.trim());
     if (!String(opts.goal).trim() || acceptance.length === 0 || constraints.length === 0) {
       throw new Error('plan-new: --goal requires at least one --acceptance and one --constraint');
+    }
+    opts.impacted = usableImpacted(opts.impacted);
+    if (!opts.impacted.length) {
+      throw new Error(opts.structured ? 'plan-new: short format requires a non-empty scope' : 'plan-new: --goal requires at least one --impacted file');
     }
     const slug = shortSlug(opts.slug || opts.goal);
     const fileName = `${opts.date}-feat-${slug}-plan.md`;

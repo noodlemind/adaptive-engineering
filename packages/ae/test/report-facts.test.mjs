@@ -63,7 +63,7 @@ for (const shape of ['short', 'full']) test(`untitled ${shape} plans retain fact
   writeChecks(f.workspace, { behavior: { command: [process.execPath, '-e', 'process.exit(0)'] } });
   let plan;
   if (shape === 'short') {
-    const created = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/ae.mjs'), 'plan-new', '--workspace', f.workspace, '--copilot-home', f.copilot, '--goal', 'Observe behavior', '--acceptance', 'Behavior works', '--constraint', 'Keep API', '--verification-check', 'behavior', '--json'], { encoding: 'utf8', env: { ...process.env, HARNESS_NO_EVENTS: '1' } });
+    const created = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/ae.mjs'), 'plan-new', '--workspace', f.workspace, '--copilot-home', f.copilot, '--goal', 'Observe behavior', '--acceptance', 'Behavior works', '--constraint', 'Keep API', '--verification-check', 'behavior', '--impacted', 'src/example.js', '--json'], { encoding: 'utf8', env: { ...process.env, HARNESS_NO_EVENTS: '1' } });
     assert.equal(created.status, 0, created.stderr);
     plan = JSON.parse(created.stdout).path;
   } else {

@@ -62,7 +62,7 @@ test('short creation preserves an explicitly selected recipe on the accepted con
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   f.skill('.cursor/skills/verify-one/SKILL.md'); f.skill('.cursor/skills/verify-two/SKILL.md');
   const decision = path.join(f.root, 'decision.json');
-  fs.writeFileSync(decision, JSON.stringify({ version: 1, format: 'short', slug: 'selected-recipe', goal: 'Prove selected behavior', acceptance: ['Behavior is observed'], constraints: ['Keep fixtures disposable'], verificationRecipe: '.cursor/skills/verify-two/SKILL.md' }));
+  fs.writeFileSync(decision, JSON.stringify({ version: 1, format: 'short', slug: 'selected-recipe', goal: 'Prove selected behavior', acceptance: ['Behavior is observed'], constraints: ['Keep fixtures disposable'], scope: ['src/selected.js'], verificationRecipe: '.cursor/skills/verify-two/SKILL.md' }));
   const created = runHarness(['plan-new', '--workspace', f.root, '--harness-home', home, '--file', decision, '--json']);
   assert.equal(created.status, 0, created.stderr);
   const plan = planFromText(fs.readFileSync(JSON.parse(created.stdout).path, 'utf8'), { path: JSON.parse(created.stdout).path, fullPath: JSON.parse(created.stdout).path });
