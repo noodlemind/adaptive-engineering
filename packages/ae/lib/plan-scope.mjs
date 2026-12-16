@@ -83,13 +83,14 @@ export function validatePlanScope({ workspace, plan, base = null }) {
     return { status: pass ? 'passed' : 'failed', allowed, changedFiles: changed.files, violations: governedFiles, message: pass ? 'Domain coordinator is unchanged and grants no product scope' : withParsed('Domain parent requires an unchanged coordinator and empty product scope', allowed) };
   }
   if (allowed.length === 0) {
-    if (readPlanRecord(plan.text)) {
+    // A short record with no governed edits still verifies. A governed edit needs the list.
+    if (readPlanRecord(plan.text) && governedFiles.length === 0) {
       return {
         status: 'passed',
         allowed,
         changedFiles: changed.files,
         violations: [],
-        message: 'Short plan record has no Impacted Files list',
+        message: 'Short plan record has no governed changes',
       };
     }
     return { status: 'failed', allowed, changedFiles: changed.files, violations: governedFiles, message: withParsed('No Impacted Files allowlist', allowed) };

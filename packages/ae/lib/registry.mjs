@@ -593,6 +593,12 @@ function planNewRequireArgs(rest) {
     if (!goal || !String(goal).trim() || acceptance.length === 0 || constraints.length === 0) {
       return 'plan-new: --goal requires at least one --acceptance and one --constraint';
     }
+    // plan-new reports date, type, risk, and status before it requires a scope.
+    if (values.has('--type') || values.has('--risk') || values.has('--status')) return undefined;
+    const date = values.get('--date')?.at(-1);
+    if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return undefined;
+    const impacted = (values.get('--impacted') || []).some((value) => String(value).split(',').some((part) => part.trim()));
+    if (!impacted) return 'plan-new: --goal requires at least one --impacted file';
     return undefined;
   }
   const slug = values.get('--slug')?.at(-1);

@@ -36,7 +36,7 @@ function coldRepo() {
   git(ws, ['init', '-q']);
   git(ws, ['config', 'user.email', 'e@x.test']);
   git(ws, ['config', 'user.name', 'T']);
-  git(ws, ['add', 'README.md', 'src/app.js']);
+  git(ws, ['add', 'README.md', 'src/app.js', '.ae-project/checks.yaml']);
   const committed = git(ws, ['commit', '-qm', 'init']);
   assert.equal(committed.status, 0, committed.stderr || committed.stdout);
   approveProject({ workspace: ws, copilotHome: home, home });
@@ -61,7 +61,7 @@ function harness(c, args) {
   return spawnSync(process.execPath, [binPath, ...args, '--workspace', c.ws, '--harness-home', c.home], {
     cwd: c.ws,
     encoding: 'utf8',
-    env: { ...process.env, HARNESS_HOME: c.home, HARNESS_NO_EVENTS: '1' },
+    env: { ...process.env, HARNESS_HOME: c.home, COPILOT_HOME: c.home, HARNESS_NO_EVENTS: '1' },
   });
 }
 
@@ -91,7 +91,7 @@ function editHook(c, file) {
   });
 }
 
-test('plan-new stores the short record outside the repo and the edit hook allows it', () => {
+test('plan-new --goal without --impacted writes no plan file', () => {
   const c = coldRepo();
   const previousHome = useHome(c);
   try {
@@ -100,6 +100,64 @@ test('plan-new stores the short record outside the repo and the edit hook allows
       '--goal', GOAL,
       '--acceptance', ACCEPTANCE,
       '--constraint', CONSTRAINT,
+      '--json',
+    ]);
+    assert.notEqual(created.status, 0, created.stdout);
+    assert.match(created.stderr, /--impacted/);
+    assert.deepEqual(planFiles(externalPlansDir(c.ws)), []);
+    assert.equal(fs.existsSync(path.join(c.ws, 'docs', 'plans')), false);
+  } finally {
+    removeRepo(c, previousHome);
+  }
+});
+
+test('plan-new rejects a scope that parses to no path', () => {
+  const c = coldRepo();
+  const previousHome = useHome(c);
+  try {
+    for (const impacted of ['./', '././']) {
+      const created = harness(c, [
+        'plan-new',
+        '--goal', GOAL,
+        '--acceptance', ACCEPTANCE,
+        '--constraint', CONSTRAINT,
+        '--impacted', impacted,
+        '--json',
+      ]);
+      assert.notEqual(created.status, 0, created.stdout + created.stderr);
+      assert.match(created.stderr, /--impacted/);
+      assert.deepEqual(planFiles(externalPlansDir(c.ws)), []);
+    }
+    for (const scope of [['./'], ['././']]) {
+      const decision = path.join(c.home, 'short-scope.json');
+      fs.writeFileSync(decision, JSON.stringify({
+        version: 1,
+        format: 'short',
+        goal: GOAL,
+        acceptance: [ACCEPTANCE],
+        constraints: [CONSTRAINT],
+        scope,
+      }));
+      const filed = harness(c, ['plan-new', '--file', decision, '--json']);
+      assert.notEqual(filed.status, 0, filed.stdout + filed.stderr);
+      assert.match(filed.stderr, /non-empty scope/);
+      assert.deepEqual(planFiles(externalPlansDir(c.ws)), []);
+    }
+  } finally {
+    removeRepo(c, previousHome);
+  }
+});
+
+test('plan-new stores the short record outside the repo and the edit hook keeps the file list', () => {
+  const c = coldRepo();
+  const previousHome = useHome(c);
+  try {
+    const created = harness(c, [
+      'plan-new',
+      '--goal', GOAL,
+      '--acceptance', ACCEPTANCE,
+      '--constraint', CONSTRAINT,
+      '--impacted', 'src/app.js',
       '--json',
     ]);
     assert.equal(created.status, 0, created.stderr || created.stdout);
@@ -114,7 +172,8 @@ test('plan-new stores the short record outside the repo and the edit hook allows
     assert.equal(before.includes('## Acceptance Criteria'), false);
     assert.equal(before.includes('## Activity'), false);
     assert.equal(before.includes('## Intent Contract'), false);
-    assert.equal(before.includes('## Impacted Files'), false);
+    assert.equal(before.includes('## Impacted Files'), true);
+    assert.match(before, /src\/app\.js/);
     assert.match(before, /^status: in-progress$/m);
     assert.match(before, /^plan_lock: true$/m);
 
@@ -125,6 +184,9 @@ test('plan-new stores the short record outside the repo and the edit hook allows
     const allowed = editHook(c, 'src/app.js');
     assert.equal(allowed.status, 0, allowed.stderr || allowed.stdout);
     assert.equal(JSON.parse(allowed.stdout).continue, true);
+    const denied = editHook(c, 'README.md');
+    assert.equal(denied.status, 0, denied.stderr || denied.stdout);
+    assert.equal(JSON.parse(denied.stdout).hookSpecificOutput.permissionDecision, 'deny');
     assert.equal(fs.readFileSync(written.path, 'utf8'), before);
   } finally {
     removeRepo(c, previousHome);
@@ -191,11 +253,11 @@ test('a short record that lists impacted files still denies an edit outside that
       '--goal', GOAL,
       '--acceptance', ACCEPTANCE,
       '--constraint', CONSTRAINT,
+      '--impacted', 'README.md',
       '--json',
     ]);
     assert.equal(created.status, 0, created.stderr || created.stdout);
     const written = JSON.parse(created.stdout);
-    fs.appendFileSync(written.path, '\n## Impacted Files\n\n- `README.md`\n');
     const gate = harness(c, ['gate', '--phase', 'implement', '--plan', written.path, '--json']);
     assert.equal(gate.status, 0, gate.stderr || gate.stdout);
     assert.equal(JSON.parse(gate.stdout).pass, true);
@@ -224,6 +286,7 @@ test('plan-new keeps a long goal when the cut lands on a hyphen', () => {
       '--goal', goal,
       '--acceptance', ACCEPTANCE,
       '--constraint', CONSTRAINT,
+      '--impacted', 'src/app.js',
       '--date', '2026-10-02',
       '--json',
     ]);
@@ -245,6 +308,7 @@ test('plan-new --from rejects --goal and leaves the plan file', () => {
       '--goal', GOAL,
       '--acceptance', ACCEPTANCE,
       '--constraint', CONSTRAINT,
+      '--impacted', 'src/app.js',
       '--json',
     ]);
     assert.equal(created.status, 0, created.stderr || created.stdout);
@@ -305,6 +369,7 @@ test('a short plan passes verify after a green file change', () => {
       '--goal', GOAL,
       '--acceptance', ACCEPTANCE,
       '--constraint', CONSTRAINT,
+      '--impacted', 'src/app.js',
       '--json',
     ]);
     assert.equal(created.status, 0, created.stderr || created.stdout);
@@ -333,16 +398,52 @@ test('a short plan that lists impacted files still fails verify outside that lis
       '--goal', GOAL,
       '--acceptance', ACCEPTANCE,
       '--constraint', CONSTRAINT,
+      '--impacted', 'README.md',
       '--json',
     ]);
     assert.equal(created.status, 0, created.stderr || created.stdout);
     const plan = JSON.parse(created.stdout).path;
-    fs.appendFileSync(plan, '\n## Impacted Files\n\n- `README.md`\n');
     fs.writeFileSync(path.join(c.ws, 'src', 'app.js'), 'export const n = 2;\n');
     const verified = harness(c, ['verify', '--plan', plan, '--base', 'HEAD', '--json']);
     const body = JSON.parse(verified.stdout);
     assert.notEqual(body.outcome, 'passed');
     assert.equal(body.checks.find((check) => check.id === 'scope')?.status, 'failed');
+  } finally {
+    removeRepo(c, previousHome);
+  }
+});
+
+test('a short record with an empty allowlist passes only when nothing governed changed', () => {
+  const c = coldRepo();
+  const previousHome = useHome(c);
+  try {
+    const created = harness(c, [
+      'plan-new',
+      '--goal', GOAL,
+      '--acceptance', ACCEPTANCE,
+      '--constraint', CONSTRAINT,
+      '--impacted', 'src/app.js',
+      '--json',
+    ]);
+    assert.equal(created.status, 0, created.stderr || created.stdout);
+    const plan = JSON.parse(created.stdout).path;
+    const stripped = fs.readFileSync(plan, 'utf8').replace(/\n## Impacted Files\n\n- `src\/app\.js`\n/, '\n');
+    fs.writeFileSync(plan, stripped);
+    assert.equal(stripped.includes('## Impacted Files'), false);
+    const idle = harness(c, ['verify', '--plan', plan, '--base', 'HEAD', '--json']);
+    const idleBody = JSON.parse(idle.stdout);
+    const idleScope = idleBody.checks.find((check) => check.id === 'scope');
+    assert.equal(idleScope?.status, 'passed', idle.stderr || idle.stdout);
+    assert.match(idleScope.message, /no governed changes/);
+    fs.writeFileSync(path.join(c.ws, 'src', 'app.js'), 'export const n = 2;\n');
+    const moved = JSON.parse(harness(c, ['verify', '--plan', plan, '--base', 'HEAD', '--json']).stdout);
+    assert.notEqual(moved.outcome, 'passed');
+    assert.equal(moved.checks.find((check) => check.id === 'scope')?.status, 'failed');
+    const gate = harness(c, ['gate', '--phase', 'implement', '--plan', plan, '--json']);
+    assert.equal(gate.status, 0, gate.stderr || gate.stdout);
+    const denied = editHook(c, 'src/app.js');
+    assert.equal(denied.status, 0, denied.stderr || denied.stdout);
+    assert.equal(JSON.parse(denied.stdout).hookSpecificOutput.permissionDecision, 'deny');
   } finally {
     removeRepo(c, previousHome);
   }
