@@ -25,7 +25,7 @@ function recoveryFor(source, check, target) {
 }
 
 export function recoveryDiagnostics({ source, checks, workspace, copilotHome, home, plan = null, domain = null, target = null }) {
-  const scope = ['--workspace', workspace];
+  const scope = workspace ? ['--workspace', workspace] : [];
   if (copilotHome) scope.push('--copilot-home', copilotHome);
   if (home) scope.push('--ae-home', home);
   const failed = checks.filter(check => check.pass === false);

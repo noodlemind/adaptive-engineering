@@ -7,17 +7,72 @@ import { createStyle, keyWidthFor, EXIT } from '../lib/style.mjs';
 import { dispatch as dispatchRegistered, hasCommand, describeCommand, getCommand, commandHelpRequested, compoundLineMayBeSplit, GLOBAL_FLAGS } from '../lib/registry.mjs';
 import { createProcessEventRegistry, detectActor } from '../lib/event-registry.mjs';
 import { parseFlags, hasFlag } from '../lib/flags.mjs';
-import { applyHarnessHomeFlag } from '../lib/paths.mjs';
+import { applyHarnessHomeFlag, harnessGlobalHome, isImplicitNonWorkspaceCwd } from '../lib/paths.mjs';
 import { createRedactor, redactedJson } from '../lib/redact.mjs';
 import { readPkgVersion } from '../lib/commands.mjs';
 import { newRunId, startRun, finishRun, runStatusFromReported, runStatusForExit } from '../lib/run-journal.mjs';
 import { setRunContext } from '../lib/run-context.mjs';
 
-const [, , command = 'help', ...args] = process.argv;
+const rawProcessArgv = process.argv.slice(2);
 // This renderer only writes error blocks, which go to stderr — detect there.
-const ui = createStyle({ argv: args, stream: process.stderr });
+const ui = createStyle({ argv: rawProcessArgv, stream: process.stderr });
 // Help writes to stdout — its own capability detection.
-const out = createStyle({ argv: args });
+const out = createStyle({ argv: rawProcessArgv });
+
+const LEADING_GLOBAL_BOOLEAN_FLAGS = new Set(['--json', '--dry-run', '--verbose', '-v', '--no-color', '--no-events']);
+const LEADING_GLOBAL_VALUE_FLAGS = new Set(['--workspace', '--copilot-home', '--skills-home', '--ae-home', '--harness-home', '--output']);
+
+export function parseLeadingGlobalOptions(rawArgv = []) {
+  if (!rawArgv.length) return { command: 'help', args: [], leading: [], rest: [] };
+  const leading = [];
+  let i = 0;
+  for (; i < rawArgv.length; i++) {
+    const token = rawArgv[i];
+    if (token === '--') break;
+    if (LEADING_GLOBAL_BOOLEAN_FLAGS.has(token)) {
+      leading.push(token);
+      continue;
+    }
+    const eq = token.indexOf('=');
+    const name = eq === -1 ? token : token.slice(0, eq);
+    if (LEADING_GLOBAL_VALUE_FLAGS.has(name)) {
+      if (eq !== -1) {
+        const value = token.slice(eq + 1);
+        if (!value) {
+          throw Object.assign(new Error(`${name} requires a value`), { code: 'E_USAGE', hint: 'ae help', exit: EXIT.usage });
+        }
+        leading.push(token);
+      } else {
+        const next = rawArgv[i + 1];
+        if (next === undefined || next === '' || next.startsWith('--')) {
+          throw Object.assign(new Error(`${name} requires a value`), { code: 'E_USAGE', hint: 'ae help', exit: EXIT.usage });
+        }
+        leading.push(token, next);
+        i++;
+      }
+      continue;
+    }
+    break;
+  }
+  if (i >= rawArgv.length) {
+    throw Object.assign(new Error('missing command after global options'), {
+      code: 'E_USAGE',
+      hint: 'ae --ae-home <path> <command>  or  ae <command> --ae-home <path> (see: ae help)',
+      exit: EXIT.usage,
+    });
+  }
+  const command = rawArgv[i];
+  const rest = rawArgv.slice(i + 1);
+  const sep = rest.indexOf('--');
+  const beforeSep = sep === -1 ? rest : rest.slice(0, sep);
+  const fromSep = sep === -1 ? [] : rest.slice(sep);
+  let posCount = 0;
+  while (posCount < beforeSep.length && (!beforeSep[posCount].startsWith('-') || beforeSep[posCount] === '-')) {
+    posCount++;
+  }
+  const args = [...beforeSep.slice(0, posCount), ...leading, ...beforeSep.slice(posCount), ...fromSep];
+  return { command, args, leading, rest };
+}
 
 export const HELP_COMMAND_ORDER = [
   'host', 'mcp', 'install', 'upgrade', 'doctor', 'inventory', 'status', 'uninstall',
@@ -69,7 +124,7 @@ function renderHelp() {
   lines.push(`ae ${out.paint('muted', '— Adaptive Engineering')}`);
   lines.push(out.paint('muted', 'Choose a host: ae host list · ae host setup --host <id>'));
   lines.push('');
-  lines.push(`Usage: ae ${out.paint('muted', '<command> [options]')}`);
+  lines.push(`Usage: ae ${out.paint('muted', '[global options] <command> [options]')}`);
   lines.push('');
   const groups = groupedForHelp();
   const keyWidth = keyWidthFor([...groups.map((g) => g.group), 'options'], 8);
@@ -110,8 +165,8 @@ function renderCommandHelp(name) {
   return lines.join('\n');
 }
 
-function emitError({ code, message, fix, exit }) {
-    if (hasFlag(args, '--json')) {
+function emitError({ code, message, fix, exit }, rawArgv = rawProcessArgv) {
+  if (hasFlag(rawArgv, '--json')) {
     console.error(redactedJson({ ok: false, error: { code, message, hint: fix, exit } }));
   } else {
     const { redactText } = createRedactor();
@@ -160,16 +215,30 @@ function shouldSkipRunJournal(flags) {
   return Boolean(flags.dryRun || flags.noEvents || process.env.HARNESS_NO_EVENTS === '1');
 }
 
+function helpTopicFrom(rest, valuedFlags) {
+  for (let i = 0; i < rest.length; i++) {
+    const token = rest[i];
+    if (token === '--') break;
+    if (!token.startsWith('-')) return token;
+    if (!token.includes('=') && valuedFlags.has(token)) i++;
+  }
+  return null;
+}
+
 export async function main() {
   let code = 0;
+  let command = null;
   let runId = null;
   let runStartedAt = null;
   let runWorkspacePath = null;
   let runJournalFlags = null;
-    let runOpened = false;
+  let runOpened = false;
   // What the command said happened, if it said. Preferred over the exit map.
   let reportedStatus = null;
   try {
+    const parsed = parseLeadingGlobalOptions(rawProcessArgv);
+    command = parsed.command;
+    const args = parsed.args;
     const valuedFlags = new Set([...GLOBAL_FLAGS, ...(getCommand(command)?.args?.flags || [])]
       .filter(flag => flag.type !== 'boolean').flatMap(flag => [flag.name, ...(flag.aliases || [])]));
     applyHarnessHomeFlag(args, { valueFlags: valuedFlags });
@@ -184,7 +253,8 @@ export async function main() {
     if (command === '--version' || command === '-V') {
       console.log(readPkgVersion());
     } else if (command === 'help' || command === '--help' || command === '-h') {
-      const topic = args.find((a) => !a.startsWith('-'));
+      const globalValued = new Set(GLOBAL_FLAGS.filter(flag => flag.type !== 'boolean').flatMap(flag => [flag.name, ...(flag.aliases || [])]));
+      const topic = helpTopicFrom(parsed.rest, globalValued);
       if (topic) {
         const detail = renderCommandHelp(topic);
         if (detail) {
@@ -208,7 +278,9 @@ export async function main() {
       const runFlags = parseFlags(args);
       const executionWorkspace = path.resolve(runFlags.workspace);
       const runWorkspace = executionWorkspace;
-      const journaling = getCommand(command)?.workspaceJournal !== false && !shouldSkipRunJournal(runFlags);
+      const skipWorkspaceEvents = (command === 'migrate' && Boolean(runFlags.fromHome))
+        || (!runFlags.workspaceExplicit && isImplicitNonWorkspaceCwd(runWorkspace, path.resolve(runFlags.harnessHome || harnessGlobalHome())));
+      const journaling = getCommand(command)?.workspaceJournal !== false && !shouldSkipRunJournal(runFlags) && !skipWorkspaceEvents;
       runId = newRunId();
       runStartedAt = Date.now();
       setRunContext({ run: runId, actor: detectActor() });
@@ -229,7 +301,7 @@ export async function main() {
           flags: runFlags,
         });
       };
-      const events = createProcessEventRegistry(args, runId, { recordWorkspace: runWorkspace });
+      const events = skipWorkspaceEvents ? null : createProcessEventRegistry(args, runId, { recordWorkspace: runWorkspace });
       let signal;
       if (['verify', 'exec', 'bash', 'checks'].includes(command)) {
         const controller = new AbortController();

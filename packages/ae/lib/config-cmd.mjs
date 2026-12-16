@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { parseFlags } from './flags.mjs';
 import { isValueFlag } from './positionals.mjs';
-import { resolveCopilotHome } from './paths.mjs';
+import { resolveCopilotHome, harnessGlobalHome, isImplicitNonWorkspaceCwd } from './paths.mjs';
 import { isProjectTrusted } from './trust.mjs';
 import { createStyle, keyWidthFor, EXIT } from './style.mjs';
 import { redactedJson } from './redact.mjs';
@@ -97,19 +97,23 @@ function context(argv) {
     key: positionals[1] ?? null,
     value: positionals[2] ?? null,
     workspace: path.resolve(flags.workspace),
+    workspaceExplicit: flags.workspaceExplicit,
     copilotHome: resolveCopilotHome(flags.copilotHome),
+    home: flags.harnessHome || harnessGlobalHome(),
   };
 }
 
 export async function configResultOf(argv, ctx = {}) {
-  const { verb, key, value, scope: rawScope, workspace, copilotHome } = context(argv);
+  const { verb, key, value, scope: rawScope, workspace, workspaceExplicit, copilotHome, home } = context(argv);
   if (!verb) throw usageError('config requires a verb', `ae config <${CONFIG_VERBS.join('|')}>`);
   if (!CONFIG_VERBS.includes(verb)) {
     throw usageError(`unknown config verb: ${verb}`, `one of ${CONFIG_VERBS.join(', ')}`);
   }
 
-  const projectTrusted = isProjectTrusted({ workspace, copilotHome });
-  const resolved = resolveConfig({ copilotHome, workspace, projectTrusted });
+  const skipWorkspace = !workspaceExplicit && isImplicitNonWorkspaceCwd(workspace, home);
+  const effectiveWorkspace = skipWorkspace ? null : workspace;
+  const projectTrusted = skipWorkspace ? false : isProjectTrusted({ workspace, copilotHome, home });
+  const resolved = resolveConfig({ copilotHome, workspace: effectiveWorkspace, projectTrusted, home });
 
   if (verb === 'show') {
     return {
@@ -173,9 +177,9 @@ export async function configResultOf(argv, ctx = {}) {
     );
   }
 
-  const written = setConfigValue({ scope, key, value, copilotHome, workspace });
-  const trustedAfter = isProjectTrusted({ workspace, copilotHome });
-  const after = resolveConfig({ copilotHome, workspace, projectTrusted: trustedAfter });
+  const written = setConfigValue({ scope, key, value, copilotHome, workspace, home });
+  const trustedAfter = scope === 'project' || !skipWorkspace ? isProjectTrusted({ workspace, copilotHome, home }) : false;
+  const after = resolveConfig({ copilotHome, workspace: scope === 'project' ? workspace : effectiveWorkspace, projectTrusted: trustedAfter, home });
   return {
     schema: 1,
     verb,

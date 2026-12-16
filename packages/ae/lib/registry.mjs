@@ -899,9 +899,11 @@ registerCommand({
   summary: 'migrate a saved state home, or move gitignored product plans and solutions',
   group: 'workspace',
   sideEffect: 'mutate',
+  instrument: (argv) => !parseFlags(argv).fromHome,
   surfaces: ['cli', 'tui'],
   args: { positionals: [], flags: [
     { name: '--from-home', type: 'string', valueName: 'path', description: 'copy the complete old home into explicit --ae-home; original stays as backup', tui: 'cli-only' },
+    { name: '--merge', type: 'boolean', description: 'with --from-home, copy only missing files into an existing --ae-home without overwriting existing files', tui: 'cli-only' },
   ] },
   handler: cmdMigrate,
 });

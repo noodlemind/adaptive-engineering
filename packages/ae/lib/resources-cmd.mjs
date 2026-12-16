@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { copyDirectorySync } from './fs-copy.mjs';
 import { parseFlags } from './flags.mjs';
-import { resolveCopilotHome, harnessGlobalHome } from './paths.mjs';
+import { resolveCopilotHome, harnessGlobalHome, isImplicitNonWorkspaceCwd } from './paths.mjs';
 import { createStyle, keyWidthFor, EXIT } from './style.mjs';
 import { redactedJson } from './redact.mjs';
 import { inertLine } from './knowledge/store.mjs';
@@ -135,7 +135,14 @@ export async function resourcesResultOf(argv, ctx = {}) {
     throw usageError(`unknown resources verb: ${verb}`, `one of ${RESOURCES_VERBS.join(', ')}`);
   }
   if (flags.refresh && (verb !== 'discover' || flags.files?.length)) throw usageError('--refresh requires resources discover without --file', 'ae resources discover --refresh --json');
-  const adaptive = capabilityOptions({ workspace: path.resolve(flags.workspace), copilotHome, home: flags.harnessHome || harnessGlobalHome(), skillsHome: flags.skillsHome });
+  const stateHome = flags.harnessHome || harnessGlobalHome();
+  const implicitStateAncestor = !flags.workspaceExplicit && isImplicitNonWorkspaceCwd(path.resolve(flags.workspace), stateHome);
+  const adaptive = capabilityOptions({
+    ...(verb === 'discover' && implicitStateAncestor ? {} : { workspace: path.resolve(flags.workspace) }),
+    copilotHome,
+    home: stateHome,
+    skillsHome: flags.skillsHome,
+  });
   const authorizeResource = input => request => {
     const granted = authorizeCapabilityChange({ ...adaptive, ...request });
     if (!granted.allowed) return granted;

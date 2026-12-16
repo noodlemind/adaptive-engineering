@@ -434,6 +434,8 @@ export function solutionsScanRoots(workspace, { home } = {}) {
  */
 export function episodeResolveRoots(workspace, { home, copilotHome } = {}) {
   const roots = [path.resolve(workspace)];
+  const homeKnowledge = path.resolve(home || harnessGlobalHome(), 'knowledge');
+  if (fs.existsSync(homeKnowledge) && !roots.includes(homeKnowledge)) roots.push(homeKnowledge);
   if (copilotHome) {
     const globalRoot = path.resolve(copilotHome, 'knowledge');
     if (!roots.includes(globalRoot)) roots.push(globalRoot);
@@ -449,6 +451,8 @@ export function episodeAbsPath(workspace, rel, { home } = {}) {
 
 export function artifactSearchRoots(workspace, { home, copilotHome } = {}) {
   const roots = [];
+  const homeKnowledge = path.resolve(home || harnessGlobalHome(), 'knowledge');
+  if (fs.existsSync(homeKnowledge)) roots.push(homeKnowledge);
   if (copilotHome) roots.push(path.join(copilotHome, 'knowledge'));
   roots.push(path.resolve(workspace));
   roots.push(path.join(workspace, 'knowledge'));

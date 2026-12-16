@@ -10,6 +10,7 @@ import { solutionsScanRoots } from './project-layout.mjs';
 import { withPlanUpdateLock } from './plan-update.mjs';
 import YAML from 'yaml';
 import { repoId } from './knowledge/store.mjs';
+import { harnessGlobalHome } from './paths.mjs';
 import { manifestCorpusContent, projectManifestContent, PROJECT_MANIFEST_FILE } from './knowledge-manifest.mjs';
 
 function parseFrontmatter(text) {
@@ -114,7 +115,12 @@ export function withKnowledgeIndexLock(options, action) {
     }
   }
   const rebuild = () => rebuildKnowledgeIndex(options);
-  const manifestRoot = options.knowledgeRoot || (options.copilotHome ? path.join(options.copilotHome, 'knowledge') : null);
+  const homeKnowledgeRoot = options.home || options.flags?.harnessHome || options.flags?.home
+    ? path.join(path.resolve(options.home || options.flags?.harnessHome || options.flags?.home), 'knowledge')
+    : path.join(path.resolve(harnessGlobalHome()), 'knowledge');
+  const manifestRoot = options.knowledgeRoot
+    || (options.copilotHome ? path.join(options.copilotHome, 'knowledge') : null)
+    || (fs.existsSync(homeKnowledgeRoot) ? homeKnowledgeRoot : null);
   if (options.flags.dryRun || !manifestRoot) return action(rebuild);
   fs.mkdirSync(manifestRoot, { recursive: true });
   const manifestPath = path.join(fs.realpathSync(manifestRoot), 'manifest.yaml');
@@ -136,16 +142,32 @@ function resolveHeadSha(workspace) {
 }
 
 function rebuildKnowledgeIndex({ knowledgeRoot, workspace, copilotHome, flags, log, home, plan = null }) {
-  const resolvedHome = home ?? flags?.harnessHome ?? flags?.home;
+  const resolvedHome = home ?? flags?.harnessHome ?? flags?.home ?? harnessGlobalHome();
   const headSha = flags?.headSha !== undefined ? flags.headSha : resolveHeadSha(workspace);
   const buildFlags = { ...(flags || {}), headSha };
   const roots = [];
-  const manifestRoot = knowledgeRoot || (copilotHome ? path.join(copilotHome, 'knowledge') : null);
-  if (manifestRoot) {
+  const homeKnowledgeRoot = resolvedHome ? path.join(path.resolve(resolvedHome), 'knowledge') : null;
+  const manifestRoot = knowledgeRoot
+    || (copilotHome ? path.join(copilotHome, 'knowledge') : null)
+    || (homeKnowledgeRoot && fs.existsSync(homeKnowledgeRoot) ? homeKnowledgeRoot : null);
+  const homeGlobalIds = new Set();
+  if (homeKnowledgeRoot && fs.existsSync(path.join(homeKnowledgeRoot, 'solutions'))) {
+    for (const e of collectSolutions(path.join(homeKnowledgeRoot, 'solutions'), 'global', homeKnowledgeRoot)) {
+      homeGlobalIds.add(e.id);
+    }
+    roots.push({
+      dir: path.join(homeKnowledgeRoot, 'solutions'),
+      scope: 'global',
+      base: homeKnowledgeRoot,
+      skipIds: null,
+    });
+  }
+  if (manifestRoot && (!homeKnowledgeRoot || path.resolve(manifestRoot) !== path.resolve(homeKnowledgeRoot))) {
     roots.push({
       dir: path.join(manifestRoot, 'solutions'),
       scope: 'global',
       base: manifestRoot,
+      skipIds: homeGlobalIds,
     });
   }
   for (const scanned of solutionsScanRoots(workspace, { home: resolvedHome })) {
@@ -153,17 +175,19 @@ function rebuildKnowledgeIndex({ knowledgeRoot, workspace, copilotHome, flags, l
       dir: scanned.dir,
       scope: scanned.kind === 'user' ? 'product-user' : 'product',
       base: scanned.base,
+      skipIds: null,
     });
   }
 
   if (plan?.fm?.domain_parent) {
     const base = planRecordRoot(workspace, plan);
-    roots.push({ dir: path.join(base, 'docs/solutions'), scope: `domain-${plan.fm.domain_parent.name}`, base });
+    roots.push({ dir: path.join(base, 'docs/solutions'), scope: `domain-${plan.fm.domain_parent.name}`, base, skipIds: null });
   }
   const selectedIndexDir = plan?.fm?.domain_parent ? path.join(planRecordRoot(workspace, plan), '.harness/knowledge-index') : null;
   let entries = [];
-  for (const { dir, scope, base } of roots) {
-    entries = entries.concat(collectSolutions(dir, scope, base));
+  for (const { dir, scope, base, skipIds } of roots) {
+    const collected = collectSolutions(dir, scope, base);
+    entries = entries.concat(skipIds ? collected.filter((e) => !skipIds.has(e.id)) : collected);
   }
 
   const seenIds = new Map();

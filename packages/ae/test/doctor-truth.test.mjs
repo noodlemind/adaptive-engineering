@@ -272,9 +272,11 @@ test('P0 fails when the effective policy is observe', () => {
 test('the README install command installs ae', () => {
   const readme = fs.readFileSync(path.join(packageRoot, 'README.md'), 'utf8');
   const section = readme.split(/^## /m).find((part) => part.startsWith('Install'));
-  const fence = section.match(/```bash\n([\s\S]*?)```/);
-  const command = fence[1].split('\n').map((line) => line.trim()).find((line) => line && !line.startsWith('#'));
-  assert.equal(command, 'npm install -g ./packages/ae');
+  const commands = [...section.matchAll(/```bash\n([\s\S]*?)```/g)]
+    .map((m) => m[1].split('\n').map((line) => line.trim()).find((line) => line && !line.startsWith('#')))
+    .filter(Boolean);
+  assert.equal(commands.includes('npm install -g @clype/ae'), true);
+  assert.equal(commands.includes('npm install -g ./packages/ae'), true);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-readme-install-'));
   const prefix = path.join(root, 'prefix');
   const launched = npmCommand(['install', '-g', './packages/ae']);

@@ -8,13 +8,25 @@ AE starts small: one Engineer and the `ae` harness. Skills, specialist reviewers
 
 ## Why
 
-Coding agents are fast, and they are confident whether or not they are right. Three problems come up again and again:
+Coding agents are fast, and they are confident whether or not they are right. Four problems come up again and again:
 
 - **Edits without intent.** The agent starts changing files before anyone agreed on what "done" means.
 - **Claims without proof.** "All tests pass" is a sentence in the chat, not evidence bound to the code that shipped.
 - **Lessons that evaporate.** What one session learned is gone in the next.
+- **Probabilistic checks on deterministic invariants.** Happy-path unit tests miss race conditions, policy edge cases and spec drift; chat-level reasoning cannot prove an invariant holds across reachable states.
 
-AE answers each one with a mechanism rather than a prompt. Host hooks deny product edits until a plan is locked. `ae verify` runs the project's own named checks and records the result against the exact bytes. A Deliver task records a lesson only after its checks pass; you can also teach AE directly with `ae remember`. Learnings come back in the next task's context.
+AE answers each one with a mechanism rather than a prompt. Host hooks deny product edits until a plan is locked. `ae verify` runs the project's own named checks and records the result against the exact bytes, while `ae formal` binds TLA+/TLC, SMT and other Layer-4 verifiers with anti-cheat audits and drift tracking. A Deliver task records a lesson only after its checks pass, or you can teach AE directly with `ae remember` so verified learnings return in the next task's context.
+
+## Core pillars
+
+1. **Judgment separated from determinism.** The Engineer (your host model) decides intent, design and trade-offs; the Harness (`ae`, which never calls a model) owns orientation, plan locking, edit gates, check execution and completion records. Only Deliver mode can edit files.
+2. **Formal and deterministic verification and validation.** Verification (*did we build it right?*) pushes invariants down the 7-layer Verification Ladder—types, static boundary checks (`ae graph audit`), integration/property tests (`ae verify`), and Layer-4 formal methods (`ae formal` with TLA+/TLC, Quint, Z3, Kani/CBMC or Lean 4, enforcing anti-cheat audits, mandatory negative controls, `sync_commit` drift tracking and Mermaid statechart counterexamples). Validation (*did we build the right thing?*) binds locked `content-v1` specs, criterion-to-check mappings, `spec-flow-analyzer` positive and negative flow tracing, real-path verification drives and `ae review tour` to the exact shipped bytes. See [Formal and deterministic verification and validation](docs/adaptive-engineering.md#formal-and-deterministic-verification-and-validation) and [Selected formal verification](docs/reference/verification.md#selected-formal-verification).
+3. **Explicit human authority and fail-closed trust.** Named checks are argv arrays run without a shell and require per-person, per-machine `ae trust approve` pinned to exact file bytes. Scoped routine actions may use bounded native `decision-agent` receipts; humans keep final authority over trust, scope and merge. Missing checks or unobserved reviews fail closed.
+4. **Earned, adaptive capability.** Start standalone with one Engineer and the Harness. Skills, specialist reviewers and scoped instructions are acquired only when real work exposes a gap, under explicit consent, and promoted to `active` only with evaluation evidence.
+5. **Verified, governed compounding memory.** Lessons flow through three single-writer tiers—private verified episodes (or explicit `ae remember` teachings), a Git-backed learning store injected by `ae orient`, and reviewed corpus behavior—kept accurate by recall feedback, stale-binding re-checks and human governance (`ae learning`).
+6. **Host-first portability and epistemic honesty.** One Engineer contract projects natively into Claude Code, Codex, Cursor, Terminal or GitHub Copilot with zero `.harness/` clutter committed to your repository. AE explicitly names what it does not prove, including `nativeQualification: unverified` until qualified on your host and OS.
+
+Read [How Adaptive Engineering works](docs/adaptive-engineering.md#core-pillars) for the full architecture behind these pillars.
 
 ## How it works
 

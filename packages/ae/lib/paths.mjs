@@ -94,10 +94,12 @@ export function applyHarnessHomeFlag(argv, { valueFlags = new Set() } = {}) {
     } else if (token === '--ae-home' || token === '--harness-home') {
       name = token;
       value = scan[++i];
+    } else {
+      if (!token.includes('=') && valueFlags.has(token)) i++;
+      continue;
     }
-    else continue;
     if (!value || value.startsWith('--')) {
-      throw Object.assign(new Error('invalid --harness-home: requires a directory path'), {
+      throw Object.assign(new Error(`invalid ${name}: requires a directory path`), {
         code: 'E_USAGE',
         hint: 'ae help',
         exit: 2,
@@ -117,4 +119,49 @@ export function applyHarnessHomeFlag(argv, { valueFlags = new Set() } = {}) {
   if (selections.has('--ae-home') || process.env.AE_HOME) process.env.AE_HOME = process.env.HARNESS_HOME;
   normalizeRuntimeEnvironment();
   return process.env.HARNESS_HOME;
+}
+
+function plannedCanonical(full) {
+  const suffix = [];
+  let current = path.resolve(full);
+  try {
+    while (!fs.lstatSync(current, { throwIfNoEntry: false })) {
+      suffix.unshift(path.basename(current));
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(full);
+      current = parent;
+    }
+    return path.join(fs.realpathSync.native(current), ...suffix);
+  } catch {
+    return path.resolve(full);
+  }
+}
+
+/** True when workspace (or its enclosing Git root) equals or encloses the AE state home. */
+export function workspaceContainsStateHome(workspace, home) {
+  if (!workspace || !home) return false;
+  let product = plannedCanonical(workspace);
+  for (let candidate = product; ; candidate = path.dirname(candidate)) {
+    try {
+      if (fs.lstatSync(path.join(candidate, '.git'), { throwIfNoEntry: false })) { product = candidate; break; }
+    } catch { /* ignore unreadable ancestor */ }
+    if (path.dirname(candidate) === candidate) break;
+  }
+  const target = plannedCanonical(home);
+  const relative = path.relative(product, target);
+  return !relative || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+/** True when an implicit cwd is the user home directory or encloses the AE state home. */
+export function isImplicitNonWorkspaceCwd(workspace, home) {
+  if (workspaceContainsStateHome(workspace, home)) return true;
+  if (!workspace) return false;
+  try {
+    if (plannedCanonical(workspace) !== plannedCanonical(os.homedir())) return false;
+    if (fs.lstatSync(path.join(workspace, '.git'), { throwIfNoEntry: false })) return false;
+    if (fs.lstatSync(path.join(workspace, '.ae-project'), { throwIfNoEntry: false })) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -217,8 +217,22 @@ test('collectCarryForward refuses names Git would refuse or control, counting ea
   fs.mkdirSync(notes, { recursive: true });
   // Each passes safePath, but core.protectNTFS (on by default everywhere) makes `git add` refuse the first group, and the
   // second are Git control files: an agent-written `.gitignore` of `*` would silently keep the other notes out of the commit.
-  const directories = ['.GIT', '.Git', '.git.', '.git ', '.git. .', '.git:stream', 'git~1', 'GIT~2', 'gitmod~1', '.g\u200cit', '.HARNESS'];
-  const controlFiles = ['.gitignore', '.gitmodules', '.gitattributes', '.GITIGNORE', '.gitignore.'];
+  const caseProbeLower = path.join(notes, '.case-probe');
+  fs.mkdirSync(caseProbeLower);
+  const caseInsensitive = fs.existsSync(path.join(notes, '.CASE-PROBE'));
+  fs.rmdirSync(caseProbeLower);
+  const uniqueNames = list => {
+    if (!caseInsensitive) return list;
+    const seen = new Set();
+    return list.filter(name => {
+      const key = name.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const directories = uniqueNames(['.GIT', '.Git', '.git.', '.git ', '.git. .', '.git:stream', 'git~1', 'GIT~2', 'gitmod~1', '.g\u200cit', '.HARNESS']);
+  const controlFiles = uniqueNames(['.gitignore', '.gitmodules', '.gitattributes', '.GITIGNORE', '.gitignore.']);
   for (const name of directories) {
     fs.mkdirSync(path.join(notes, name));
     fs.writeFileSync(path.join(notes, name, 'n.md'), 'n\n');

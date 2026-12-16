@@ -30,7 +30,7 @@ export function assertExternalStateHome(workspace, home, projectStore) {
   for (const selected of [home, projectStore].filter(Boolean)) {
     const relative = path.relative(product, plannedCanonical(selected));
     if (!relative || relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
-      throw failure('AE state home must be outside the product checkout; select --ae-home outside this repository');
+      throw failure('AE state home must be outside the product checkout; run from a product repository, pass --workspace <repo>, or select --ae-home outside this repository');
     }
   }
 }

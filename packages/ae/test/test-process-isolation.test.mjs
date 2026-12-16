@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { npmCliPath } from './helpers/npm-launch.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'test-process-isolation-'));
@@ -32,7 +33,7 @@ function fixture(t) {
   const before = 'version: 2\nscope: project\nid: caller\n';
   fs.mkdirSync(path.dirname(store), { recursive: true });
   fs.writeFileSync(store, before);
-  const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js')].find(candidate => candidate && fs.existsSync(candidate));
+  const npm = npmCliPath();
   assert.ok(npm);
   const env = { ...process.env, AE_HOME: home, HARNESS_HOME: home, AE_BIN: path.join(root, 'unavailable'), HARNESS_BIN: path.join(root, 'unavailable') };
   delete env.NODE_TEST_CONTEXT;

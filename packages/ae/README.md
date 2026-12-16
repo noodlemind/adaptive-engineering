@@ -9,7 +9,7 @@
 
 ## Install
 
-`ae` is published as **`@clype/ae`** on npm (`npm >= 20`, plus Git on `PATH`; flow models and formal verification also need Git 2.45+ with `--no-lazy-fetch`).
+`ae` is published as **`@clype/ae`** on npm (`Node >= 20`, plus Git on `PATH`; flow models and formal verification also need Git 2.45+ with `--no-lazy-fetch`).
 
 ```bash
 npm install -g @clype/ae
@@ -49,8 +49,11 @@ Run `ae help <command>` for usage and options. Most commands accept `--json`, `-
 | `migrate` | Move older plans, solutions and state homes into the current layout |
 | `trust status` / `approve` / `revoke` | Review and approve the project's policy and checks |
 | `checks list` / `show` / `configure` / `run` | Inspect, configure or run named checks |
+| `config show` / `get` / `set` / `validate` | Read or update user and project configuration (including optional Blink workspace keys) |
+| `inspect config` / `permissions` / `workspace` / `tools` | Inspect effective configuration, permissions, tools and workspace provenance |
 | `resources` | List, validate or create personal skills in a selected host |
 | `inventory` | Optional local snapshot of installed editors and extensions |
+| `resolve` | Print the resolved `ae` CLI path for agents |
 
 `ae doctor` and `ae status` describe the legacy Copilot installation. On Claude Code, Codex, Cursor and terminal, use `ae host status`. Per-role models are a user rule written by the `setup-models` skill; see [model preferences](../../docs/reference/model-preferences.md).
 
@@ -67,7 +70,10 @@ Run `ae help <command>` for usage and options. Most commands accept `--json`, `-
 | `compound` | Record a learning or no-learning decision after a passed verify; `--insight` captures investigation notes |
 | `report` | `--growth` knowledge scoreboard, `--facts` source-bound inventory |
 | `recall` / `get` / `search` / `lookup` / `tree` | Retrieval |
-| `graph deps` / `dependents` / `path` / `explain` / `impact` | Bounded structural evidence; see [structural knowledge](../../docs/reference/structural-knowledge.md) |
+| `graph deps` / `dependents` / `path` / `explain` / `impact` / `audit` | Bounded structural evidence and architectural boundary/cycle/orphan auditing; see [structural knowledge](../../docs/reference/structural-knowledge.md) |
+| `formal detect` / `status` / `audit` / `statechart` | Detect local Layer-4 verifiers, check `sync_commit` drift, audit specs and emit TLA+ Mermaid statecharts; see [formal verification](../../docs/reference/verification.md#selected-formal-verification) |
+| `kb status` / `delta` / `show` / `sync` | Inspect and sync delta-aware Repository Knowledge Base sections and sync watermarks |
+| `api list` / `show` / `register` / `remove` / `secret` / `call` / `save` | Manage zero-secret API connections and authenticated calls (secrets read via stdin, never argv) |
 | `flows` / `diagrams` | Descriptive flow models and local diagrams; see [flows](../../docs/reference/flows.md) |
 | `domain` | Delivery across several repositories; see [domains](../../docs/reference/domains.md) |
 | `performance analyze` | Journey-based performance reports; see [performance](../../docs/reference/performance.md) |
@@ -75,6 +81,7 @@ Run `ae help <command>` for usage and options. Most commands accept `--json`, `-
 | `edit` / `write` / `apply` / `undo` | Governed mutations (`undo` is operator-only) |
 | `exec` / `bash` | Governed process and shell execution |
 | `todo` | Durable playbook worklist |
+| `route` | Show a plan routing snapshot without writing |
 | `validate-plan` / `index` / `events` / `run` | Plan validation, indexes, event ledger, prior runs |
 
 The full plan, review and evidence contract is in [Plans, gates and proof](../../docs/reference/plans-and-proof.md).
@@ -87,7 +94,7 @@ Learnings live in a local, never-pushed store at `~/.ae/knowledge/<repo-id>/`. `
 | --- | --- |
 | `knowledge` | Mode `on` / `suggest` / `off`, purge, `migrate-store`, optional `commit repo` mirror |
 | `consolidate` | `--status` · `--candidates` · `--apply --ops` · `--rebuild` |
-| `remember` / `learning` / `learnings` | Teach · retire, dispute, confirm or promote · list |
+| `remember` / `correct` / `learning` / `learnings` | Teach · record authority/scope correction · retire, dispute, confirm or promote · list |
 | `eval-knowledge` | Deterministic retrieval proxy, not a model-graded benefit |
 
 Trust gradient: episodes stay private, learnings stay local, and shared behavior changes only through a reviewed pull request, unless a team opts in with `knowledge commit repo`.

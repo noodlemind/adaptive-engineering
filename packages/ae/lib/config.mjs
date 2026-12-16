@@ -192,12 +192,17 @@ export function resolveConfig({ copilotHome, workspace, projectTrusted = true, h
   let projectFile;
   const user = loadConfigFile(userFile, { root: copilotHome });
   let project;
-  try {
-    const authority = projectAuthorityFile(workspace, 'config.yaml', { home });
-    projectFile = authority.path;
-    project = loadConfigFile(projectFile, { root: authority.root });
-  } catch (error) {
-    project = { exists: true, values: {}, errors: [error.message] };
+  if (!workspace) {
+    projectFile = null;
+    project = { exists: false, values: {}, errors: [] };
+  } else {
+    try {
+      const authority = projectAuthorityFile(workspace, 'config.yaml', { home });
+      projectFile = authority.path;
+      project = loadConfigFile(projectFile, { root: authority.root });
+    } catch (error) {
+      project = { exists: true, values: {}, errors: [error.message] };
+    }
   }
 
   const values = {};

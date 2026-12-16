@@ -120,7 +120,7 @@ test('orient records only the learning ids that SURVIVED into the 2KB pack, neve
       op: 'ADD',
       domain: 'auth',
       slug: `big-${i}`,
-      trigger: `auth token refresh session cookie rotation ${i} ${'x'.repeat(780)}`,
+      trigger: `auth token refresh session cookie rotation ${i} ${'x'.repeat(500)}`,
       body: `Retry ${i} behind a per-session lock.`,
       episodes: [{ path: rel, sha256: crypto.createHash('sha256').update(body).digest('hex'), kind: 'fix', plan: 'docs/plans/p1.md' }],
     });

@@ -110,17 +110,17 @@ test('Engineer review handoff reaches the role that can prepare the packet', () 
 test('docs surface is the adaptive engineering explanation', () => {
   const docsRoot = path.join(repoRoot, 'docs');
   const generatedTopLevel = ['codebase-map.md', 'codebase-snapshot.md'];
-  for (const name of generatedTopLevel) {
+  for (const name of [...generatedTopLevel, 'research']) {
     assert.equal(
       isTracked(`docs/${name}`),
       false,
-      `docs/${name} is generated and must remain untracked`,
+      `docs/${name} is generated or local-only and must remain untracked`,
     );
   }
-  const generated = new Set(generatedTopLevel);
+  const excludedTopLevel = new Set([...generatedTopLevel, 'research']);
   const topLevel = fs
     .readdirSync(docsRoot)
-    .filter((name) => !name.startsWith('.') && !generated.has(name))
+    .filter((name) => !name.startsWith('.') && !excludedTopLevel.has(name))
     .sort();
   assert.deepEqual(topLevel, ['adaptive-engineering.md', 'diagrams', 'getting-started.md', 'hosts.md', 'migration', 'reference', 'site', 'using-ae.md']);
   assert.equal(exists('docs/architecture'), false, 'docs/architecture should be removed');

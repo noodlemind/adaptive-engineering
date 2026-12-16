@@ -9,10 +9,10 @@ import { onboardingDiscovery } from '../adaptive-context.mjs';
 import { personalDelegationSelection } from './personal-resource.mjs';
 import { buildPluginPackage } from './plugin-package.mjs';
 import { readLock } from '../lock.mjs';
-import { resolveCopilotHome, resolveIntelliJHome, harnessGlobalHome } from '../paths.mjs';
+import { resolveCopilotHome, resolveIntelliJHome, harnessGlobalHome, isImplicitNonWorkspaceCwd } from '../paths.mjs';
 import { assertNoSymlinkAncestors } from '../fs-safe.mjs';
 import { redactedJson } from '../redact.mjs';
-import { readWorkspaceOutcome, formatWorkspaceOutcome } from '../workspace-outcome.mjs';
+import { readWorkspaceOutcome, unselectedWorkspaceOutcome, formatWorkspaceOutcome } from '../workspace-outcome.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const HOST_VERBS = ['list', 'setup', 'status', 'remove', 'export'];
@@ -20,7 +20,7 @@ const legacy = { 'copilot-vscode': 'vscode', 'copilot-cli': 'cli', 'copilot-inte
 const aliases = { vscode: 'copilot-vscode', cli: 'copilot-cli', intellij: 'copilot-intellij', claude: 'claude-code' };
 
 function parse(argv) {
-  const result = { verb: null, packageRoot, workspace: process.cwd() };
+  const result = { verb: null, packageRoot, workspace: process.cwd(), workspaceExplicit: false };
   const values = { '--host': 'host', '--config-home': 'configHome', '--host-home': 'configHome', '--copilot-home': 'configHome', '--skills-home': 'skillsHome', '--ae-home': 'home', '--harness-home': 'home', '--workspace': 'workspace', '--output-directory': 'outputDirectory' };
   const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
@@ -35,6 +35,7 @@ function parse(argv) {
       const value = equal < 0 ? argv[++i] : token.slice(equal + 1);
       if (!value || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${name} requires a value`);
       result[key] = key === 'host' ? (aliases[value] || value) : path.resolve(value);
+      if (key === 'workspace') result.workspaceExplicit = true;
     } else if (!result.verb) result.verb = token;
     else throw new Error('Unexpected host argument');
   }
@@ -58,10 +59,10 @@ function runLegacy(options) {
     return { schema: 1, status: 'conflict', exitCode: 1, reason: 'This legacy home is shared by multiple Copilot surfaces. Use ae uninstall only when removing all of them.', capabilities };
   }
   const command = options.verb === 'remove' ? 'uninstall' : lock ? 'upgrade' : 'install';
-  const args = [path.join(packageRoot, 'bin/ae.mjs'), command, '--copilot-home', root, '--workspace', options.workspace, '--json',
+  const args = [path.join(packageRoot, 'bin/ae.mjs'), command, '--copilot-home', root, ...(options.workspaceExplicit ? ['--workspace', options.workspace] : []), '--json',
     ...(options.home ? ['--ae-home', options.home] : []),
     ...(command === 'uninstall' ? [] : ['--target', target, ...(target === 'vscode' ? ['--configure-vscode'] : [])]), ...(options.dryRun ? ['--dry-run'] : [])];
-  const child = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024,
+  const child = spawnSync(process.execPath, args, { encoding: 'utf8', cwd: options.workspace, timeout: 120000, maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, ...(target === 'intellij' ? { AE_INTELLIJ_HOME: root } : {}) } });
   let details;
   try { details = JSON.parse(child.stdout); } catch { details = { stdout: child.stdout, stderr: child.stderr }; }
@@ -96,12 +97,17 @@ export function hostResultOf(argv) {
     if (options.verb === 'export') return exportPlugin(options);
     if (Object.hasOwn(legacy, options.host)) return runLegacy(options);
     const roots = options.verb === 'list' ? null : resolveHostRoots(options);
-    const discoveryOptions = roots ? { ...roots, copilotHome: roots.configHome, host: options.host, workspace: options.workspace } : null;
+    const discoveryOptions = roots ? { ...roots, copilotHome: roots.configHome, host: options.host } : null;
     const discovery = options.verb === 'setup' ? onboardingDiscovery(discoveryOptions) : null;
     const delegation = options.verb === 'setup' ? personalDelegationSelection({ ...options, ...roots }) : null;
     const result = runHostSetup({ ...options, ...(delegation ? { personalAgents: delegation.personalAgents, validatePublication: delegation.validatePublication } : {}) });
     if (discovery) result.discovery = discovery;
-    if (options.verb === 'setup' && result.roots) result.workspace = readWorkspaceOutcome({ workspace: options.workspace, ...result.roots, copilotHome: result.roots.configHome });
+    if (options.verb === 'setup' && result.roots) {
+      const skipWorkspace = !options.workspaceExplicit && isImplicitNonWorkspaceCwd(options.workspace, result.roots.home);
+      result.workspace = skipWorkspace
+        ? unselectedWorkspaceOutcome({ workspace: options.workspace, home: result.roots.home })
+        : readWorkspaceOutcome({ workspace: options.workspace, ...result.roots, copilotHome: result.roots.configHome });
+    }
     if (options.verb === 'list') {
       result.hosts = result.hosts.map(item => ({ ...item, id: item.id || item.host }));
       result.hosts.push(...Object.keys(legacy).map(id => ({ id, legacy: true, nativeQualification: 'unverified' })));
@@ -123,7 +129,12 @@ export function upgradeHostResultOf(argv) {
       integration = { schema: 1, mode: 'host', verb: 'setup', host: options.host, status: 'failed', exitCode: 2, configured: false,
         nativeQualification: 'unverified', actions: [], conflicts: [], preserved: [], capabilities: {}, limitations: [], reason: error.message };
     }
-    const workspace = integration.roots ? readWorkspaceOutcome({ workspace: options.workspace, ...integration.roots, copilotHome: integration.roots.configHome }) : null;
+    const skipWorkspace = integration.roots && !options.workspaceExplicit && isImplicitNonWorkspaceCwd(options.workspace, integration.roots.home);
+    const workspace = integration.roots
+      ? (skipWorkspace
+        ? unselectedWorkspaceOutcome({ workspace: options.workspace, home: integration.roots.home })
+        : readWorkspaceOutcome({ workspace: options.workspace, ...integration.roots, copilotHome: integration.roots.configHome }))
+      : null;
     return {
       command: 'upgrade', version: JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version,
       dryRun: Boolean(options.dryRun), installation: { status: 'current', runtime: path.join(packageRoot, 'bin/ae.mjs') },

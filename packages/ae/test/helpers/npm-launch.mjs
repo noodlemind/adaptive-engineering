@@ -1,13 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-function npmCliPath() {
+export function npmCliPath() {
   const candidates = [];
   if (process.env.npm_execpath) candidates.push(process.env.npm_execpath);
   const execDir = path.dirname(process.execPath);
   candidates.push(path.join(execDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'));
   candidates.push(path.join(execDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
-  return candidates.find((candidate) => candidate && fs.existsSync(candidate)) || null;
+  const direct = candidates.find((candidate) => candidate && fs.existsSync(candidate));
+  if (direct) return direct;
+  const names = process.platform === 'win32' ? ['npm.cmd', 'npm'] : ['npm'];
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const name of names) {
+      const bin = path.join(dir, name);
+      if (!fs.existsSync(bin)) continue;
+      try {
+        const real = fs.realpathSync(bin);
+        if (/\.(?:c|m)?js$/i.test(real) && fs.existsSync(real)) return real;
+      } catch { /* ignore */ }
+      for (const rel of ['node_modules/npm/bin/npm-cli.js', '../lib/node_modules/npm/bin/npm-cli.js']) {
+        const nearby = path.resolve(dir, rel);
+        if (fs.existsSync(nearby)) return nearby;
+      }
+    }
+  }
+  return null;
 }
 
 /** Launch npm with Node when npm-cli.js is present. On Windows, cmd.exe runs npm.cmd. */

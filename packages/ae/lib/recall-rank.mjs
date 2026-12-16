@@ -15,6 +15,7 @@ import { safeResolveUnderRoot } from './path-safe.mjs';
 import { assertNoSymlinkAncestors, readFileNoFollow, DEFAULT_MAX_BYTES } from './fs-safe.mjs';
 import { planReadDirs, projectStoreDir } from './project-layout.mjs';
 import { selectProjectManifest } from './knowledge-manifest.mjs';
+import { harnessGlobalHome } from './paths.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -74,10 +75,16 @@ function weightedOverlapScore(queryTokens, entry) {
 }
 
 export function loadManifest(copilotHome, workspace, { home } = {}) {
+  const resolvedHome = path.resolve(home || harnessGlobalHome());
   const paths = [
     { root: copilotHome, file: path.join(copilotHome, 'knowledge', 'manifest.yaml'), workspaceBound: false },
-    { root: workspace, file: path.join(workspace, 'knowledge', 'manifest.yaml'), workspaceBound: true },
   ];
+  if (path.resolve(copilotHome) !== resolvedHome) {
+    paths.push({ root: resolvedHome, file: path.join(resolvedHome, 'knowledge', 'manifest.yaml'), workspaceBound: false });
+  }
+  if (workspace) {
+    paths.push({ root: workspace, file: path.join(workspace, 'knowledge', 'manifest.yaml'), workspaceBound: true });
+  }
   for (const { root, file, workspaceBound } of paths) {
     try {
       const readRoot = fs.lstatSync(root, { throwIfNoEntry: false }) ? fs.realpathSync.native(root) : path.resolve(root);
@@ -213,16 +220,17 @@ export function findMatchingPlans(workspace, query, limit = 3) {
 export function resolveDocPath(copilotHome, workspace, entry, { home } = {}) {
   if (!entry?.path) return null;
   const overlay = path.resolve(projectStoreDir(workspace, { home }));
+  const homeKnowledge = path.resolve(home || harnessGlobalHome(), 'knowledge');
   const globalRoot = copilotHome ? path.resolve(copilotHome, 'knowledge') : null;
   const wsKnowledge = path.join(workspace, 'knowledge');
   const ws = path.resolve(workspace);
   let knowledgeRoots;
   if (entry.scope === 'product-user') {
-    knowledgeRoots = [overlay, ws, wsKnowledge, globalRoot];
+    knowledgeRoots = [overlay, ws, wsKnowledge, homeKnowledge, globalRoot];
   } else if (entry.scope === 'global') {
-    knowledgeRoots = [globalRoot, wsKnowledge, ws, overlay];
+    knowledgeRoots = [homeKnowledge, globalRoot, wsKnowledge, ws, overlay];
   } else {
-    knowledgeRoots = [ws, wsKnowledge, overlay, globalRoot];
+    knowledgeRoots = [ws, wsKnowledge, overlay, homeKnowledge, globalRoot];
   }
   for (const root of knowledgeRoots.filter(Boolean)) {
     const full = safeResolveUnderRoot(root, entry.path);
