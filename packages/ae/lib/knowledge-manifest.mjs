@@ -50,6 +50,17 @@ function readSnapshot(indexDir, repository) {
 
 /** The shared manifest contributes global notes; private rows belong to one project. */
 export function selectProjectManifest({ workspace, copilotHome, home, shared }) {
+  const all = Array.isArray(shared.entries) ? shared.entries : [];
+  const global = all.filter(entry => !privateEntry(entry));
+  if (!workspace) {
+    return {
+      ...shared,
+      entries: global,
+      path: shared.path || null,
+      updated: shared.updated || null,
+      sha256: manifestFingerprint(manifestCorpusContent(global)),
+    };
+  }
   const repository = repoId(workspace);
   const indexDir = resolveIndexDir(copilotHome, workspace, home);
   let snapshot;
@@ -57,8 +68,6 @@ export function selectProjectManifest({ workspace, copilotHome, home, shared }) 
   catch (error) {
     return { entries: [], path: path.join(indexDir, PROJECT_MANIFEST_FILE), updated: shared.updated, error: error.message };
   }
-  const all = Array.isArray(shared.entries) ? shared.entries : [];
-  const global = all.filter(entry => !privateEntry(entry));
   const ownManifest = shared.repository === repository || !shared.repository && shared.workspaceBound;
   const selectedPrivate = snapshot ? snapshot.entries : ownManifest ? all.filter(privateEntry) : [];
   const omitted = !snapshot && !ownManifest ? all.filter(privateEntry).length : 0;

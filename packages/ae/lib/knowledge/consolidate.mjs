@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { storeDir, readLedger, listLearnings, readStoreConfig, readGovernance, inertLine } from './store.mjs';
 import { readFileNoFollow, assertNoSymlinkAncestors } from '../fs-safe.mjs';
 import { solutionsScanRoots } from '../project-layout.mjs';
+import { harnessGlobalHome } from '../paths.mjs';
 import { resolveWriteLayer, episodeEligibleForLayer, storeHasBuckets } from './layer.mjs';
 import { bucketDirFor, isSafeBucketKey, listBuckets, loadLayeredLearnings } from './overlay.mjs';
 import { feedbackState, feedbackSummary, feedbackColumns, feedbackOrder } from '../learning-feedback.mjs';
@@ -84,14 +85,21 @@ function excerpt(text) {
  */
 export function collectEpisodes({ workspace, copilotHome, home }) {
   const roots = [];
+  const homeBase = path.resolve(home || harnessGlobalHome(), 'knowledge');
+  const homeSol = path.join(homeBase, 'solutions');
+  if (fs.existsSync(homeSol)) {
+    roots.push({ dir: homeSol, base: homeBase });
+  }
   const globalSol = copilotHome ? path.join(copilotHome, 'knowledge', 'solutions') : null;
-  if (globalSol && fs.existsSync(globalSol)) {
+  if (globalSol && path.resolve(globalSol) !== path.resolve(homeSol) && fs.existsSync(globalSol)) {
     roots.push({ dir: globalSol, base: path.join(copilotHome, 'knowledge') });
   }
   roots.push(...solutionsScanRoots(workspace, { home }));
 
   const episodes = [];
+  const seenGlobalPaths = new Set();
   for (const { dir, base } of roots) {
+    const isGlobal = path.resolve(base) === path.resolve(homeBase) || (copilotHome && path.resolve(base) === path.resolve(copilotHome, 'knowledge'));
     const dirRel = path.relative(base, dir);
     if (!assertNoSymlinkAncestors(base, dirRel)) continue;
     for (const cat of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -102,6 +110,11 @@ export function collectEpisodes({ workspace, copilotHome, home }) {
       for (const f of fs.readdirSync(catPath)) {
         if (!f.endsWith('.md') || f === 'README.md') continue;
         const fileRel = path.join(catRel, f);
+        const relPosix = fileRel.split(path.sep).join('/');
+        if (isGlobal) {
+          if (seenGlobalPaths.has(relPosix)) continue;
+          seenGlobalPaths.add(relPosix);
+        }
         const full = assertNoSymlinkAncestors(base, fileRel);
         if (!full) continue; // symlinked leaf (or any ancestor) — never follow
         const text = readFileNoFollow(full, { root: base });
@@ -110,7 +123,7 @@ export function collectEpisodes({ workspace, copilotHome, home }) {
         // Only the fingerprint fields are read; an `evidence_quote` key is never read.
         const evidence = readEvidenceFingerprint(fm);
         episodes.push({
-          path: fileRel.split(path.sep).join('/'),
+          path: relPosix,
           sha256: crypto.createHash('sha256').update(text).digest('hex'),
           kind: fm.kind === 'insight' ? 'insight' : fm.kind === 'human-teaching' ? 'human-teaching' : 'fix',
           category: cat.name,

@@ -14,13 +14,14 @@ import { applyPlanUpdate } from '../lib/plan-update.mjs';
 import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { redactedJson } from '../lib/redact.mjs';
 import { writeChecks, writeVersionedPlan, initGit, scriptedFlowLedger } from './helpers/cli-fixtures.mjs';
+import { npmCliPath } from './helpers/npm-launch.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function installPackage(t) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-package-proof-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js')].find(candidate => candidate && fs.existsSync(candidate));
+  const npm = npmCliPath();
   assert.ok(npm, 'npm CLI must be available for clean-package proof');
   const logsDir = path.join(dir, 'npm-logs');
   fs.mkdirSync(logsDir);

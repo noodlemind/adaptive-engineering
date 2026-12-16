@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { npmCliPath } from './helpers/npm-launch.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -94,7 +95,7 @@ test('standalone command failures retain bounded private diagnostics after fixtu
 test('standalone source and its offline-installed archive validate and pack without repository or global assets', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-standalone-package-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js')].find(candidate => candidate && fs.existsSync(candidate));
+  const npm = npmCliPath();
   assert.ok(npm, 'npm CLI is required for the standalone package regression');
   const source = path.join(root, 'source');
   fs.cpSync(packageRoot, source, { recursive: true, filter: entry => path.basename(entry) !== 'node_modules' && !entry.endsWith('.tgz') });

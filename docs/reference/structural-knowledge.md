@@ -106,3 +106,17 @@ can recover; missing ownership or interrupted recovery requires inspection.
 Legacy flat indexes remain readable and upgrade on the next build; their
 compatibility read cannot guarantee isolation from an older writer. The cache
 is derived data and stays out of product repositories and Git.
+
+## Architectural boundary auditing
+
+```bash
+ae graph audit --json
+ae graph audit --boundaries .ae-project/boundaries.yaml --fail-on-violations --json
+ae graph audit --entry "src/cli/**" --json
+```
+
+`ae graph audit` evaluates the structural import graph against architectural boundary rules, detects circular imports (Tarjan strongly connected components), flags orphan modules unreachable from entry points, and reports unreferenced exports:
+
+- **Boundary configuration.** Reads `.ae-project/boundaries.yaml` (`schema: 1`) by default, or an explicit workspace-contained file via `--boundaries <path>`.
+- **Entry points.** Default entry-point globs are `**/bin/**`, `**/scripts/**`, `**/test/**`, `**/eval/**`, `**/*.test.*`, and `**/index.*`; `--entry <glob>` adds or overrides entry roots when auditing reachability.
+- **Enforcement.** `--fail-on-violations` exits nonzero when boundary violations or import cycles are found, or when the audit outcome is `unknown`. Missing or incomplete coverage is reported directly and never treated as clean.

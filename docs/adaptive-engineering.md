@@ -8,6 +8,15 @@ You start with those two parts and nothing else. Skills, specialist agents and s
 
 For installation, see [Getting started](getting-started.md). For daily use, see [Using AE](using-ae.md).
 
+## Core pillars
+
+1. **Judgment separated from determinism.** [The Engineer](#the-engineer) owns semantic reasoning, mode selection and design trade-offs; [the Harness](#the-harness) owns deterministic orientation, plan locking, edit gates, check execution and completion records. Only Deliver mode can mutate product files.
+2. **Formal and deterministic verification and validation.** [Formal and deterministic verification and validation](#formal-and-deterministic-verification-and-validation) pushes correctness down the 7-layer Verification Ladder into types, static analysis, behavioral tests and Layer-4 formal methods (`ae formal` with TLA+/TLC, Quint, Z3, Kani/CBMC or Lean 4), while locking validation to `content-v1` specs, negative-flow tracing and source-linked review tours.
+3. **Explicit human authority and fail-closed trust.** [Plans, checks and trust](#plans-checks-and-trust) bind execution to argv-only named checks approved per person and per machine via `ae trust approve`. Routine scoped actions can use bounded native `decision-agent` receipts; missing checks, altered commands or unobserved reviews fail closed.
+4. **Earned, adaptive capability.** [How capability is acquired](#how-capability-is-acquired) starts standalone and skill-first, acquiring specialist reviewers or durable skills only when real tasks expose a gap, under explicit consent and evaluation evidence.
+5. **Verified, governed compounding memory.** [How knowledge compounds](#how-knowledge-compounds) separates private verified episodes (plus explicit `ae remember` teachings), consolidated learnings and reviewed corpus behavior—kept accurate by feedback verdicts, stale-binding re-checks and human governance.
+6. **Host-first portability and epistemic honesty.** One Engineer contract compiles into your host's native primitives with zero `.harness/` clutter in your repository, while [What AE does not claim](#what-ae-does-not-claim) states exact qualification and verification limits up front.
+
 ## The Engineer
 
 The Engineer's behavior is authored once, in [the Engineer contract](../packages/ae/corpus/skills/engineer/references/contract.md). Host setup turns that contract into each host's native format: an `engineer` skill and agent for Claude Code, Codex and Cursor, and `@engineer` for GitHub Copilot. Generated files are projections of the contract, not separate workflows.
@@ -291,12 +300,17 @@ A person can confirm, dispute, retire or promote a learning with `ae learning`. 
 | Knowledge search index | `~/.ae/index/<repo-id>/knowledge/` |
 | Trust approvals | `~/.ae/trust-index/<project-id>.yaml` |
 | Recall and review feedback records | `~/.ae/projects/<repo-id>/feedback/` |
-| Runtime evidence for one checkout | `.harness/` in the checkout, excluded from Git |
+| Runtime evidence for one checkout | `~/.ae/checkouts/<checkout-id>/` (externalized; zero `.harness/` clutter; legacy `.harness/` stays readable) |
+| Repo KB and optional Blink workspace | `~/.ae/projects/<repo-id>/` or configured `blink.home` (`ae config set blink.home <path>`) |
 | Shared team configuration (optional) | `.ae-project/` in the repository |
 
 The `--ae-home <path>` option selects a different root for one command; `AE_HOME` sets it for every command. The state home must be outside the product checkout. Every checkout maps to one repository ID: the normalized `origin` remote, or the path of the main worktree when there is no remote. Linked worktrees share it.
 
-## The Verification Ladder
+## Formal and deterministic verification and validation
+
+AE treats **Verification** (*did we build it right?*) and **Validation** (*did we build the right thing?*) as complementary, deterministic disciplines. Both bind evidence to the exact SHA-256 bytes of specs, source files and test artifacts so later edits automatically invalidate stale proof.
+
+### The Verification Ladder
 
 The best coding-agent factories are built with deterministic code, reserving model judgment for what code cannot verify. AE organizes quality checks around seven layers ([verification-ladder.md](../packages/ae/corpus/skills/references/verification-ladder.md)):
 
@@ -307,6 +321,24 @@ The best coding-agent factories are built with deterministic code, reserving mod
 5. **Runtime** — Enforce assertions and invariants in execution, deterministic simulation testing (DST), record-and-replay, observability tracing, and feature flags/canaries.
 6. **The feedback loop** — Keep CI gates, hermetic builds, sandboxes, fast test loops, delta-aware Repo KB (`ae kb` / `/onboard-repo` surfacing `repoDelta` in `ae orient`), and evals immediately runnable by the Engineer.
 7. **Agent judgment** — Apply rules, skills, and multi-persona review **only** for intent, trade-offs, and semantics that Layers 1–6 cannot decide.
+
+### Formal verification (TLA+, SMT and proof tools)
+
+Critical properties whose failure is costly—such as lock expiry, retry interleavings, crash recovery or boolean RBAC policies—can bind repository-local `proof: formal` checks into `.ae-project/checks.yaml` and `ae verify`:
+
+- **Let the property pick the verifier.** Use TLA+/TLC or Quint for event ordering, retries, locks and state machines; Z3/SMT or Design by Contract for policy, RBAC and arithmetic guards; Kani/CBMC for C/Rust memory and bounds checks; Lean 4/Coq for unbounded proofs; and Layer-3 property/fuzz tests plus Layer-5 deterministic simulation testing when no formal verifier applies.
+- **No fake proofs.** `ae formal audit` and `ae verify` fail closed on incomplete-proof escapes (`sorry`, `Admitted.`, `native_decide`, custom `axiom`, Z3 `unknown`, TLC `Rules not checked`, zero states or zero invariants), and every `proof: formal` check requires a mandatory negative control—a deliberate scratch fault proven to trigger failure—before handoff.
+- **Drift-tracked and readable without knowing TLA+.** Every `proof: formal` entry declares `formal.covered_files` and `formal.sync_commit` so `ae formal status` and `ae orient` (`repoDelta`) flag drift whenever guarded source files change. `ae formal statechart` turns real TLC counterexamples and `--view` domain labels into plain Mermaid (`chart.mmd`) highlighting broken rules and shortest failure paths.
+- **Honest scope.** `ae formal detect` probes locally installed tools without bundling or downloading binaries, and an abstract `proof: formal` pass complements rather than replaces required `proof: behavior` checks. See [Selected formal verification](reference/verification.md#selected-formal-verification) and [formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/formal-verification.md).
+
+### Deterministic validation
+
+A formally consistent model still fails if the shipped system diverges from human intent or breaks real user flows. AE enforces deterministic validation alongside verification:
+
+- **Locked `content-v1` specs.** Specs selected in `intent_sources` are hashed when the plan locks. Contradicting a locked spec requires an explicit plan amendment rather than silently rewriting the spec from the code.
+- **Criteria-to-check mapping.** Every acceptance criterion maps to trusted, argv-only named checks in `.ae-project/checks.yaml`, run by the Harness without a shell.
+- **Flow-traced negative testing.** Every code review packet reserves a seat for `spec-flow-analyzer` to trace one positive flow and all negative flow classes (malformed input, boundary, dependency failure, concurrency, old state, abuse, cross-boundary) anchored to real files and line numbers.
+- **Real-path drives and review tours.** Product verification recipes drive real user paths with cleanup and preserved evidence ([Product verification](reference/verification.md)), and `ae review tour` generates a source-linked walkthrough of before/after behavior for human review.
 
 ## What AE does not claim
 
@@ -333,5 +365,6 @@ Detailed contracts for each part of the system:
 | [Bounded experiments](reference/experiments.md) | Measured, budgeted optimization attempts |
 | [Adaptive capability lifecycle](reference/capability-lifecycle.md) | Discovery consent, acquisition, the decision-agent, approval tiers, review tours |
 | [Model preferences](reference/model-preferences.md) | Choosing a model per role |
+| [VS Code delivery qualification](reference/vscode-delivery-qualification.md) | Qualifying live VS Code Copilot hooks, MCP tools and session targets |
 | [CLI reference](../packages/ae/README.md) | Commands, exit codes, packaging |
 | [Harness tool contract](../packages/ae/corpus/skills/references/harness-tool-contract.md) | The exact CLI contract the Engineer follows |

@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { parseFlags, hasFlag } from './flags.mjs';
-import { resolveCopilotHome, resolveIntelliJHome } from './paths.mjs';
+import { resolveCopilotHome, resolveIntelliJHome, harnessGlobalHome, isImplicitNonWorkspaceCwd } from './paths.mjs';
 import { pkgRoot, readPkgVersion, getCorpusRoot } from './assets.mjs';
 import { readLock, writeLock, installationRoot, LOCK_NAME } from './lock.mjs';
 import {
@@ -19,7 +19,7 @@ import { approvedBundleNames, syncBundles } from './bundle-sync.mjs';
 import { runDoctor } from './doctor.mjs';
 import { runInitRepo } from './init-repo.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
-import { readWorkspaceOutcome, formatWorkspaceOutcome } from './workspace-outcome.mjs';
+import { readWorkspaceOutcome, unselectedWorkspaceOutcome, formatWorkspaceOutcome } from './workspace-outcome.mjs';
 import { upgradeHostResultOf } from './hosts/command.mjs';
 import { onboardingDiscovery } from './adaptive-context.mjs';
 import { reconcileApprovedDelegation } from './hosts/personal-resource.mjs';
@@ -283,8 +283,12 @@ export async function cmdInstallOrUpgrade(command, argv) {
 
   const delegation = [...selectedHomes.values()].map(entry => ({ configHome: entry.home, ...reconcileApprovedDelegation({ configHome: entry.home, home: flags.harnessHome, host: 'copilot', dryRun: flags.dryRun }) }));
   const runnerWorkspace = path.resolve(flags.workspace);
-  const workspace = readWorkspaceOutcome({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome });
-  const checkReadiness = workspace.checkReadiness || inspectCheckReadiness({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome });
+  const stateHome = path.resolve(flags.harnessHome || harnessGlobalHome());
+  const skipWorkspace = !flags.workspaceExplicit && isImplicitNonWorkspaceCwd(runnerWorkspace, stateHome);
+  const workspace = skipWorkspace
+    ? unselectedWorkspaceOutcome({ workspace: runnerWorkspace, home: stateHome })
+    : readWorkspaceOutcome({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome });
+  const checkReadiness = skipWorkspace ? null : (workspace.checkReadiness || inspectCheckReadiness({ workspace: runnerWorkspace, copilotHome, home: flags.harnessHome }));
   const installation = { status: flags.dryRun ? 'planned' : 'completed', runtime: path.join(copilotSelected ? path.join(copilotHome, '.ae-bin') : pkgRoot, 'bin/ae.mjs') };
   if (flags.json) {
     console.log(
@@ -351,7 +355,7 @@ export async function cmdInstallOrUpgrade(command, argv) {
       }
       console.log(formatWorkspaceOutcome(workspace));
       printNext('ae doctor');
-      if (command === 'upgrade') {
+      if (command === 'upgrade' && !skipWorkspace) {
         const workspace = path.resolve(flags.workspace);
         const leftovers = leftoverWorkspaceArtifacts(workspace);
         if (leftovers.length) {
@@ -469,15 +473,29 @@ export async function cmdStatus(argv) {
 
 export async function cmdMigrate(argv) {
   const flags = parseFlags(argv);
+  if (flags.merge && !flags.fromHome) {
+    throw Object.assign(new Error('--merge requires --from-home'), {
+      code: 'E_USAGE',
+      hint: 'ae migrate --from-home <path> --ae-home <target> --merge',
+      exit: EXIT.usage,
+    });
+  }
   if (flags.fromHome) {
     if (!flags.home) throw Object.assign(new Error('home migration requires an explicit --ae-home destination'), { code: 'E_USAGE', exit: 2 });
-    const result = migrateHome({ from: flags.fromHome, to: flags.home, dryRun: flags.dryRun });
+    const result = migrateHome({ from: flags.fromHome, to: flags.home, dryRun: flags.dryRun, merge: flags.merge });
     if (flags.json) emitJson(flags, result);
     else {
-      console.log(ui.line({ state: 'ok', key: 'migrate', value: `${result.unchanged ? 'already copied' : result.dryRun ? 'would copy' : 'copied'} ${result.files} files; original backup: ${result.backup}` }));
+      const value = result.merge
+        ? `${result.dryRun ? 'would copy' : 'copied'} ${result.copied.length} missing file${result.copied.length === 1 ? '' : 's'} (${result.alreadyPresent.length} already present, ${result.conflicts.length} conflict${result.conflicts.length === 1 ? '' : 's'}); original backup: ${result.backup}`
+        : `${result.unchanged ? 'already copied' : result.dryRun ? 'would copy' : 'copied'} ${result.files} files; original backup: ${result.backup}`;
+      console.log(ui.line({ state: result.conflicts?.length ? 'warn' : 'ok', key: 'migrate', value }));
+      for (const conflict of result.conflicts || []) log(flags, `conflict ${conflict.path}: ${conflict.reason}`);
+      if (result.sourceKind === 'copilot-home' && result.skippedHostEntries?.length) {
+        log(flags, `left host assets untouched in ${result.backup}: ${result.skippedHostEntries.join(', ')}`);
+      }
       for (const next of result.next) printNext(next);
     }
-    return 0;
+    return !result.dryRun && result.conflicts?.length ? EXIT.syncConflict : 0;
   }
   const workspace = path.resolve(flags.workspace);
   const logger = (m) => log(flags, m);
@@ -1790,7 +1808,7 @@ export async function cmdKnowledge(argv) {
 
     if (subcommand === 'migrate-store') {
     const logger = (m) => log(flags, m);
-    const result = migrateStrandedStore({ workspace, home: flags.harnessHome, fromId: flags.fromId, dryRun: flags.dryRun, log: logger });
+    const result = migrateStrandedStore({ workspace, home: flags.harnessHome, copilotHome, fromId: flags.fromId, dryRun: flags.dryRun, log: logger });
     writeEvent(workspace, flags, {
       type: 'knowledge',
       command: 'knowledge',

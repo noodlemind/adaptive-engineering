@@ -20,7 +20,7 @@ import { runVerify } from './verify.mjs';
 import { approveProject } from './trust.mjs';
 import { readSession, writeSession } from './session.mjs';
 import { parseVSCodeSettings, vscodeCustomizationLocations } from './vscode-settings.mjs';
-import { harnessGlobalHome, resolveIntelliJHome, resolveVSCodeSettingsPaths } from './paths.mjs';
+import { harnessGlobalHome, resolveIntelliJHome, resolveVSCodeSettingsPaths, isImplicitNonWorkspaceCwd } from './paths.mjs';
 import { loadRetired, findStaleOrphans } from './sync.mjs';
 import { storeDir, storeDirForId, repoId, localRepoId, workspaceStorageId, listLearnings, readSavedLearningFiles, matchingLocalStoreIds, carriedBytesDiffer } from './knowledge/store.mjs';
 import { storageIdForRepo } from './storage-aliases.mjs';
@@ -811,6 +811,8 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
   const target = selectedDoctorTarget(flags);
   const customizationOnly = target === 'intellij';
   if (customizationOnly) copilotHome = resolveIntelliJHome();
+  const stateHome = path.resolve(flags.harnessHome || flags.home || harnessGlobalHome());
+  const skipWorkspace = !flags.workspaceExplicit && isImplicitNonWorkspaceCwd(workspace, stateHome);
   const checks = [...prerequisiteChecks()];
   if (['vscode', 'cli', 'intellij'].includes(target)) checks.push({
     id: 'T0', name: `Selected ${target} customization home`, pass: true, target, home: copilotHome,
@@ -855,15 +857,26 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
     hint: 'Re-run install',
   });
 
-  try {
+  if (skipWorkspace) {
     checks.push({
       id: 'H5',
       name: 'Product plans directory',
-      pass: planReadDirs(workspace, { home: flags.harnessHome || flags.home }).length > 0,
-      hint: 'ae init-repo',
+      pass: true,
+      status: 'n/a',
+      optional: true,
+      hint: 'n/a — no product workspace selected (run inside a repository or pass --workspace <repo>)',
     });
-  } catch (error) {
-    checks.push({ id: 'H5', name: 'Product plans directory', pass: false, hint: error.message });
+  } else {
+    try {
+      checks.push({
+        id: 'H5',
+        name: 'Product plans directory',
+        pass: planReadDirs(workspace, { home: stateHome }).length > 0,
+        hint: 'ae init-repo',
+      });
+    } catch (error) {
+      checks.push({ id: 'H5', name: 'Product plans directory', pass: false, hint: error.message });
+    }
   }
 
   const entReg = path.join(copilotHome, 'enterprise', 'capability-registry.enterprise.yaml');
@@ -875,7 +888,7 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
     optional: true,
   });
 
-  checks.push(...inspectLifecycleSkillChecks({ workspace, copilotHome, home: flags.harnessHome || flags.home }));
+  checks.push(...inspectLifecycleSkillChecks({ ...(skipWorkspace ? {} : { workspace }), copilotHome, home: stateHome }));
 
   checks.push({
     id: 'H8',
@@ -904,7 +917,7 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
     optional: true,
   });
 
-  const { entries: manifestEntries, updated: manifestUpdatedRaw, sha256: manifestSha256, error: manifestError } = loadManifest(copilotHome, flags.workspace, { home: flags.harnessHome || flags.home });
+  const { entries: manifestEntries, updated: manifestUpdatedRaw, sha256: manifestSha256, error: manifestError } = loadManifest(copilotHome, skipWorkspace ? null : flags.workspace, { home: stateHome });
   const manifestUpdated = manifestStamp(manifestUpdatedRaw);
   if (manifestError) {
     checks.push({
@@ -944,21 +957,32 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
       pass: enrichedCount / manifestEntries.length >= MIN_ENRICHED_RATIO,
       hint: 'Run: ae index — rebuilds symptom, module, trigger, summary, and excerpt from solution files',
     });
-    let indexFresh = false;
-    let indexError = null;
-    try {
-      const indexDir = resolveIndexDir(copilotHome, flags.workspace, flags.harnessHome || flags.home);
-      indexFresh = fs.existsSync(path.join(indexDir, 'meta.json')) && !isIndexStale(indexDir, manifestUpdated, manifestSha256);
-    } catch (error) { indexError = error.message; }
-    checks.push({
-      id: 'H11',
-      name: 'BM25 postings index fresh',
-      pass: indexFresh,
-      hint: indexError || 'Run: ae index — rebuild the knowledge postings index',
-    });
+    if (skipWorkspace) {
+      checks.push({
+        id: 'H11',
+        name: 'BM25 postings index fresh',
+        pass: true,
+        status: 'n/a',
+        optional: true,
+        hint: 'n/a — no product workspace selected (run ae index inside a repository)',
+      });
+    } else {
+      let indexFresh = false;
+      let indexError = null;
+      try {
+        const indexDir = resolveIndexDir(copilotHome, flags.workspace, stateHome);
+        indexFresh = fs.existsSync(path.join(indexDir, 'meta.json')) && !isIndexStale(indexDir, manifestUpdated, manifestSha256);
+      } catch (error) { indexError = error.message; }
+      checks.push({
+        id: 'H11',
+        name: 'BM25 postings index fresh',
+        pass: indexFresh,
+        hint: indexError || 'Run: ae index — rebuild the knowledge postings index',
+      });
+    }
   }
 
-  const resolved = resolveHarnessBin({ workspace: flags.workspace, copilotHome });
+  const resolved = resolveHarnessBin({ workspace: skipWorkspace ? undefined : flags.workspace, copilotHome });
   checks.push({
     id: 'H12',
     name: 'Harness CLI resolvable',
@@ -1016,30 +1040,58 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
     optional: true,
   });
 
-  try {
-    const leftovers = leftoverWorkspaceArtifacts(flags.workspace);
+  if (skipWorkspace) {
     checks.push({
       id: 'H18',
       name: 'Gitignored docs artifacts migrated',
-      pass: leftovers.length === 0,
-      hint: leftovers.length
-        ? `ae migrate  # ${leftovers.map((item) => item.from).join(', ')}`
-        : 'No leftover gitignored docs/plans or docs/solutions in the product tree',
+      pass: true,
+      status: 'n/a',
       optional: true,
+      hint: 'n/a — no product workspace selected',
     });
-  } catch (error) {
-    checks.push({ id: 'H18', name: 'Gitignored docs artifacts migrated', pass: false, hint: error.message, optional: true });
+  } else {
+    try {
+      const leftovers = leftoverWorkspaceArtifacts(flags.workspace);
+      checks.push({
+        id: 'H18',
+        name: 'Gitignored docs artifacts migrated',
+        pass: leftovers.length === 0,
+        hint: leftovers.length
+          ? `ae migrate  # ${leftovers.map((item) => item.from).join(', ')}`
+          : 'No leftover gitignored docs/plans or docs/solutions in the product tree',
+        optional: true,
+      });
+    } catch (error) {
+      checks.push({ id: 'H18', name: 'Gitignored docs artifacts migrated', pass: false, hint: error.message, optional: true });
+    }
   }
 
-  checks.push(routingPolicyCheck(workspace));
-  const checkReadiness = inspectCheckReadiness({ workspace, copilotHome, home: flags.harnessHome || flags.home });
-  checks.push({ id: 'P1', name: 'Behavioral check configuration', pass: checkReadiness.ready, optional: true, readiness: checkReadiness, hint: checkReadiness.ready ? checkReadiness.message : `${checkReadiness.message} Source: ${checkReadiness.source || 'resolve the workspace first'}. Read ae checks list --json; Engineer owns preparation.` });
+  checks.push(routingPolicyCheck(skipWorkspace ? null : workspace));
+  const checkReadiness = skipWorkspace ? null : inspectCheckReadiness({ workspace, copilotHome, home: stateHome });
+  checks.push(skipWorkspace
+    ? { id: 'P1', name: 'Behavioral check configuration', pass: true, status: 'n/a', optional: true, hint: 'n/a — no product workspace selected (run inside a repository or pass --workspace <repo>)' }
+    : { id: 'P1', name: 'Behavioral check configuration', pass: checkReadiness.ready, optional: true, readiness: checkReadiness, hint: checkReadiness.ready ? checkReadiness.message : `${checkReadiness.message} Source: ${checkReadiness.source || 'resolve the workspace first'}. Read ae checks list --json; Engineer owns preparation.` });
   let effectivePolicy = null;
   let policyError = null;
-  try {
-    effectivePolicy = loadPolicy(workspace, flags.enforcement, { copilotHome });
-  } catch (error) {
-    policyError = error.message;
+  if (skipWorkspace) {
+    const envMode = ['observe', 'warn', 'enforce'].includes(process.env.HARNESS_ENFORCEMENT) ? process.env.HARNESS_ENFORCEMENT : null;
+    const requested = flags.enforcement ?? envMode ?? 'enforce';
+    if (!['observe', 'warn', 'enforce'].includes(requested)) {
+      policyError = `Invalid enforcement mode: ${requested}. Expected observe, warn, or enforce`;
+    } else {
+      effectivePolicy = {
+        version: null,
+        enforcement: requested,
+        enforcementSource: flags.enforcement !== null && flags.enforcement !== undefined ? 'invocation' : envMode ? 'environment' : 'safe-default',
+        rules: { plan: requested, completion: requested, critical: flags.enforcement ?? envMode ?? 'enforce', destructive: flags.enforcement ?? envMode ?? 'enforce' },
+      };
+    }
+  } else {
+    try {
+      effectivePolicy = loadPolicy(workspace, flags.enforcement, { copilotHome, home: stateHome });
+    } catch (error) {
+      policyError = error.message;
+    }
   }
   const enforced = effectivePolicy?.enforcement === 'enforce';
   checks.push({
@@ -1054,9 +1106,11 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
     ...(effectivePolicy ? { policy: effectivePolicy } : {}),
     ...(customizationOnly ? { optional: true } : {}),
   });
-  checks.push(...knowledgeChecks({ workspace, copilotHome, home: flags.harnessHome || flags.home }));
-  checks.push(...structuralChecks({ workspace }));
-  checks.push(...blinkWorkspaceChecks({ workspace, copilotHome, home: flags.harnessHome || flags.home }));
+  if (!skipWorkspace) {
+    checks.push(...knowledgeChecks({ workspace, copilotHome, home: stateHome }));
+    checks.push(...structuralChecks({ workspace }));
+    checks.push(...blinkWorkspaceChecks({ workspace, copilotHome, home: stateHome }));
+  }
 
   if (target === 'vscode' || target === 'cli') {
     checks.push(
@@ -1088,5 +1142,5 @@ export async function runDoctor({ copilotHome, assetsRoot, pkgRoot, flags, vscod
 
   const required = checks.filter((c) => !c.optional);
   const pass = required.every((c) => c.pass);
-  return { checks, pass, diagnostics: recoveryDiagnostics({ source: 'doctor', checks, workspace, copilotHome, target, home: flags.harnessHome || flags.home || harnessGlobalHome() }) };
+  return { checks, pass, diagnostics: recoveryDiagnostics({ source: 'doctor', checks, workspace: skipWorkspace ? null : workspace, copilotHome, target, home: stateHome }) };
 }

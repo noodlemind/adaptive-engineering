@@ -31,10 +31,7 @@ source. They do not overlay competing local/shared files or fall back from an
 unsafe source. Changing source identity or accepted bytes invalidates approval
 and proof. `ae trust status` names the pinned files.
 
-Runtime `.harness/` state and `.worktrees/` use narrowly scoped Git-local
-excludes; routine setup does not edit the root `.gitignore`. Already-tracked
-runtime artifacts remain visible until explicitly migrated. Initialization
-refreshes a private codebase map rather than rewriting a shared authored map.
+Checkout runtime state lives externally under `~/.ae/checkouts/<checkout-id>/` (zero `.harness/` workspace clutter), while legacy `.harness/` paths (if present) and `.worktrees/` use narrowly scoped Git-local excludes; routine setup does not edit the root `.gitignore`. Already-tracked runtime artifacts remain visible until explicitly migrated. Initialization refreshes a private codebase map rather than rewriting a shared authored map.
 
 New `init-repo` policy stubs use `enforce`; existing authored policies remain unchanged. Initialization does not guess behavioral commands. Engineer inspects the product's tests and prepares any missing declarations through `ae checks configure --file - --json`. That bounded writer can run before an implement gate and changes only the selected check configuration; it never runs commands or grants trust. A person reviews the resulting command arrays and pinned policy files before approving changed execution authority. Engineer then resumes the accepted task without repeating intake or requesting the same approval again. Installing AE or passing doctor does not grant that approval or prove a task. Unreadable, redirected, nonregular or oversized pinned sources cannot establish current trust.
 

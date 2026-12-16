@@ -5,12 +5,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { npmCliPath } from './helpers/npm-launch.mjs';
 
 test('clean installed package expands current context and rejects stale source references', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'installed-context-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const packageRoot = path.resolve(import.meta.dirname, '..');
-  const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js')].find(candidate => candidate && fs.existsSync(candidate));
+  const npm = npmCliPath();
   assert.ok(npm);
   // Cold archive setup unpacks the bundled WASM/font assets; runtime CLI calls
   // below retain their own deadlines.

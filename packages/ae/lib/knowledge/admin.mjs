@@ -1250,7 +1250,7 @@ function mergeReport(rows) {
   return [...grouped.values()];
 }
 
-export function migrateStrandedStore({ workspace, home, fromId, dryRun = false, log = () => {} }) {
+export function migrateStrandedStore({ workspace, home, copilotHome, fromId, dryRun = false, log = () => {} }) {
   const resolvedHome = home || harnessGlobalHome();
   const currentId = repoId(workspace);
   if (fromId) {
@@ -1271,10 +1271,15 @@ export function migrateStrandedStore({ workspace, home, fromId, dryRun = false, 
   const projectStorageId = storageIdForRepo(currentId, { home: resolvedHome });
   const targetProject = path.join(resolvedHome, 'projects', projectStorageId);
   const backup = migrationBackupHome(resolvedHome);
-  const found = matchingLocalStoreIds(workspace, { homes: [resolvedHome, backup] });
+  const sourceRoots = [];
+  for (const candidate of [resolvedHome, backup, copilotHome]) {
+    if (!candidate || !fs.existsSync(candidate)) continue;
+    if (!sourceRoots.some((existing) => path.resolve(existing) === path.resolve(candidate))) sourceRoots.push(candidate);
+  }
+  const found = matchingLocalStoreIds(workspace, { homes: sourceRoots.length ? sourceRoots : [resolvedHome] });
   const extraIds = found.ids.filter((id) => id !== currentId);
   const knowledgeDirs = [];
-  for (const root of [resolvedHome, backup].filter(Boolean)) {
+  for (const root of sourceRoots) {
     for (const id of [currentId, ...extraIds]) {
       const dir = path.join(root, 'knowledge', id);
       if (fs.existsSync(dir) && !knowledgeDirs.includes(dir)) knowledgeDirs.push(dir);
@@ -1303,7 +1308,7 @@ export function migrateStrandedStore({ workspace, home, fromId, dryRun = false, 
     }
   }
   const projectQueue = [];
-  for (const root of [resolvedHome, backup].filter(Boolean)) {
+  for (const root of sourceRoots) {
     for (const id of [currentId, ...extraIds]) {
       const dir = path.join(root, 'projects', id);
       if (path.resolve(dir) === path.resolve(targetProject)) continue;

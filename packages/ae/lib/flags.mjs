@@ -110,6 +110,7 @@ export function parseFlags(argv) {
     targets: new Set(['vscode', 'cli', 'intellij']),
     targetsExplicit: false,
     workspace: process.cwd(),
+    workspaceExplicit: false,
     query: null,
     files: null,
     contextVersion: 1,
@@ -173,6 +174,7 @@ export function parseFlags(argv) {
     ids: null,
     all: false,
     merged: false,
+    merge: false,
     stale: null,
     since: null,
   };
@@ -263,13 +265,14 @@ export function parseFlags(argv) {
       flags.fromId = value;
     }
     else if (a.startsWith('--ae-home=') || a.startsWith('--harness-home=')) {
+      const flagName = a.startsWith('--ae-home=') ? '--ae-home' : '--harness-home';
       const value = a.split('=').slice(1).join('=');
-      if (!value) invalidFlag('--harness-home', value, 'requires a directory path');
+      if (!value) invalidFlag(flagName, value, 'requires a directory path');
       flags.harnessHome = value;
       flags.home = value;
     } else if (a === '--ae-home' || a === '--harness-home') {
       const next = scan[++i];
-      if (next === undefined || next === '' || next.startsWith('--')) invalidFlag('--harness-home', next, 'requires a directory path');
+      if (next === undefined || next === '' || next.startsWith('--')) invalidFlag(a, next, 'requires a directory path');
       flags.harnessHome = next;
       flags.home = next;
     }
@@ -293,10 +296,12 @@ export function parseFlags(argv) {
       const value = a.split('=').slice(1).join('=');
       if (!value) invalidFlag('--workspace', value, 'requires a workspace path');
       flags.workspace = value;
+      flags.workspaceExplicit = true;
     } else if (a === '--workspace') {
       const next = scan[++i];
       if (next === undefined || next === '' || next.startsWith('--')) invalidFlag('--workspace', next, 'requires a workspace path');
       flags.workspace = next;
+      flags.workspaceExplicit = true;
     }
     else if (a === '-c' || a === '--collection') flags.collection = scan[++i];
     else if (a.startsWith('--collection=')) flags.collection = a.split('=')[1];
@@ -427,6 +432,7 @@ export function parseFlags(argv) {
     }
     else if (a === '--all') flags.all = true;
     else if (a === '--merged') flags.merged = true;
+    else if (a === '--merge') flags.merge = true;
     else if (a.startsWith('--stale=')) flags.stale = parsePositiveInt(a.split('=')[1], '--stale');
     else if (a === '--stale') flags.stale = parsePositiveInt(scan[++i], '--stale');
   }

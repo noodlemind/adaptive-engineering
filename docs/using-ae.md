@@ -42,6 +42,11 @@ If verification fails, the task is not done. The Engineer goes back to work or t
 | `ae init-repo` | Once per repository |
 | `ae checks list` | See the named checks and where they are configured |
 | `ae trust status` / `ae trust approve` | Review and approve the project's checks and policy |
+| `ae graph audit` | Audit import boundaries, dependency cycles and orphan modules |
+| `ae formal status` | Check Layer-4 formal specs for drift against covered files |
+| `ae kb status` | Check Repository Knowledge Base freshness and sync drift |
+| `ae api list` | Inspect registered zero-secret API connections |
+| `ae config show` | Show effective user and project configuration |
 | `ae worktree --slug <name>` | Open an isolated worktree for a task |
 | `ae learnings` | Browse what AE has learned here |
 | `ae remember` | Teach a durable fact |
@@ -60,6 +65,12 @@ By default each person's AE configuration is private. To share it:
 3. Teams can add review criteria for their product in `.github/checks/*.md`; the code-review skill applies them alongside its bundled checks.
 
 Learnings stay on each machine unless the team deliberately opts in with `ae knowledge commit repo`.
+
+## Onboarding, Repo KB, Blink and APIs
+
+- **Repository onboarding (`/onboard-repo` and `ae kb`).** Run `/onboard-repo` in your host to initialize the repo, build structural and knowledge indexes, audit boundaries (`ae graph audit`), probe local formal verifiers (`ae formal detect`), prepare named checks for a single `ae trust approve`, and populate a delta-aware Repository Knowledge Base (`ae kb status`, `ae kb delta`, `ae kb show`, `ae kb sync`). `ae orient` surfaces `repoDelta` when commits or merges touch tracked sections or formal specs.
+- **Optional centralized Blink storage.** Set `ae config set blink.home <path>` (with `blink.mode` `fs`, `dual`, or `blink` and optional `blink.notebook`) to keep clean Markdown plans, sealed plan trails, learnings, Repo KB notes, and API notes in isolated `project/<repo-id>` and `ae/integrations` Blink notebooks outside product repositories.
+- **Zero-secret API integration (`ae api`).** Register API connections with `ae api register` and store tokens over stdin via `ae api secret set <name>` so secrets never enter `argv` or shell history. The read-only `api-integrator` role and `ae api call` enforce host/method allowlists and explicit `--allow-mutate` boundaries.
 
 ## Troubleshooting
 

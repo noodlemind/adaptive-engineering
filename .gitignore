@@ -15,6 +15,7 @@ evals/
 
 # Local audit and research notes — never committed
 .audit/
+docs/research/
 
 # Local and CI test manifests and the full-suite receipt
 ci-test-results/

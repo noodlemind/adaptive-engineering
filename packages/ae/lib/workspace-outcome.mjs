@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { inspectCheckReadiness } from './check-readiness.mjs';
 import { trustStatus, formatTrustRecovery } from './trust.mjs';
+import { workspaceContainsStateHome } from './paths.mjs';
 
 export function readWorkspaceOutcome({ workspace, home, copilotHome, skillsHome }) {
   const result = { path: path.resolve(workspace), status: 'unavailable', runner: null, authority: null, checkReadiness: null, trust: null, nextActions: [] };
@@ -20,7 +21,26 @@ export function readWorkspaceOutcome({ workspace, home, copilotHome, skillsHome 
   return result;
 }
 
+export function unselectedWorkspaceOutcome({ workspace, home }) {
+  const resolvedWorkspace = path.resolve(workspace);
+  const resolvedHome = path.resolve(home);
+  const containsHome = workspaceContainsStateHome(resolvedWorkspace, resolvedHome);
+  return {
+    path: null,
+    status: 'not-selected',
+    reason: containsHome
+      ? `Current directory (${resolvedWorkspace}) contains AE state home (${resolvedHome}); run inside a product repository or pass --workspace <repo> to check project readiness.`
+      : `Current directory (${resolvedWorkspace}) is the user home directory, not a product repository; run inside a product repository or pass --workspace <repo> to check project readiness.`,
+    runner: null,
+    authority: null,
+    checkReadiness: null,
+    trust: null,
+    nextActions: [],
+  };
+}
+
 export function formatWorkspaceOutcome(workspace) {
+  if (workspace.status === 'not-selected') return `workspace none: ${workspace.reason}`;
   const lines = [`workspace ${workspace.status}: ${workspace.path}`];
   if (workspace.reason) lines.push(workspace.reason);
   if (workspace.checkReadiness) lines.push(`checks ${workspace.checkReadiness.status}: ${workspace.checkReadiness.source || workspace.checkReadiness.message}`);

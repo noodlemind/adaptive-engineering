@@ -29,6 +29,8 @@ ae migrate --from-home ~/.harness --ae-home ~/.ae --dry-run --json
 ae migrate --from-home ~/.harness --ae-home ~/.ae --json
 ```
 
+If earlier plans, solutions, knowledge, or trust records live inside `~/.copilot`, `ae migrate --from-home ~/.copilot --ae-home <target>` copies only those AE state and knowledge namespaces while leaving Copilot host assets (`.ae-bin`, `agents`, `skills`, `instructions`, `hooks`, `bin`) untouched in `~/.copilot`. To add missing files into an already-populated `--ae-home` without overwriting existing files, pass `--merge` (any differing files are reported as conflicts). Global CLI options such as `--ae-home` may be placed either before or after the command (`ae --ae-home <path> <command>` or `ae <command> --ae-home <path>`).
+
 This copies every regular file and directory, including project plans, private docs and solutions, knowledge stores, indexes, domain records, settings, storage aliases and trust. It checks content hashes before publication and writes a migration receipt in the destination. Source bytes stay untouched; the original home is the rollback backup. Symlinks, special files, apparent writer locks, overlapping roots and populated destinations are refused. No file contents are sent to a model or registry.
 
 Repeat the identical command after an interrupted run. An unpublished staging directory cannot become the selected destination; the source remains usable. A completed repeat reports `unchanged`. It does not synchronize later changes between homes. If the source has changed after migration, the command refuses to merge it.
