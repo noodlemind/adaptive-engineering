@@ -5,6 +5,13 @@ All notable changes to Adaptive Engineering (`@clype/ae`) will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0](https://github.com/noodlemind/adaptive-engineering/compare/v1.0.1...v1.1.0) (2026-12-16)
+
+
+### Features
+
+* **ae:** support global ae.home config, symlinked ancestors, and global-option help ([#145](https://github.com/noodlemind/adaptive-engineering/issues/145)) ([2366e3b](https://github.com/noodlemind/adaptive-engineering/commit/2366e3b075e4fd91157ab894f7bfd4ef323a9a5d))
+
 ## [1.0.1](https://github.com/noodlemind/adaptive-engineering/compare/v1.0.0...v1.0.1) (2026-12-16)
 
 
