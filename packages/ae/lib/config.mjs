@@ -1,8 +1,16 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import YAML from 'yaml';
 import { EXIT } from './style.mjs';
 import { writeFileContained, readFileNoFollow, assertNoSymlinkAncestors, canonicalPath } from './fs-safe.mjs';
+import {
+  canonicalizeStateHome,
+  clearConfiguredGlobalHome,
+  globalHomeConfigPath,
+  readConfiguredGlobalHome,
+  writeConfiguredGlobalHome,
+} from './paths.mjs';
 
 import { projectAuthorityFile } from './project-authority.mjs';
 import { validateBlinkNotebookName } from './knowledge/blink-store.mjs';
@@ -76,6 +84,32 @@ export const CONFIG_SCHEMA = Object.freeze({
         merge: 'restrictive',
     restrict: (a, b) => a && b,
     description: 'whether `ae bash` may run a shell at all',
+  },
+  'ae.home': {
+    type: 'string',
+    default: '',
+    merge: 'user',
+    description: 'global default AE state directory used when --ae-home and AE_HOME are not set',
+    validate: (value) => {
+      if (!value) return '';
+      if (value.length > 4096 || /[\x00-\x1f\x7f]/.test(value)) {
+        throw usageError('ae.home must be a valid directory path without control characters');
+      }
+      const expanded = value.replace(/^~(?=[/\\]|$)/, os.homedir());
+      const canonical = canonicalizeStateHome(expanded);
+      const root = path.parse(canonical).root;
+      if (canonical === root) {
+        throw usageError('ae.home cannot be a filesystem root');
+      }
+      const leafStat = fs.lstatSync(canonical, { throwIfNoEntry: false });
+      if (leafStat && (leafStat.isSymbolicLink() || !leafStat.isDirectory())) {
+        throw usageError('ae.home must be a real directory, not a symlink or regular file');
+      }
+      if (!assertNoSymlinkAncestors(root, path.relative(root, canonical))) {
+        throw usageError('ae.home has a broken or unsafe redirected path');
+      }
+      return canonical;
+    },
   },
   'blink.home': {
     type: 'string',
@@ -207,6 +241,7 @@ export function resolveConfig({ copilotHome, workspace, projectTrusted = true, h
 
   const values = {};
   const provenance = {};
+  const extraErrors = [];
   for (const key of CONFIG_KEYS) {
     const spec = CONFIG_SCHEMA[key];
     let value = spec.default;
@@ -218,6 +253,17 @@ export function resolveConfig({ copilotHome, workspace, projectTrusted = true, h
       value = user.values[key];
       source = 'user';
       file = userFile;
+    } else if (key === 'ae.home') {
+      try {
+        const configured = readConfiguredGlobalHome();
+        if (configured) {
+          value = configured;
+          source = 'user';
+          file = globalHomeConfigPath();
+        }
+      } catch (error) {
+        extraErrors.push(error.message);
+      }
     }
 
     const projectSets = key in project.values;
@@ -260,7 +306,7 @@ export function resolveConfig({ copilotHome, workspace, projectTrusted = true, h
   return {
     values,
     provenance,
-    errors: [...user.errors, ...project.errors],
+    errors: [...user.errors, ...project.errors, ...extraErrors],
     files: {
       user: { path: userFile, exists: user.exists },
       project: { path: projectFile, exists: project.exists, trusted: projectTrusted },
@@ -297,6 +343,10 @@ export function setConfigValue({ scope, key, value, copilotHome, workspace, home
       hint: 'the path is not writable, or an ancestor is a symlink out of the scope root',
     });
   }
+  if (scope === 'user' && key === 'ae.home') {
+    if (coerced) writeConfiguredGlobalHome(coerced);
+    else clearConfiguredGlobalHome();
+  }
   return { file: written, key, value: coerced, scope };
 }
 
@@ -309,10 +359,17 @@ export function unsetConfigValue({ scope, keys, copilotHome, workspace, home }) 
     if (!Object.hasOwn(CONFIG_SCHEMA, key)) {
       throw usageError(`unknown config key: ${key}`, `known keys: ${CONFIG_KEYS.join(', ')}`);
     }
+    if (CONFIG_SCHEMA[key]?.merge === 'user' && scope === 'project') {
+      throw usageError(`${key} is user-scoped`, 'use --scope user');
+    }
+  }
+  let clearedPointer = false;
+  if (scope === 'user' && named.includes('ae.home')) {
+    clearedPointer = clearConfiguredGlobalHome().removed;
   }
   const file = configPathFor(scope, { copilotHome, workspace, home });
   const existing = loadConfigFile(file, { root: scope === 'user' ? copilotHome : projectAuthorityFile(workspace, 'config.yaml', { home }).root });
-  if (!existing.exists) return { file, keys: named, scope, removed: [] };
+  if (!existing.exists) return { file, keys: named, scope, removed: clearedPointer ? ['ae.home'] : [] };
   if (existing.errors.length) {
     throw Object.assign(new Error(`refusing to write over a config with errors: ${existing.errors[0]}`), {
       code: 'E_TARGET',
@@ -321,7 +378,7 @@ export function unsetConfigValue({ scope, keys, copilotHome, workspace, home }) 
     });
   }
   const removed = named.filter((key) => key in existing.values);
-  if (!removed.length) return { file, keys: named, scope, removed };
+  if (!removed.length) return { file, keys: named, scope, removed: clearedPointer ? ['ae.home'] : [] };
   const remaining = { ...existing.values };
   for (const key of removed) delete remaining[key];
   const root = scope === 'user' ? copilotHome : projectAuthorityFile(workspace, 'config.yaml', { home }).root;
@@ -333,5 +390,6 @@ export function unsetConfigValue({ scope, keys, copilotHome, workspace, home }) 
       hint: 'the path is not writable, or an ancestor is a symlink out of the scope root',
     });
   }
+  if (clearedPointer && !removed.includes('ae.home')) removed.push('ae.home');
   return { file: written, keys: named, scope, removed };
 }

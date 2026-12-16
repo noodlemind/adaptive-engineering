@@ -1647,11 +1647,12 @@ registerCommand({
   sideEffect: 'mutate',
   capabilities: [],
   outputModes: ['ledger', 'json'],
-  usage: '<show|get|set|validate> [key] [value] [--scope <scope>]',
+  usage: '<show|get|set|unset|validate> [key] [value] [--scope <scope>]',
   verbs: [
     { verb: 'show', summary: 'every key, its effective value, and which scope supplied it', sideEffect: 'read' },
     { verb: 'get', summary: 'one key: its effective value and provenance', sideEffect: 'read', positionals: ['key'] },
     { verb: 'set', summary: 'write one key into the user or project scope, atomically', positionals: ['key', 'value'] },
+    { verb: 'unset', summary: 'remove one key from the user or project scope so it falls back to default', positionals: ['key'] },
     { verb: 'validate', summary: 'parse both scopes and report every schema violation', sideEffect: 'read' },
   ],
   args: {
@@ -1661,7 +1662,7 @@ registerCommand({
       { name: 'value', description: 'the new value, for set', required: false, default: null, choices: 'config-value' },
     ],
     flags: [
-      { name: '--scope', type: 'string', valueName: 'scope', description: `set: which file to write, ${SCOPES.join(' or ')}`, required: true, default: null, tui: 'prompt', verbs: ['set'], choices: 'scope' },
+      { name: '--scope', type: 'string', valueName: 'scope', description: `set/unset: which file to write, ${SCOPES.join(' or ')}`, required: true, default: null, tui: 'prompt', verbs: ['set', 'unset'], choices: 'scope' },
     ],
   },
   handler: cmdConfig,

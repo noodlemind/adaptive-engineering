@@ -195,3 +195,103 @@ test('applyHarnessHomeFlag skips valued-flag arguments and missing-value errors 
   assert.match(badFlag.stderr, /invalid --ae-home/);
   assert.doesNotMatch(badFlag.stderr, /invalid --harness-home/);
 });
+
+test('symlinked ancestor directories (e.g. macOS OneDrive) work for --ae-home and AE_HOME while symlinked leaf is still refused', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-symlink-ancestor-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = makeIsolatedEnv(root);
+  const cloudTarget = path.join(root, 'Library', 'CloudStorage', 'OneDrive-EnterpriseName');
+  fs.mkdirSync(cloudTarget, { recursive: true });
+  const symlinkedParent = path.join(root, 'OneDrive - Enterprise Name');
+  try {
+    fs.symlinkSync(cloudTarget, symlinkedParent, 'dir');
+  } catch (error) {
+    if (process.platform === 'win32' && error.code === 'EPERM') {
+      return t.skip('Windows symlink privileges unavailable');
+    }
+    throw error;
+  }
+
+  const symlinkedAeHome = path.join(symlinkedParent, 'adaptive-engineering-home');
+  const realAeHome = path.join(cloudTarget, 'adaptive-engineering-home');
+
+  const installRes = runCli(['--ae-home', symlinkedAeHome, 'install', '--target', 'cli'], { cwd: root, env });
+  assert.equal(installRes.status, 0, installRes.stdout + installRes.stderr);
+
+  const doctorRes = runCli(['--ae-home', symlinkedAeHome, 'doctor', '--json'], { cwd: root, env });
+  assert.equal(doctorRes.status, 0, doctorRes.stdout + doctorRes.stderr);
+  assert.equal(JSON.parse(doctorRes.stdout).pass, true);
+
+  const hostCfg = path.join(root, 'claude-cfg');
+  const hostSkills = path.join(root, 'claude-skills');
+  const hostSetup = runCli(['--ae-home', symlinkedAeHome, 'host', 'setup', '--host', 'claude-code', '--config-home', hostCfg, '--skills-home', hostSkills, '--json'], { cwd: root, env });
+  assert.equal(hostSetup.status, 0, hostSetup.stdout + hostSetup.stderr);
+  const hostOut = JSON.parse(hostSetup.stdout);
+  assert.equal(hostOut.status, 'ok');
+  assert.equal(hostOut.roots.home, realAeHome);
+
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo, encoding: 'utf8' });
+
+  const initRes = runCli(['--ae-home', symlinkedAeHome, 'init-repo', '--workspace', repo, '--json'], { cwd: root, env });
+  assert.equal(initRes.status, 0, initRes.stdout + initRes.stderr);
+
+  const doctorRepo = runCli(['--ae-home', symlinkedAeHome, 'doctor', '--workspace', repo, '--json'], { cwd: root, env });
+  assert.equal(doctorRepo.status, 0, doctorRepo.stdout + doctorRepo.stderr);
+  assert.equal(JSON.parse(doctorRepo.stdout).pass, true);
+
+  const envDoctor = runCli(['doctor', '--workspace', repo, '--json'], {
+    cwd: root,
+    env: { ...env, AE_HOME: symlinkedAeHome },
+  });
+  assert.equal(envDoctor.status, 0, envDoctor.stdout + envDoctor.stderr);
+  assert.equal(JSON.parse(envDoctor.stdout).pass, true);
+
+  // Fail-closed: if the --ae-home leaf directory itself is a symlink, it must still be refused.
+  const leafTarget = path.join(root, 'leaf-target');
+  fs.mkdirSync(leafTarget, { recursive: true });
+  const symlinkedLeaf = path.join(root, 'symlinked-leaf-ae');
+  fs.symlinkSync(leafTarget, symlinkedLeaf, 'dir');
+
+  const leafInstall = runCli(['--ae-home', symlinkedLeaf, 'install', '--target', 'cli'], { cwd: root, env });
+  assert.notEqual(leafInstall.status, 0, 'symlinked --ae-home leaf must still be refused');
+
+  const leafDoctor = runCli(['--ae-home', symlinkedLeaf, 'doctor'], { cwd: root, env });
+  assert.notEqual(leafDoctor.status, 0, 'symlinked --ae-home leaf must still be refused');
+
+  const leafHost = runCli(['--ae-home', symlinkedLeaf, 'host', 'setup', '--host', 'claude-code', '--config-home', path.join(root, 'cfg2'), '--skills-home', path.join(root, 'skills2')], { cwd: root, env });
+  assert.notEqual(leafHost.status, 0, 'symlinked --ae-home leaf must still be refused');
+});
+
+test('ae help supports global options such as --ae-home without failing value validation', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-help-global-opt-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = makeIsolatedEnv(root);
+
+  const aeHomeHelp = runCli(['help', '--ae-home'], { cwd: root, env });
+  assert.equal(aeHomeHelp.status, 0, aeHomeHelp.stdout + aeHomeHelp.stderr);
+  assert.match(aeHomeHelp.stdout, /ae --ae-home <path> <command>/);
+  assert.match(aeHomeHelp.stdout, /AE_HOME/);
+  assert.doesNotMatch(aeHomeHelp.stderr, /invalid --ae-home/);
+
+  const harnessHomeHelp = runCli(['help', '--harness-home'], { cwd: root, env });
+  assert.equal(harnessHomeHelp.status, 0, harnessHomeHelp.stdout + harnessHomeHelp.stderr);
+  assert.match(harnessHomeHelp.stdout, /--ae-home/);
+
+  const noColorAeHomeHelp = runCli(['help', '--ae-home', '--no-color'], { cwd: root, env });
+  assert.equal(noColorAeHomeHelp.status, 0, noColorAeHomeHelp.stdout + noColorAeHomeHelp.stderr);
+  assert.match(noColorAeHomeHelp.stdout, /ae --ae-home <path> <command>/);
+
+  const optionsHelp = runCli(['help', 'options'], { cwd: root, env });
+  assert.equal(optionsHelp.status, 0, optionsHelp.stdout + optionsHelp.stderr);
+  assert.match(optionsHelp.stdout, /--ae-home <path>/);
+
+  const noColorTopHelp = runCli(['help', '--no-color'], { cwd: root, env });
+  assert.equal(noColorTopHelp.status, 0, noColorTopHelp.stdout + noColorTopHelp.stderr);
+  assert.match(noColorTopHelp.stdout, /Usage: ae \[global options\] <command>/);
+
+  const installHelpWithDanglingFlag = runCli(['install', '--ae-home', '--help'], { cwd: root, env });
+  assert.equal(installHelpWithDanglingFlag.status, 0, installHelpWithDanglingFlag.stdout + installHelpWithDanglingFlag.stderr);
+  assert.match(installHelpWithDanglingFlag.stdout, /Usage: ae install/);
+});

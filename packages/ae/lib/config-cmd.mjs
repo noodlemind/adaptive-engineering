@@ -1,8 +1,17 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseFlags } from './flags.mjs';
 import { isValueFlag } from './positionals.mjs';
 import { resolveCopilotHome, harnessGlobalHome, isImplicitNonWorkspaceCwd } from './paths.mjs';
 import { isProjectTrusted } from './trust.mjs';
+import { readFileNoFollow } from './fs-safe.mjs';
+import { readLock } from './lock.mjs';
+import { getCorpusRoot } from './assets.mjs';
+import { refreshCopilotHookBinding } from './sync.mjs';
+import { installGlobalHarnessShim } from './global-bin.mjs';
+import { configuredVSCodeSettingsPaths, preserveVSCodeHomes, configureVSCodeSettings } from './vscode-settings.mjs';
+import { upgradeHostResultOf } from './hosts/command.mjs';
 import { createStyle, keyWidthFor, EXIT } from './style.mjs';
 import { redactedJson } from './redact.mjs';
 import {
@@ -12,11 +21,12 @@ import {
   configPathFor,
   resolveConfig,
   setConfigValue,
+  unsetConfigValue,
 } from './config.mjs';
 
 const ui = createStyle({ argv: process.argv.slice(2) });
 
-export const CONFIG_VERBS = Object.freeze(['show', 'get', 'set', 'validate']);
+export const CONFIG_VERBS = Object.freeze(['show', 'get', 'set', 'unset', 'validate']);
 
 function usageError(message, hint) {
   return Object.assign(new Error(message), { code: 'E_USAGE', exit: EXIT.usage, hint });
@@ -90,17 +100,86 @@ function context(argv) {
   }
   const verb = rawPositionals[0] ?? null;
   const positionals = normalizeConfigPositionals(rawPositionals, { verb });
+  const scope = readValueFlag(argv, '--scope');
+  const modifyingGlobalAeHome = ['set', 'unset'].includes(positionals[0]) && positionals[1] === 'ae.home' && (!scope || scope === 'user');
+  let home;
+  try {
+    home = flags.harnessHome || harnessGlobalHome();
+  } catch (error) {
+    if (!modifyingGlobalAeHome) throw error;
+    home = null;
+  }
   return {
     flags,
-    scope: readValueFlag(argv, '--scope'),
+    scope,
     verb: positionals[0] ?? null,
     key: positionals[1] ?? null,
     value: positionals[2] ?? null,
     workspace: path.resolve(flags.workspace),
     workspaceExplicit: flags.workspaceExplicit,
     copilotHome: resolveCopilotHome(flags.copilotHome),
-    home: flags.harnessHome || harnessGlobalHome(),
+    home,
   };
+}
+
+function refreshInstalledHostsForGlobalHome({ targetHome, copilotHome }) {
+  const refreshed = [];
+  for (const host of ['claude-code', 'codex', 'cursor']) {
+    const defaultConfig = path.join(os.homedir(), host === 'claude-code' ? '.claude' : `.${host}`);
+    const manifestPath = path.join(defaultConfig, '.ae-host.json');
+    const stat = fs.lstatSync(manifestPath, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
+    const raw = readFileNoFollow(manifestPath, { root: defaultConfig, maxBytes: 1024 * 1024 });
+    if (raw === null) continue;
+    let manifest;
+    try { manifest = JSON.parse(raw); } catch { continue; }
+    if (manifest?.schema !== 1 || manifest.host !== host) continue;
+    const upgradeArgv = ['--host', host, '--config-home', defaultConfig, '--ae-home', targetHome];
+    if (typeof manifest.skillsHome === 'string' && path.isAbsolute(manifest.skillsHome)) {
+      upgradeArgv.push('--skills-home', manifest.skillsHome);
+    }
+    try {
+      const res = upgradeHostResultOf(upgradeArgv);
+      const status = res.integration?.status || res.status || 'ok';
+      const exitCode = res.exitCode ?? res.integration?.exitCode ?? 0;
+      const reason = res.integration?.reason || res.reason;
+      refreshed.push({
+        host,
+        status,
+        ...(exitCode ? { exitCode } : {}),
+        ...(reason ? { reason } : {}),
+      });
+    } catch (error) {
+      refreshed.push({ host, status: 'failed', exitCode: 1, reason: error.message });
+    }
+  }
+
+  let lock = null;
+  try {
+    lock = readLock(copilotHome, { strict: true });
+  } catch (error) {
+    refreshed.push({ host: 'copilot', status: 'failed', exitCode: 1, reason: error.message });
+  }
+  if (lock) {
+    try {
+      installGlobalHarnessShim(copilotHome, { harnessHome: targetHome, dryRun: false }, () => {});
+      refreshCopilotHookBinding(getCorpusRoot(), copilotHome, { harnessHome: targetHome });
+      const vscodePaths = configuredVSCodeSettingsPaths({ copilotHome });
+      if (vscodePaths.length) {
+        const vsFlags = { copilotHome, harnessHome: targetHome, dryRun: false };
+        preserveVSCodeHomes(vsFlags, copilotHome, vscodePaths);
+        configureVSCodeSettings(vsFlags, () => {}, { settingsPaths: vscodePaths });
+      }
+      refreshed.push({
+        host: 'copilot',
+        status: 'ok',
+        ...(vscodePaths.length ? { vscodeProfiles: vscodePaths.length } : {}),
+      });
+    } catch (error) {
+      refreshed.push({ host: 'copilot', status: 'failed', exitCode: 1, reason: error.message });
+    }
+  }
+  return refreshed;
 }
 
 export async function configResultOf(argv, ctx = {}) {
@@ -112,7 +191,7 @@ export async function configResultOf(argv, ctx = {}) {
 
   const skipWorkspace = !workspaceExplicit && isImplicitNonWorkspaceCwd(workspace, home);
   const effectiveWorkspace = skipWorkspace ? null : workspace;
-  const projectTrusted = skipWorkspace ? false : isProjectTrusted({ workspace, copilotHome, home });
+  const projectTrusted = skipWorkspace || !home ? false : isProjectTrusted({ workspace, copilotHome, home });
   const resolved = resolveConfig({ copilotHome, workspace: effectiveWorkspace, projectTrusted, home });
 
   if (verb === 'show') {
@@ -159,6 +238,51 @@ export async function configResultOf(argv, ctx = {}) {
     };
   }
 
+  if (verb === 'unset') {
+    const scopeDefaulted = !rawScope;
+    const scope = rawScope || 'user';
+    if (!SCOPES.includes(scope)) {
+      throw usageError(
+        `unknown scope: ${scope}`,
+        `--scope ${SCOPES.join(' or --scope ')}  (not session)`,
+      );
+    }
+    const result = unsetConfigValue({ scope, keys: [key], copilotHome, workspace, home });
+    let refreshedHosts = [];
+    let resolvedHomeAfter = home;
+    if (scope === 'user' && key === 'ae.home') {
+      try {
+        resolvedHomeAfter = harnessGlobalHome();
+      } catch {
+        resolvedHomeAfter = null;
+      }
+      if (resolvedHomeAfter) {
+        refreshedHosts = refreshInstalledHostsForGlobalHome({ targetHome: resolvedHomeAfter, copilotHome });
+      }
+    }
+    const trustedAfter = scope === 'project' || (!skipWorkspace && resolvedHomeAfter)
+      ? isProjectTrusted({ workspace, copilotHome, home: resolvedHomeAfter })
+      : false;
+    const after = resolveConfig({
+      copilotHome,
+      workspace: scope === 'project' ? workspace : effectiveWorkspace,
+      projectTrusted: trustedAfter,
+      home: resolvedHomeAfter,
+    });
+    return {
+      schema: 1,
+      verb,
+      key,
+      scope,
+      scopeDefaulted,
+      removed: result.removed,
+      file: result.file,
+      value: after.values[key],
+      ...after.provenance[key],
+      ...(refreshedHosts.length ? { refreshedHosts } : {}),
+    };
+  }
+
   // `set`.
   if (value === null || value === '') {
     throw usageError(
@@ -178,8 +302,23 @@ export async function configResultOf(argv, ctx = {}) {
   }
 
   const written = setConfigValue({ scope, key, value, copilotHome, workspace, home });
-  const trustedAfter = scope === 'project' || !skipWorkspace ? isProjectTrusted({ workspace, copilotHome, home }) : false;
-  const after = resolveConfig({ copilotHome, workspace: scope === 'project' ? workspace : effectiveWorkspace, projectTrusted: trustedAfter, home });
+  let refreshedHosts = [];
+  let resolvedHomeAfter = home;
+  if (scope === 'user' && key === 'ae.home') {
+    resolvedHomeAfter = written.value || null;
+    if (resolvedHomeAfter) {
+      refreshedHosts = refreshInstalledHostsForGlobalHome({ targetHome: resolvedHomeAfter, copilotHome });
+    }
+  }
+  const trustedAfter = scope === 'project' || (!skipWorkspace && resolvedHomeAfter)
+    ? isProjectTrusted({ workspace, copilotHome, home: resolvedHomeAfter })
+    : false;
+  const after = resolveConfig({
+    copilotHome,
+    workspace: scope === 'project' ? workspace : effectiveWorkspace,
+    projectTrusted: trustedAfter,
+    home: resolvedHomeAfter,
+  });
   return {
     schema: 1,
     verb,
@@ -192,6 +331,7 @@ export async function configResultOf(argv, ctx = {}) {
     ...after.provenance[key],
     effectiveChanged: configValuesEqual(after.values[key], written.value),
     ...(scope === 'project' && !trustedAfter ? { trustNowStale: true } : {}),
+    ...(refreshedHosts.length ? { refreshedHosts } : {}),
   };
 }
 
@@ -236,13 +376,26 @@ export async function cmdConfig(argv, ctx = {}) {
   } else if (result.verb === 'get') {
     const keyWidth = keyWidthFor([result.key, 'source']);
     console.log(ui.line({ key: result.key, value: Array.isArray(result.value) ? result.value.join(',') : String(result.value), note: [result.source, result.note].filter(Boolean).join(' · '), keyWidth }));
+  } else if (result.verb === 'unset') {
+    const scopeNote = result.scopeDefaulted ? `${result.scope} (default)` : result.scope;
+    const keyWidth = keyWidthFor(['unset', 'file', 'hosts']);
+    const removed = result.removed?.includes(result.key);
+    console.log(ui.line({
+      state: removed ? 'ok' : 'muted',
+      key: 'unset',
+      value: removed ? result.key : `${result.key} (not set)`,
+      note: scopeNote,
+      keyWidth,
+    }));
+    console.log(ui.line({ key: 'file', value: result.file, keyWidth }));
+    renderRefreshedHosts(result.refreshedHosts, keyWidth);
   } else {
     // Compact product lines — avoid a sparse 4-row key dump that fills a wide
     // tinted block with empty columns on the session ledger.
     const written = Array.isArray(result.written) ? result.written.join(',') : String(result.written);
     const effective = Array.isArray(result.value) ? result.value.join(',') : String(result.value);
     const scopeNote = result.scopeDefaulted ? `${result.scope} (default)` : result.scope;
-    const keyWidth = keyWidthFor(['set', 'file']);
+    const keyWidth = keyWidthFor(['set', 'file', 'hosts']);
     console.log(ui.line({
       state: 'ok',
       key: 'set',
@@ -257,13 +410,37 @@ export async function cmdConfig(argv, ctx = {}) {
         key: 'effective',
         value: effective,
         note: [result.source, result.note, 'not effective'].filter(Boolean).join(' · '),
-        keyWidth: keyWidthFor(['set', 'file', 'effective']),
+        keyWidth: keyWidthFor(['set', 'file', 'effective', 'hosts']),
       }));
     }
+    renderRefreshedHosts(result.refreshedHosts, keyWidth);
   }
 
   // One rule, shared with the lane path through the registry's `exitOf`.
   return configExitFor(result);
+}
+
+function renderRefreshedHosts(refreshedHosts, keyWidth) {
+  if (!refreshedHosts?.length) return;
+  const ok = refreshedHosts.filter((item) => item.status === 'ok').map((item) => item.host);
+  const failed = refreshedHosts.filter((item) => item.status !== 'ok');
+  if (ok.length) {
+    console.log(ui.line({
+      state: 'ok',
+      key: 'hosts',
+      value: `refreshed ${ok.join(', ')}`,
+      note: 'reload editor windows',
+      keyWidth,
+    }));
+  }
+  for (const item of failed) {
+    console.log(ui.line({
+      state: 'warn',
+      key: 'hosts',
+      value: `${item.host}: ${item.status}${item.reason ? ` (${item.reason})` : ''}`,
+      keyWidth,
+    }));
+  }
 }
 
 export function configExitFor(result) {

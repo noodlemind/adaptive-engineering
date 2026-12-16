@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
-import { harnessGlobalHome, resolveCopilotHome } from './paths.mjs';
+import { harnessGlobalHome, resolveCopilotHome, canonicalizeStateHome } from './paths.mjs';
 
 const MAX_FILES = 2000, MAX_FILE_BYTES = 65536, MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 const MAX_STATE_BYTES = 4 * 1024 * 1024;
@@ -20,9 +20,9 @@ const toolAliases = { Read: 'read', ReadFile: 'read', Glob: 'search', Grep: 'sea
 const normalizedTools = tools => [...new Set(tools.map(tool => Object.hasOwn(toolAliases, tool) ? toolAliases[tool] : tool))].sort();
 export const normalizeCapabilityTools = normalizedTools;
 
-function absolute(value, label) {
+function absolute(value, label, { canonicalizeAncestors = false } = {}) {
   if (typeof value !== 'string' || value.length > 4096 || !path.isAbsolute(value) || /[\u0000-\u001f\u007f]/.test(value)) throw usage(`${label} needs an absolute directory`);
-  const full = path.resolve(value), anchor = path.parse(full).root;
+  const full = canonicalizeAncestors ? canonicalizeStateHome(value) : path.resolve(value), anchor = path.parse(full).root;
   if (full === anchor || !assertNoSymlinkAncestors(anchor, path.relative(anchor, full))) throw fail(`${label} is unsafe, redirected or a filesystem root`);
   return full;
 }
@@ -38,7 +38,7 @@ function bindingOf(options = {}) {
   }
   host ||= 'copilot';
   if (!HOSTS.includes(host)) throw usage('unsupported selected host');
-  const home = absolute(options.home || harnessGlobalHome(), 'AE home');
+  const home = absolute(options.home || harnessGlobalHome(), 'AE home', { canonicalizeAncestors: true });
   if (options.workspace && within(path.resolve(options.workspace), home)) throw fail('AE home must be outside the product workspace');
   const binding = { host, configHome: config, skillsHome: skills };
   const directory = path.join('capabilities', hash(binding).slice(0, 24));

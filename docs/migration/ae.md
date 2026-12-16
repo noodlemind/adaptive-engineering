@@ -35,9 +35,11 @@ This copies every regular file and directory, including project plans, private d
 
 Repeat the identical command after an interrupted run. An unpublished staging directory cannot become the selected destination; the source remains usable. A completed repeat reports `unchanged`. It does not synchronize later changes between homes. If the source has changed after migration, the command refuses to merge it.
 
-Select the destination consistently in your shell and editor launch environment:
+Select the destination consistently by setting the persistent global default (which also refreshes installed host bindings) or by setting `AE_HOME` in your shell and editor launch environment:
 
 ```sh
+ae config set ae.home '/path/to/ae-home'
+# or per shell session:
 export AE_HOME="$HOME/.ae"
 ```
 

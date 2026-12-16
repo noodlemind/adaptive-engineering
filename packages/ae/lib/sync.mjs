@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { assertNoSymlinkAncestors } from './fs-safe.mjs';
+import { assertNoSymlinkAncestors, writeFileContained } from './fs-safe.mjs';
 import { nativeHookCommand } from './hosts/native-hook.mjs';
 import { resolveCopilotRuntime } from './paths.mjs';
 
@@ -323,4 +323,19 @@ export function collectAllAssetFiles(assetsRoot) {
     files.add('copilot-instructions.md');
   }
   return [...files].sort();
+}
+
+export function refreshCopilotHookBinding(assetsRoot, copilotHome, flags = {}) {
+  const rel = 'hooks/hooks.json';
+  const dest = resolveContainedPath(copilotHome, rel);
+  if (!dest) return { updated: false, path: null };
+  const stat = fs.lstatSync(dest, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) return { updated: false, path: dest };
+  const src = path.join(assetsRoot, 'hooks', 'hooks.json');
+  if (!fs.existsSync(src)) return { updated: false, path: dest };
+  const rendered = renderTargetAsset(src, rel, copilotHome, flags);
+  if (!rendered) return { updated: false, path: dest };
+  if (flags.dryRun) return { updated: true, path: dest };
+  const written = writeFileContained(copilotHome, rel, rendered);
+  return { updated: Boolean(written), path: written || dest };
 }

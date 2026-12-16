@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
 import { acquireFileLock, releaseFileLock } from './file-lock.mjs';
-import { harnessGlobalHome } from './paths.mjs';
+import { harnessGlobalHome, canonicalizeStateHome } from './paths.mjs';
 import * as review from './review.mjs';
 import { normalizeCapabilityTools } from './capability-catalog.mjs';
 import { loadPlan } from './plan-parse.mjs';
@@ -96,7 +96,7 @@ const canonicalRoot = value => {
 
 function locations(options) {
   const workspace = fs.realpathSync.native(path.resolve(options.workspace || process.cwd()));
-  const home = path.resolve(options.home || harnessGlobalHome());
+  const home = canonicalizeStateHome(options.home || harnessGlobalHome());
   if (within(workspace, home)) throw fail('decision state home must be outside the product workspace');
   if (!assertNoSymlinkAncestors(path.parse(home).root, path.relative(path.parse(home).root, home))) throw fail('decision state home is redirected or unsafe');
   const relative = path.join('decisions', `${hash(workspace)}.json`);

@@ -57,7 +57,7 @@ export function parseLeadingGlobalOptions(rawArgv = []) {
   if (i >= rawArgv.length) {
     throw Object.assign(new Error('missing command after global options'), {
       code: 'E_USAGE',
-      hint: 'ae --ae-home <path> <command>  or  ae <command> --ae-home <path> (see: ae help)',
+      hint: 'ae --ae-home <path> <command>  or  ae config set ae.home <path> (to set default globally; see: ae help --ae-home)',
       exit: EXIT.usage,
     });
   }
@@ -146,6 +146,65 @@ function renderHelp() {
   return lines.join('\n');
 }
 
+function renderGlobalOptionsHelp() {
+  const lines = [];
+  lines.push(`options ${out.paint('muted', '— global options for ae')}`);
+  lines.push('');
+  lines.push(`Usage: ae ${out.paint('muted', '[global options] <command> [options]')}`);
+  lines.push('');
+  const optWidth = Math.max(...GLOBAL_OPTIONS.map(([o]) => o.length));
+  for (const [opt, desc] of GLOBAL_OPTIONS) {
+    lines.push(`  ${opt.padEnd(optWidth)}  ${out.paint('muted', desc)}`);
+  }
+  lines.push('');
+  lines.push(out.paint('muted', `${out.arrow} ae help <option>   details for one option (e.g. ae help --ae-home)`));
+  return lines.join('\n');
+}
+
+function findGlobalOptionDoc(topic) {
+  if (topic === '--harness-home') {
+    return ['--ae-home <path> (alias: --harness-home)', 'select the AE state directory; --harness-home remains supported', '--ae-home'];
+  }
+  for (const [label, desc] of GLOBAL_OPTIONS) {
+    const names = label.split(/[, ]+/).filter(token => token.startsWith('-'));
+    if (names.includes(topic)) return [label, desc, names[0]];
+  }
+  return null;
+}
+
+function renderGlobalOptionHelp(topic) {
+  if (topic === 'options') return renderGlobalOptionsHelp();
+  const match = findGlobalOptionDoc(topic);
+  if (!match) return null;
+  const [label, desc, primary] = match;
+  const lines = [];
+  lines.push(`${label} ${out.paint('muted', `— ${desc}`)}`);
+  lines.push('');
+  if (primary === '--ae-home') {
+    lines.push(`Usage: ae --ae-home <path> <command> [options]`);
+    lines.push(`   or: ae <command> --ae-home <path> [options]`);
+    lines.push('');
+    lines.push(out.paint('muted', '  --ae-home is a global option, not a standalone command.'));
+    lines.push(out.paint('muted', '  Quote paths containing spaces (e.g. \'.../OneDrive - Org/ae-home\').'));
+    lines.push('');
+    lines.push('Set default globally (no flag needed on future commands):');
+    lines.push(`  ae config set ae.home '/path/to/ae-home'`);
+    lines.push(`  ae config unset ae.home`);
+    lines.push('');
+    lines.push('Or override for one command / shell session:');
+    lines.push(`  ae --ae-home '/path/to/ae-home' doctor`);
+    lines.push(`  export AE_HOME='/path/to/ae-home'`);
+  } else {
+    lines.push(`Usage: ae [global options] <command> [options]`);
+    lines.push('');
+    lines.push(`  ${label}`);
+  }
+  lines.push('');
+  lines.push(out.paint('muted', `${out.arrow} ae help options   all global options`));
+  lines.push(out.paint('muted', `${out.arrow} ae help           command summary`));
+  return lines.join('\n');
+}
+
 function renderCommandHelp(name) {
   const c = describeCommand(name);
   if (!c) return null;
@@ -220,7 +279,17 @@ function helpTopicFrom(rest, valuedFlags) {
     const token = rest[i];
     if (token === '--') break;
     if (!token.startsWith('-')) return token;
-    if (!token.includes('=') && valuedFlags.has(token)) i++;
+    if (!token.includes('=') && valuedFlags.has(token)) {
+      const next = rest[i + 1];
+      if (next !== undefined && !next.startsWith('-')) i++;
+    }
+  }
+  for (const token of rest) {
+    if (token === '--') break;
+    if (token === '--no-color') continue;
+    const eq = token.indexOf('=');
+    const name = eq === -1 ? token : token.slice(0, eq);
+    if (findGlobalOptionDoc(name)) return name;
   }
   return null;
 }
@@ -241,22 +310,13 @@ export async function main() {
     const args = parsed.args;
     const valuedFlags = new Set([...GLOBAL_FLAGS, ...(getCommand(command)?.args?.flags || [])]
       .filter(flag => flag.type !== 'boolean').flatMap(flag => [flag.name, ...(flag.aliases || [])]));
-    applyHarnessHomeFlag(args, { valueFlags: valuedFlags });
-    // Apply the new shared skill-root binding once; legacy command parsers need
-    // not interpret a host setup flag as a positional query or primitive name.
-    if (!['host', 'mcp'].includes(command)) for (let i = 0; i < args.length; i++) {
-      if (args[i] === '--') break;
-      if (args[i] === '--skills-home') { args.splice(i, 2); i--; }
-      else if (args[i].startsWith('--skills-home=')) { args.splice(i, 1); i--; }
-      else if (!args[i].includes('=') && valuedFlags.has(args[i])) i++;
-    }
     if (command === '--version' || command === '-V') {
       console.log(readPkgVersion());
     } else if (command === 'help' || command === '--help' || command === '-h') {
       const globalValued = new Set(GLOBAL_FLAGS.filter(flag => flag.type !== 'boolean').flatMap(flag => [flag.name, ...(flag.aliases || [])]));
       const topic = helpTopicFrom(parsed.rest, globalValued);
       if (topic) {
-        const detail = renderCommandHelp(topic);
+        const detail = renderCommandHelp(topic) || renderGlobalOptionHelp(topic);
         if (detail) {
           console.log(detail);
         } else {
@@ -274,6 +334,15 @@ export async function main() {
     } else if (hasCommand(command) && commandHelpRequested(args, getCommand(command))) {
       console.log(renderCommandHelp(command));
     } else if (hasCommand(command)) {
+      applyHarnessHomeFlag(args, { valueFlags: valuedFlags });
+      // Apply the new shared skill-root binding once; legacy command parsers need
+      // not interpret a host setup flag as a positional query or primitive name.
+      if (!['host', 'mcp'].includes(command)) for (let i = 0; i < args.length; i++) {
+        if (args[i] === '--') break;
+        if (args[i] === '--skills-home') { args.splice(i, 2); i--; }
+        else if (args[i].startsWith('--skills-home=')) { args.splice(i, 1); i--; }
+        else if (!args[i].includes('=') && valuedFlags.has(args[i])) i++;
+      }
       const { args: laneArgs, output } = extractOutputLane(args, getCommand(command));
       const runFlags = parseFlags(args);
       const executionWorkspace = path.resolve(runFlags.workspace);
