@@ -115,7 +115,7 @@ jobs:
         run: |
           (cd artifacts && sha256sum --check SHA256SUMS)
           TAG="${RELEASE_TAG#v}"
-          ARCHIVE="artifacts/clype-ae-${TAG}.tgz"
+          ARCHIVE="./artifacts/clype-ae-${TAG}.tgz"
           test -f "$ARCHIVE"
           echo "AE_ARCHIVE_PATH=$ARCHIVE" >> "$GITHUB_ENV"
       - name: Attach release tarball to GitHub Release
