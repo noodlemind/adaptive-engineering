@@ -305,7 +305,7 @@ test('validateArgs rejects an unknown flag with a structured E_USAGE error namin
 test('CLI: --files mistakes explain each command\'s canonical input form', () => {
   for (const [args, hint] of [
     [['orient', '--files', 'one.md'], 'Repeat --file <path> for each source. See ae help orient.'],
-    [['review', 'prepare', '--files', 'one.md', 'two.md'], 'For review prepare, repeat --file <path> for each source. Review assemble accepts exactly one JSON document via --file <path>. See ae help review.'],
+    [['review', 'prepare', '--files', 'one.md', 'two.md'], 'For review prepare, repeat --file <path> for each source. Review assemble and tour accept exactly one JSON document via --file <path>. See ae help review.'],
     [['plan-new', '--files=one.json'], 'Use --file <path> with one input document. See ae help plan-new.'],
     [['plan-update', '--files', 'one.json'], 'Use --file <path> with one input document. See ae help plan-update.'],
   ]) {

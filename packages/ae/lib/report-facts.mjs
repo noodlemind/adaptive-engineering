@@ -8,7 +8,9 @@ import { checkoutRuntimeDir } from './project-layout.mjs';
 import { listPlanRels, normalizePlanRel, planFromText } from './plan-parse.mjs';
 import { loadNamedChecks, validateCommand, CHECKS_REL } from './checks.mjs';
 import { indexStatus } from './index-status.mjs';
-import { validateReview, readReviewRecord, recordHash } from './review.mjs';
+import { validateReview, readReviewRecord, recordHash, adaptiveHandoffRequired } from './review.mjs';
+import { planHome, planRecordRoot } from './plan-authority.mjs';
+import { discoverCapabilities } from './capability-catalog.mjs';
 import { readEvidence, validateEvidence } from './evidence.mjs';
 import { validateCompletion } from './completion.mjs';
 import { loadPolicy } from './policy.mjs';
@@ -53,7 +55,11 @@ export function reviewCoverageFacts({ workspace, plan, copilotHome, home }) {
   if (!plan) return { pass: false, state: 'no-plan', requiredCount: 0, missingCount: 0, record: null };
   const required = plan.fm.reviews?.required || [];
   try {
-    const result = validateReview({ workspace, plan, copilotHome, home });
+    const recordHome = planHome(workspace, plan, home);
+    const catalog = discoverCapabilities({ workspace, home: recordHome, copilotHome, limit: 1 });
+    const evidence = readEvidence(planRecordRoot(workspace, plan), plan.path, { home: recordHome });
+    const verification = validateEvidence({ workspace, plan, evidence, copilotHome, home: recordHome, maxAgeHours: loadPolicy(workspace, null, { copilotHome, home: recordHome }).evidenceTtlHours });
+    const result = validateReview({ workspace, plan, copilotHome, home: recordHome, requireHandoff: adaptiveHandoffRequired(plan, catalog), ...(verification.pass ? { base: evidence.binding.base } : {}) });
     return { pass: result.pass, state: result.pass ? 'current' : 'incomplete-or-stale', requiredCount: required.length, missingCount: result.missing?.length || 0, record: result.record?.id || null, message: brief(result.message), invocationIdentity: invocationIdentityOf(result.record) };
   } catch (error) { return { pass: false, state: 'unavailable', requiredCount: required.length, missingCount: required.length, record: null, message: brief(error.message) }; }
 }

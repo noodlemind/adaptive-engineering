@@ -83,7 +83,12 @@ test('VS Code upgrade keeps one hook registration and binds hooks, MCP and the s
   const bundle = JSON.parse(fs.readFileSync(hookFile, 'utf8'));
   const { ae: server } = JSON.parse(fs.readFileSync(path.join(f.users[0], 'mcp.json'), 'utf8')).servers;
   const hookCommands = Object.values(bundle.hooks).flat();
-  assert.equal(new Set(hookCommands.map(hook => hook.command)).size, hookCommands.length);
+  for (const [event, commands] of Object.entries(bundle.hooks)) {
+    assert.equal(new Set(commands.map(hook => hook.command)).size, commands.length, `${event} keeps one registration per command`);
+  }
+  const failureCommands = (bundle.hooks.PostToolUseFailure || []).map(hook => hook.command);
+  assert.ok(failureCommands.some(command => command.includes('record-successful-edit.mjs')));
+  assert.ok(failureCommands.some(command => command.includes('observe-delivery-failure.mjs')));
   assert.equal(fs.readFileSync(ownHook, 'utf8'), '{"version":1,"hooks":{}}\n');
   for (const hook of hookCommands) {
     assert.equal(hook.type, 'command');

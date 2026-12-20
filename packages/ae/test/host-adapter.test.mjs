@@ -8,7 +8,7 @@ import { binPath, runHarness, cliHarnessHome } from './helpers/cli.mjs';
 import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { sessionPath } from '../lib/session.mjs';
 
-const SLICE_KEYS = ['activePlan', 'checkReadiness', 'contacts', 'contextEvidence', 'gateStatus', 'graph', 'index', 'instructions', 'intentDetail', 'intentDiscovery', 'intentSources', 'layout', 'learnings', 'neighborhood', 'planGoal', 'procedure', 'reviewCoverage', 'skills', 'trust', 'verification', 'workflow'];
+const SLICE_KEYS = ['activePlan', 'checkReadiness', 'contacts', 'contextEvidence', 'gateStatus', 'graph', 'index', 'instructions', 'intentDetail', 'intentDiscovery', 'intentSources', 'inventory', 'layout', 'learnings', 'neighborhood', 'planGoal', 'procedure', 'reviewCoverage', 'skills', 'trust', 'verification', 'workflow'];
 
 function git(cwd, args) {
   return spawnSync('git', args, {

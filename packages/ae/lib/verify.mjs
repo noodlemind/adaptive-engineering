@@ -2,7 +2,8 @@ import { planHome, planRecordRoot, planTrustHome } from './plan-authority.mjs';
 import { reloadPlan } from './plan-parse.mjs';
 import { readProductDiff } from '../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
-import { validateReview } from './review.mjs';
+import { adaptiveHandoffRequired, validateReview } from './review.mjs';
+import { discoverCapabilities } from './capability-catalog.mjs';
 import { openHardGaps } from './completion.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -529,7 +530,8 @@ export async function runVerify({ workspace, flags, signal, onEvent, events = nu
     );
   }
 
-  const review = validateReview({ workspace, plan, copilotHome: resolveCopilotHome(flags.copilotHome) });
+  const catalog = discoverCapabilities({ workspace, home: planHome(workspace, plan, flags.harnessHome), copilotHome: resolveCopilotHome(flags.copilotHome), limit: 1 });
+  const review = validateReview({ workspace, plan, copilotHome: resolveCopilotHome(flags.copilotHome), home: flags.harnessHome, requireHandoff: adaptiveHandoffRequired(plan, catalog), base: flags.base });
   const requiredReviews = review.missing;
   checks.push(resultCheck('required-reviews', review.pass ? 'passed' : 'failed', review.message, { record: review.record?.id || null }));
 

@@ -229,6 +229,27 @@ test('Copilot-compatible prompt hook records intent without relying on hook outp
   assert.ok(config.hooks.UserPromptSubmit);
 });
 
+test('conflicting and whitespace prompt identities do not inherit a stored session', t => {
+  const options = fixture(t);
+  const hook = path.join(root, 'corpus/hooks/observe-user-intent.mjs');
+  const env = { ...process.env, AE_HOME: options.home, HARNESS_HOME: options.home, AE_BIN: path.join(root, 'bin/ae.mjs') };
+  const run = payload => spawnSync(process.execPath, [hook], {
+    cwd: options.workspace, input: JSON.stringify({ cwd: options.workspace, timestamp: 1234, prompt: 'Add a second acceptance criterion.', ...payload }),
+    env, encoding: 'utf8', timeout: 10000,
+  });
+  const first = run({ sessionId: 'stored-session' });
+  assert.equal(first.status, 0, first.stderr);
+  const before = inspectHostIntent({ ...options, sessionId: 'stored-session' });
+  assert.equal(before.state, 'pending');
+  for (const payload of [{ session_id: 'alpha', conversation_id: 'beta' }, { session_id: '   ' }]) {
+    const refused = run(payload);
+    assert.equal(refused.status, 2, refused.stderr + refused.stdout);
+    const after = inspectHostIntent({ ...options, sessionId: 'stored-session' });
+    assert.equal(after.id, before.id);
+    assert.equal(after.digest, before.digest);
+  }
+});
+
 test('Claude native configuration registers prompt ingress without claiming other hosts', t => {
   const { workspace } = fixture(t);
   const options = { configHome: workspace, skillsHome: workspace, home: workspace, packageRoot: root };

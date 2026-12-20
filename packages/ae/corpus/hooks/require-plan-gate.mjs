@@ -61,11 +61,11 @@ function observePolicy() {
   policy = loadHookPolicy(normalized.workspace, { ttlKey: 'gate_ttl_minutes', ttlDefault: 30 });
 }
 
-function deny(reason, message, gate = 'missing') {
+function deny(reason, message, gate = 'missing', force = false) {
   try { observePolicy(); } catch { policy = { enforcement: 'enforce', ttl: 30 }; }
   const detail = `${reason}: ${message}`;
   console.error(`[harness hook] ${detail}`);
-  if (policy.enforcement !== 'enforce') {
+  if (!force && policy.enforcement !== 'enforce') {
     record({ gate, decision: 'warn', blockedReason: detail, result: 'warn' });
     output({ continue: true, systemMessage: `[harness hook] ${detail}` });
     process.exit(0);
@@ -347,6 +347,9 @@ try {
 try {
   normalized = normalizeToolPayload(payload);
 } catch (error) { deny('invalid-runtime-configuration', error.message, 'invalid'); }
+if (normalized.sessionIdentityValid === false) {
+  deny('invalid-session-identity', 'Host session identity is conflicting, whitespace, or otherwise invalid', 'invalid', true);
+}
 const decisionTarget = normalized.targets.some(target => {
   const relative = path.relative(normalized.workspace, path.resolve(normalized.workspace, target)).replaceAll('\\', '/');
   return relative === '.harness/decisions' || relative.startsWith('.harness/decisions/');
@@ -357,7 +360,7 @@ if (decisionInputStaging(payload, normalized)) {
   process.exit(0);
 }
 try { syncSessionIdentity(normalized.workspace, normalized.sessionId); }
-catch (error) { deny('invalid-session-identity', error.message, 'invalid'); }
+catch (error) { deny('session-state-unwritable', error.message, 'invalid'); }
 if (normalized.command) {
     const sessionPath = sessionStatePath(normalized.workspace);
     try {

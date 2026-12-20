@@ -62,14 +62,27 @@ export function validateFlowLedger(ledger, findings = [], { lineCount = null } =
     if (!Array.isArray(row.path) || row.path.length > MAX_FLOW_HOPS || !row.path.every(hop => typeof hop === 'string' && HOP.test(hop))) errors.push(`${label} path must list at most ${MAX_FLOW_HOPS} file:line hops`);
     else {
       if (row.verdict !== 'not-applicable' && !row.path.length) errors.push(`${label} traced flow needs at least one file:line hop`);
-      // A hop is evidence only when it names a line that exists in the reviewed workspace.
-      if (lineCount) for (const hop of row.path) {
-        const [, file, line] = HOP.exec(hop), lines = lineCount(file);
-        if (lines === null || Number(line) < 1 || Number(line) > lines) { errors.push(`${label} hop ${hop.slice(0, 120)} does not name a line in the workspace`); break; }
+      // A hop is evidence only when it names a workspace-relative file; live line existence is optional.
+      for (const hop of row.path) {
+        const [, file, line] = HOP.exec(hop);
+        const normalized = String(file || '').replace(/\\/g, '/');
+        if (!normalized || path.posix.isAbsolute(normalized) || /^[A-Za-z]:/.test(normalized) || normalized.split('/').includes('..') || Number(line) < 1) {
+          errors.push(`${label} hop ${hop.slice(0, 120)} does not name a line in the workspace`);
+          break;
+        }
+        if (lineCount) {
+          const lines = lineCount(file);
+          if (lines === null || Number(line) > lines) { errors.push(`${label} hop ${hop.slice(0, 120)} does not name a line in the workspace`); break; }
+        }
       }
     }
     if (row.test !== null && !flowText(row.test)) errors.push(`${label} test must name the covering test or be null`);
-    else if (row.test !== null && lineCount && (!TEST_FILE.test(testPath(row.test)) || lineCount(testPath(row.test)) === null)) errors.push(`${label} test must start with the path of an existing test file`);
+    else if (row.test !== null) {
+      const named = testPath(row.test).replace(/\\/g, '/');
+      if (!named || path.posix.isAbsolute(named) || /^[A-Za-z]:/.test(named) || named.split('/').includes('..') || !TEST_FILE.test(named) || (lineCount && lineCount(named) === null)) {
+        errors.push(`${label} test must start with the path of an existing test file`);
+      }
+    }
     if (row.verdict === 'pass' && row.test === null) errors.push(`${label} passing flow without a covering test is a gap`);
     if (row.verdict === 'defect' && (!flowText(row.finding) || !titles.has(normalizedTitle(row.finding)))) errors.push(`${label} defect must name the title of a finding in the same result`);
     if (row.verdict !== 'defect' && row.finding !== undefined && row.finding !== null) errors.push(`${label} only a defect names a finding`);
@@ -90,16 +103,17 @@ export function validateFlowLedger(ledger, findings = [], { lineCount = null } =
   return { errors, rows: errors.length ? [] : rows };
 }
 
-export function normalizeFinding(workspace, finding, sourceRefs = [], selectedOnly = false) {
+export function normalizeFinding(workspace, finding, sourceRefs = [], selectedOnly = false, { home } = {}) {
   const errors = [];
   if (!finding || typeof finding !== 'object' || Array.isArray(finding)) return { errors: ['Finding must be an object'] };
   const raw = typeof finding.file === 'string' ? finding.file.replace(/\\/g, '/') : '';
-  const externalPlan = sourceRefs.find(ref => ref.origin === 'project-plan' && ref.path === raw);
+  const refs = Array.isArray(sourceRefs) ? sourceRefs : [];
+  const externalPlan = refs.find(ref => ref?.origin === 'project-plan' && ref.path === raw);
   if (!raw || (!externalPlan && (path.posix.isAbsolute(raw) || /^[A-Za-z]:/.test(raw))) || raw.split('/').includes('..') || /[\0\r\n]/.test(raw)) errors.push('Invalid finding file');
   const file = externalPlan ? raw : path.posix.normalize(raw);
-  const selectedRef = externalPlan || sourceRefs.find(ref => ref.origin === 'product' && ref.path === file);
+  const selectedRef = externalPlan || refs.find(ref => ref?.origin === 'product' && ref.path === file);
   if (selectedOnly && !selectedRef) errors.push('Finding file is outside the selected document scope');
-  const text = errors.length ? null : selectedOnly ? readReviewFile(workspace, selectedRef, { maxBytes: 1024 * 1024 }) : externalPlan ? readReviewFile(workspace, externalPlan, { maxBytes: 1024 * 1024 }) : readFileNoFollow(path.join(workspace, file), { root: workspace, maxBytes: 1024 * 1024 });
+  const text = errors.length ? null : selectedOnly ? readReviewFile(workspace, selectedRef, { maxBytes: 1024 * 1024, home }) : externalPlan ? readReviewFile(workspace, externalPlan, { maxBytes: 1024 * 1024, home }) : readFileNoFollow(path.join(workspace, file), { root: workspace, maxBytes: 1024 * 1024 });
   if (text === null || !Number.isInteger(finding.line) || finding.line < 1 || finding.line > text.split(/\r?\n/).length) errors.push('Finding location is missing, unreadable, or outside the file');
   if (!['P1', 'P2', 'P3'].includes(finding.severity)) errors.push('Invalid severity');
   if (!Number.isFinite(finding.confidence) || finding.confidence < 0 || finding.confidence > 1) errors.push('Invalid confidence');
@@ -185,7 +199,7 @@ function applyVerifications(findings, failures, verifications, { packetId, verif
   return findings;
 }
 
-export function synthesizeReview(workspace, required, input, preparationFailures = [], sourceRefs = [], selectedOnly = false, { requireIndependent = false, providers = [], observationFor, ledgerReviewers = [], packetId = null, verificationFor } = {}) {
+export function synthesizeReview(workspace, required, input, preparationFailures = [], sourceRefs = [], selectedOnly = false, { requireIndependent = false, providers = [], observationFor, ledgerReviewers = [], packetId = null, verificationFor, home } = {}) {
   const results = [], failures = preparationFailures.map(message => ({ reviewer: null, errors: [message] })), suppressed = [], accepted = [], ledger = [];
   const lineCount = ledgerReviewers.length ? workspaceLines(workspace) : null;
   for (const result of input.results) {
@@ -196,7 +210,7 @@ export function synthesizeReview(workspace, required, input, preparationFailures
     for (const field of ['residual_risks', 'testing_gaps']) if (!Array.isArray(result?.[field]) || !result[field].every(s => typeof s === 'string')) errors.push(`Invalid ${field}`);
     const normalized = [];
     if (Array.isArray(result?.findings)) for (const finding of result.findings) {
-      const parsed = normalizeFinding(workspace, finding, sourceRefs, selectedOnly);
+      const parsed = normalizeFinding(workspace, finding, sourceRefs, selectedOnly, { home });
       errors.push(...parsed.errors);
       if (parsed.value) normalized.push({ ...parsed.value, reviewer: result.reviewer });
     }

@@ -57,12 +57,13 @@ test('profiles use existing directory IDs and missing profiles never fall back o
 test('unsafe, malformed, oversized and capped metadata produce explicit incomplete coverage', t => {
   const f = fixture(t);
   f.write('extensions/a/package.json', '{broken');
-  f.write('extensions/b/package.json', 'x'.repeat(65_537));
+  f.write('extensions/b/package.json', JSON.stringify({ publisher: 'ms', name: 'kept', version: '1.0.0', pad: 'x'.repeat(65_537) }));
+  f.write('extensions/d/package.json', 'x'.repeat(262_145));
   const outside = f.write('outside/package.json', '{"publisher":"evil","name":"outside","version":"1"}');
   fs.mkdirSync(path.join(f.root, 'extensions/c'));
   fs.symlinkSync(outside, path.join(f.root, 'extensions/c/package.json'));
   const result = collectEditorInventory({ ...f.base, editor: 'vscode', pluginsRoot: path.join(f.root, 'extensions') });
-  assert.deepEqual(result.extensions, []);
+  assert.deepEqual(result.extensions.map(value => value.id), ['ms.kept']);
   assert.equal(result.coverage.complete, false);
   assert.ok(result.warnings.some(value => /bounded regular|unsafe|malformed/i.test(value)));
   const capped = collectEditorInventory({ ...f.base, editor: 'vscode', pluginsRoot: path.join(f.root, 'extensions'), limits: { directories: 1 } });

@@ -49,6 +49,15 @@ test('successful native specialist completion requires a consumed exact pending 
   assert.throws(() => verifyNativeInvocationObservation({ ...f.options, observationId: result.observationId, resource: f.resource }), /current|probe|resource/i);
 });
 
+test('native specialist observation accepts conversation_id when session aliases are absent', async t => {
+  const f = fixture(t);
+  const payload = { ...f.payload };
+  delete payload.session_id;
+  payload.conversation_id = 'session-1';
+  const result = await observeNativeSpecialist({ ...f.options, payload });
+  assert.equal(result.observed, true, result.reason);
+});
+
 test('missing probe, wrong args/session/role, failures and conflicting native aliases never activate', async t => {
   const f = fixture(t);
   for (const payload of [{ ...f.payload, success: false }, { ...f.payload, truncated: true }, { ...f.payload, tool_input: { ...f.payload.tool_input, prompt: 'Different request.' } }, { ...f.payload, session_id: 'other-session' }, { ...f.payload, tool_input: { subagent_type: 'unapproved-role' } }, { ...f.payload, sessionId: 'conflicting' }, { ...f.payload, toolArgs: { subagent_type: 'unapproved-role' } }, { ...f.payload, tool_response: { is_error: true, content: 'failed' } }]) {

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { tempDir, runHarness } from './helpers/index.mjs';
-import { readLock } from '../lib/lock.mjs';
+import { spawn } from 'node:child_process';
+import { tempDir, runHarness, binPath } from './helpers/index.mjs';
+import { installationRoot, readLock } from '../lib/lock.mjs';
+import { acquireFileLock, releaseFileLock } from '../lib/file-lock.mjs';
 
 const linked = { skip: process.platform === 'win32' ? 'symlink creation needs Windows privilege' : false };
 const retired = 'prompts/personal.prompt.md';
@@ -172,4 +174,133 @@ test('installation inventory with nested state grants no product discovery conse
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr + denied.stdout, /AE home must be outside the product workspace/);
   assert.equal(fs.existsSync(path.join(state, 'capabilities')), false);
+});
+
+test('a multi-target install releases every acquired lock after a release failure', async t => {
+  const f = fixture(t);
+  const homes = [f.copilot, f.intellij].sort((left, right) => left.localeCompare(right));
+  const firstReleaseHome = homes[homes.length - 1];
+  const laterReleaseHome = homes[0];
+  const child = spawn(process.execPath, [binPath, 'install', '--target', 'cli,intellij', '--copilot-home', f.copilot,
+    '--workspace', f.root, '--ae-home', path.join(f.root, 'state'), '--no-events', '--json'], {
+    cwd: f.root, env: { ...process.env, AE_INTELLIJ_HOME: f.intellij, HARNESS_NO_EVENTS: '1' },
+  });
+  const closed = new Promise(resolve => child.on('close', resolve));
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const started = Date.now();
+  let injected = false;
+  while (child.exitCode === null && Date.now() - started < 60000) {
+    const bothLocked = fs.existsSync(path.join(f.copilot, '.ae-install.lock')) && fs.existsSync(path.join(f.intellij, '.ae-install.lock'));
+    const mutating = fs.existsSync(path.join(f.copilot, 'skills')) || fs.existsSync(path.join(f.copilot, '.ae-bin')) || fs.existsSync(path.join(f.intellij, 'skills'));
+    if (bothLocked && mutating && !injected) {
+      fs.writeFileSync(path.join(firstReleaseHome, '.ae-install.lock.recovery'), 'busy\n');
+      injected = true;
+    }
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const status = await closed;
+  assert.equal(injected, true, stdout + stderr);
+  assert.notEqual(status, 0, stdout + stderr);
+  assert.equal(fs.existsSync(path.join(laterReleaseHome, '.ae-install.lock')), false, stdout + stderr);
+});
+
+test('alias install waits on canonical home order before taking the later lock', linked, async t => {
+  const f = fixture(t);
+  const aliasParent = path.join(f.root, 'a-alias');
+  fs.symlinkSync(f.root, aliasParent, 'dir');
+  const aliasIntellij = path.join(aliasParent, 'intellij');
+  const lockOwner = homePath => {
+    try {
+      const owner = fs.readdirSync(path.join(homePath, '.ae-install.lock')).find(name => name.startsWith('owner-v1-'));
+      const match = owner?.match(/^owner-v1-([1-9][0-9]{0,15})-/);
+      return match ? Number(match[1]) : null;
+    } catch { return null; }
+  };
+  const waitUntil = async (pred, ms) => {
+    const start = Date.now();
+    while (Date.now() - start < ms) {
+      if (pred()) return true;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    return pred();
+  };
+  const holder = acquireFileLock(path.join(f.copilot, '.ae-install.lock'), { waitMs: 1000, staleMs: 180000 });
+  t.after(() => { try { releaseFileLock(holder, { waitMs: 1000 }); } catch {} });
+  const child = spawn(process.execPath, [binPath, 'install', '--target', 'cli,intellij', '--copilot-home', f.copilot,
+    '--workspace', f.root, '--ae-home', path.join(f.root, 'state'), '--no-events', '--json'], {
+    cwd: f.root, env: { ...process.env, AE_INTELLIJ_HOME: aliasIntellij, HARNESS_NO_EVENTS: '1' },
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const closed = new Promise(resolve => child.on('close', resolve));
+  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
+  const startedWaiting = await waitUntil(() => child.exitCode === null, 1500);
+  assert.equal(startedWaiting, true, stdout + stderr);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(child.exitCode, null, stdout + stderr);
+  assert.notEqual(lockOwner(f.intellij), child.pid, stdout + stderr);
+  releaseFileLock(holder, { waitMs: 1000 });
+  const status = await Promise.race([
+    closed,
+    new Promise(resolve => setTimeout(() => resolve('timeout'), 20000)),
+  ]);
+  assert.equal(status, 0, stdout + stderr);
+});
+
+test('install mutex acquisition sorts locale-equal home keys ordinally', { skip: process.platform === 'win32' ? 'locale-equal distinct homes are a POSIX fixture' : false }, async t => {
+  const root = tempDir('install-lock-ordinal-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const copilot = path.join(root, 'foo');
+  const intellij = path.join(root, 'foo\u00ad');
+  fs.mkdirSync(copilot);
+  fs.mkdirSync(intellij);
+  const left = installationRoot(copilot);
+  const right = installationRoot(intellij);
+  assert.equal(left.localeCompare(right), 0);
+  assert.notEqual(left === right, true);
+  const ordinalFirst = left < right ? copilot : intellij;
+  const ordinalSecond = ordinalFirst === copilot ? intellij : copilot;
+  const reverseTargets = ordinalSecond === intellij ? 'intellij,cli' : 'cli,intellij';
+  const lockOwner = homePath => {
+    try {
+      const owner = fs.readdirSync(path.join(homePath, '.ae-install.lock')).find(name => name.startsWith('owner-v1-'));
+      const match = owner?.match(/^owner-v1-([1-9][0-9]{0,15})-/);
+      return match ? Number(match[1]) : null;
+    } catch { return null; }
+  };
+  const waitUntil = async (pred, ms) => {
+    const start = Date.now();
+    while (Date.now() - start < ms) {
+      if (pred()) return true;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    return pred();
+  };
+  const holder = acquireFileLock(path.join(ordinalFirst, '.ae-install.lock'), { waitMs: 1000, staleMs: 180000 });
+  t.after(() => { try { releaseFileLock(holder, { waitMs: 1000 }); } catch {} });
+  const child = spawn(process.execPath, [binPath, 'install', '--target', reverseTargets, '--copilot-home', copilot,
+    '--workspace', root, '--ae-home', path.join(root, 'state'), '--no-events', '--json'], {
+    cwd: root, env: { ...process.env, AE_INTELLIJ_HOME: intellij, HARNESS_NO_EVENTS: '1' },
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const closed = new Promise(resolve => child.on('close', resolve));
+  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
+  assert.equal(await waitUntil(() => child.exitCode === null, 1500), true, stdout + stderr);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(child.exitCode, null, stdout + stderr);
+  assert.notEqual(lockOwner(ordinalSecond), child.pid, stdout + stderr);
+  releaseFileLock(holder, { waitMs: 1000 });
+  const status = await Promise.race([
+    closed,
+    new Promise(resolve => setTimeout(() => resolve('timeout'), 20000)),
+  ]);
+  assert.equal(status, 0, stdout + stderr);
 });

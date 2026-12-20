@@ -740,8 +740,8 @@ registerCommand({
 
 registerCommand({
   name: 'review', summary: 'Capture review obligations and collect bound specialist results', group: 'engineer loop', sideEffect: 'mutate', capabilities: [], outputModes: ['ledger', 'json'],
-  verbs: REVIEW_VERBS.map(verb => ({ verb, summary: verb === 'prepare' ? 'Capture current review scope' : 'Validate and record collected results' })),
-  usage: '<prepare|assemble> [--plan <plan>] [--packet <id> --file <path>]',
+  verbs: REVIEW_VERBS.map(verb => ({ verb, summary: verb === 'prepare' ? 'Capture current review scope' : verb === 'tour' ? 'Author a source-linked human review tour' : 'Validate and record collected results' })),
+  usage: '<prepare|assemble|tour> [--plan <plan>] [--packet <id> --file <path>]',
   args: { positionals: [{ name: 'verb', required: true, description: REVIEW_VERBS.join('|') }], flags: [
     { name: '--plan', type: 'string', valueName: 'plan', description: 'Plan whose work is reviewed (omit for standalone)' },
     { name: '--domain', type: 'string', valueName: 'code|document', description: 'Review criteria set (default: code)' },
@@ -749,7 +749,7 @@ registerCommand({
     { name: '--max-bytes', type: 'string', valueName: 'bytes', description: 'Per-section packet byte budget, 1024 to 131072 (default: 16384)' },
     { name: '--base', type: 'string', valueName: 'ref', description: 'Captured comparison revision' },
     { name: '--packet', type: 'string', valueName: 'id', description: 'Prepared packet identity' },
-    { name: '--file', type: 'string', valueName: 'path', description: 'Prepare: selected source (repeatable). Assemble: results' },
+    { name: '--file', type: 'string', valueName: 'path', description: 'Prepare: selected source (repeatable). Assemble: results. Tour: authored JSON' },
   ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => result.status === 'blocked' ? 1 : 0,
 });
 
@@ -837,8 +837,9 @@ registerCommand({
     surfaces: ['cli'],
   args: { positionals: [], flags: [
     ...INSTALL_FLAGS,
-    { name: '--host', type: 'string', valueName: 'id', description: 'existing native integration: claude-code, codex, cursor or terminal' },
-    { name: '--config-home', type: 'string', valueName: 'path', description: 'selected native host configuration directory; requires --host' },
+    { name: '--host', type: 'string', valueName: 'id', description: 'existing integration: claude-code, codex, cursor, terminal, copilot-vscode, copilot-cli or copilot-intellij' },
+    { name: '--config-home', type: 'string', valueName: 'path', description: 'selected host configuration directory; requires --host' },
+    { name: '--require-existing', type: 'boolean', description: 'refuse upgrade unless an existing lock already includes the selected targets', required: false, default: false, tui: 'cli-only' },
   ] },
   handler: (argv) => cmdInstallOrUpgrade('upgrade', argv),
 });
@@ -865,7 +866,9 @@ registerCommand({
   group: 'setup',
   sideEffect: 'mutate',
     surfaces: ['cli'],
-  args: { positionals: [], flags: [] },
+  args: { positionals: [], flags: [
+    { name: '--target', type: 'string', valueName: 't,..', description: 'refuse uninstall when the lock includes a surface outside this list', required: false, default: null, tui: 'cli-only' },
+  ] },
   handler: cmdUninstall,
 });
 

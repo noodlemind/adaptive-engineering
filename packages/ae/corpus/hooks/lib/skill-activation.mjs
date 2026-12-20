@@ -3,13 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { activatedSkillFromPayload, normalizeToolPayload, toolMutationSucceeded } from './tool-payload.mjs';
+import { activatedSkillFromPayload, filesystemPath, hasParentTraversal, normalizeToolPayload, SKILL_READ_TOOLS, toolMutationSucceeded } from './tool-payload.mjs';
 
 const MAX_SKILL_BYTES = 128 * 1024;
 const localHome = fileURLToPath(new URL('../..', import.meta.url));
 const packaged = path.basename(path.resolve(localHome)) === 'corpus' && fs.existsSync(path.resolve(localHome, '../bin/ae.mjs'));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const hasParentTraversal = value => typeof value === 'string' && value.replace(/^[A-Za-z]:/, '').split(/[\\/]/).includes('..');
 function sourceIdentity(value) {
   if (typeof value !== 'string' || !path.isAbsolute(value) || hasParentTraversal(value) || /[\u0000-\u001f\u007f]/.test(value)) return null;
   try {
@@ -117,28 +116,88 @@ function returnedText(value) {
 export function readSkillActivation(payload, { copilotHome, additionalSources = [], restrictSources = false } = {}) {
   additionalSources = Array.isArray(additionalSources) ? additionalSources : [];
   const normalizedInput = normalizeToolPayload(payload);
+  if (!SKILL_READ_TOOLS.has(normalizedInput.toolName)) return null;
+  for (const key of ['tool_name', 'toolName']) {
+    if (Object.hasOwn(payload, key) && (typeof payload[key] !== 'string' || !payload[key].trim())) return null;
+  }
+  const usablePath = value => typeof value === 'string' && value.length > 0 && value === value.trim();
+  const canonicalSkill = value => typeof value === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+  const envelope = value => {
+    if (value === undefined) return { ok: true, value: null };
+    if (value === null) return { ok: false };
+    if (typeof value === 'object' && !Array.isArray(value)) return { ok: true, value };
+    if (typeof value !== 'string') return { ok: false };
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ok: true, value: parsed } : { ok: false };
+    } catch { return { ok: false }; }
+  };
+  const rawPaths = [];
+  const takeRaw = value => {
+    if (value === undefined) return true;
+    if (!usablePath(value)) return false;
+    rawPaths.push(value);
+    return true;
+  };
+  const envelopes = [payload.tool_input, payload.toolArgs, payload.toolInput].map(envelope);
+  if (envelopes.some(item => !item.ok)) return null;
+  const rawObjects = [payload, ...envelopes.map(item => item.value)].filter(value => value && typeof value === 'object' && !Array.isArray(value));
+  for (const object of rawObjects) {
+    for (const key of ['filePath', 'file_path', 'path']) {
+      if (Object.hasOwn(object, key) && !takeRaw(object[key])) return null;
+    }
+  }
+  for (const input of rawObjects) {
+    for (const key of ['files', 'edits', 'replacements']) {
+      if (!Object.hasOwn(input, key) || input[key] === undefined) continue;
+      if (!Array.isArray(input[key])) return null;
+      for (const item of input[key]) {
+        if (typeof item === 'string') { if (!takeRaw(item)) return null; continue; }
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+        const aliases = ['filePath', 'file_path', 'path'].filter(alias => Object.hasOwn(item, alias)).map(alias => item[alias]);
+        if (!aliases.length) return null;
+        if (aliases.some(alias => !usablePath(alias) || hasParentTraversal(alias))) return null;
+        const resolvedAliases = aliases.map(alias => path.resolve(normalizedInput.workspace, filesystemPath(alias)));
+        if (resolvedAliases.some(alias => !samePath(alias, resolvedAliases[0]))) return null;
+        rawPaths.push(aliases[0]);
+      }
+    }
+  }
+  const inputAliases = normalizedInput.toolInput || {};
+  const aliasKeys = ['skill', 'skillName', 'name'].filter(key => Object.hasOwn(inputAliases, key));
+  if (aliasKeys.some(key => !canonicalSkill(inputAliases[key]))) return null;
+  if (new Set(aliasKeys.map(key => inputAliases[key])).size > 1) return null;
+  const pathSkills = [...new Set(rawPaths.map(target => String(filesystemPath(target)).replaceAll('\\', '/').match(/(?:^|\/)(?:skills\/)?([a-z0-9]+(?:-[a-z0-9]+)*)\/SKILL\.md(?:$|[?#])/i)?.[1]?.toLowerCase()).filter(Boolean))];
+  if (pathSkills.length > 1) return null;
+  if (aliasKeys.length && pathSkills.length && aliasKeys.some(key => inputAliases[key].toLowerCase() !== pathSkills[0])) return null;
+  const resolvedRaw = rawPaths.map(target => path.resolve(normalizedInput.workspace, filesystemPath(target)));
+  if (resolvedRaw.some(target => !samePath(target, resolvedRaw[0]))) return null;
   // Do not erase a redirect followed by '..' before checking its identity:
   // filesystem lookup can read different bytes than path.resolve predicts.
-  if (normalizedInput.targets.some(hasParentTraversal) || [payload.workspace, payload.cwd].some(hasParentTraversal)) return null;
-  const selectedExtra = additionalSources.find(source => normalizedInput.targets.some(target => samePath(path.resolve(normalizedInput.workspace, target), source)));
+  if (rawPaths.some(hasParentTraversal) || normalizedInput.targets.some(hasParentTraversal) || [payload.workspace, payload.cwd].some(hasParentTraversal)) return null;
+  const selectedExtra = additionalSources.find(source => normalizedInput.targets.some(target => samePath(path.resolve(normalizedInput.workspace, filesystemPath(target)), source)));
   const skill = activatedSkillFromPayload(payload) || (selectedExtra ? path.basename(path.dirname(selectedExtra)) : null);
   if (!skill || !toolMutationSucceeded(payload)) return null;
   const normalized = normalizeToolPayload(payload), input = normalized.toolInput;
   if (normalized.terminalEffects.hasOpaque) return null;
-  const candidates = normalized.targets;
+  const candidates = [];
+  for (const candidate of [...rawPaths, ...normalized.targets]) {
+    const requested = path.resolve(normalized.workspace, filesystemPath(candidate));
+    if (!candidates.some(existing => samePath(existing, requested))) candidates.push(requested);
+  }
   const source = selectedSources(skill, copilotHome, additionalSources).filter(({ source }) => !restrictSources || additionalSources.some(allowed => samePath(allowed, source.path))).find(({ root, source }) => {
-    if (!candidates.length) return ['read_skill', 'readSkill'].includes(normalized.toolName);
-    const requested = path.resolve(normalized.workspace, candidates[0]);
-    return candidates.length === 1 && (samePath(requested, path.join(root, 'skills', skill, 'SKILL.md')) || samePath(requested, source.path));
+    if (!candidates.length) return ['read_skill', 'readSkill', 'skill'].includes(normalized.toolName);
+    return candidates.length === 1 && (samePath(candidates[0], path.join(root, 'skills', skill, 'SKILL.md')) || samePath(candidates[0], source.path));
   })?.source;
   if (!source || !coversSource(input, source.text)) return null;
-  const results = [payload.tool_response, payload.tool_result, payload.toolResult].filter(result => result && typeof result === 'object');
+  const observed = result => typeof result === 'string' ? { content: result } : result;
+  const results = [payload.tool_response, payload.tool_result, payload.toolResult].map(observed).filter(result => result && typeof result === 'object');
   if (payload.truncated === true || results.some(result => result.truncated === true)) return null;
   const texts = results.flatMap(result => ['text_result_for_llm', 'textResultForLlm', 'content']
     .filter(key => Object.hasOwn(result, key)).map(key => returnedText(result[key])));
   if (texts.some(versions => !versions?.some(value => returnedWholeSource(value, source.text)))
     || results.some(result => result.sha256 !== undefined && result.sha256 !== source.sha256)) return null;
-  const complete = texts.length > 0 || candidates.length > 0 && results.some(result => result.truncated === false);
+  const complete = texts.length > 0 || normalized.toolName !== 'skill' && candidates.length > 0 && results.some(result => result.truncated === false);
   if (!complete) return null;
   return { skill, source: { version: 1, path: source.path, sha256: source.sha256 } };
 }

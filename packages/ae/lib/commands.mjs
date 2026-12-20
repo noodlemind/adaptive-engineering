@@ -6,6 +6,7 @@ import { parseFlags, hasFlag } from './flags.mjs';
 import { resolveCopilotHome, resolveIntelliJHome, harnessGlobalHome, isImplicitNonWorkspaceCwd } from './paths.mjs';
 import { pkgRoot, readPkgVersion, getCorpusRoot } from './assets.mjs';
 import { readLock, writeLock, installationRoot, LOCK_NAME } from './lock.mjs';
+import { acquireFileLock, releaseFileLock } from './file-lock.mjs';
 import {
   loadRetired,
   applyRetired,
@@ -88,6 +89,37 @@ export { pkgRoot, readPkgVersion, getCorpusRoot };
 function log(flags, msg) {
   if (flags.json) return;
   console.log(ui.paint('muted', `  ${msg}`));
+}
+
+const INSTALL_LOCK_WAIT_MS = 120000;
+const INSTALL_LOCK_STALE_MS = 180000;
+
+function installLockFailure(error) {
+  if (error?.code !== 'E_USAGE') return error;
+  if (/unsafe/i.test(error.message)) return Object.assign(new Error('install lock is unsafe'), { code: 'E_TARGET', exit: 1 });
+  if (/busy|locked/i.test(error.message)) return Object.assign(new Error('install is locked by another operation'), { code: 'E_TARGET', exit: 1 });
+  return Object.assign(new Error(String(error.message).replace(/^plan-update:\s*/, 'install: ')), { code: error.code, exit: error.exit });
+}
+
+function acquireInstallLock(home) {
+  const lockDir = path.join(home, '.ae-install.lock');
+  if (!assertNoSymlinkAncestors(home, '.ae-install.lock') || !assertNoSymlinkAncestors(home, '.ae-install.lock.recovery')) {
+    throw Object.assign(new Error('install lock is unsafe'), { code: 'E_TARGET', exit: 1 });
+  }
+  try {
+    return acquireFileLock(lockDir, { waitMs: INSTALL_LOCK_WAIT_MS, staleMs: INSTALL_LOCK_STALE_MS });
+  } catch (error) {
+    throw installLockFailure(error);
+  }
+}
+
+function releaseInstallLocks(handles) {
+  let firstError;
+  for (const handle of [...handles].reverse()) {
+    try { releaseFileLock(handle, { waitMs: INSTALL_LOCK_WAIT_MS }); }
+    catch (error) { firstError ??= installLockFailure(error); }
+  }
+  if (firstError) throw firstError;
 }
 
 function spawnSyncHead(workspace) {
@@ -180,13 +212,9 @@ export async function cmdInstallOrUpgrade(command, argv) {
   const homeKey = home => process.platform === 'win32' ? installationRoot(home).toLowerCase() : installationRoot(home);
   const copilotSelected = flags.targets.has('vscode') || flags.targets.has('cli');
   const intellijHome = flags.targets.has('intellij') ? resolveIntelliJHome() : null;
-  const configuredProfiles = copilotSelected && command === 'upgrade' && !flags.configureVsCode ? configuredVSCodeSettingsPaths({ copilotHome }) : [];
-  const refreshVSCode = copilotSelected && (flags.configureVsCode || configuredProfiles.length > 0);
-  const vscodeOptions = flags.configureVsCode ? {} : { settingsPaths: configuredProfiles };
-  if (refreshVSCode) {
-    if (command === 'upgrade') preserveVSCodeHomes(flags, copilotHome, vscodeOptions.settingsPaths);
-    configureVSCodeSettings({ ...flags, dryRun: true }, () => {}, vscodeOptions);
-  }
+  let configuredProfiles = copilotSelected && command === 'upgrade' && !flags.configureVsCode ? configuredVSCodeSettingsPaths({ copilotHome }) : [];
+  let refreshVSCode = copilotSelected && (flags.configureVsCode || configuredProfiles.length > 0);
+  let vscodeOptions = flags.configureVsCode ? {} : { settingsPaths: configuredProfiles };
   // Validate every selected path before deduplicating physical home ownership.
   for (const target of flags.targets) {
     const home = target === 'intellij' ? intellijHome : copilotHome;
@@ -194,6 +222,44 @@ export async function cmdInstallOrUpgrade(command, argv) {
     const key = homeKey(home);
     if (!selectedHomes.has(key)) selectedHomes.set(key, { home, previous, targets: new Set() });
     selectedHomes.get(key).targets.add(target);
+  }
+  if (command === 'upgrade' && flags.requireExisting) {
+    for (const entry of selectedHomes.values()) {
+      if (!entry.previous || !Array.isArray(entry.previous.targets) || [...entry.targets].some(target => !entry.previous.targets.includes(target))) {
+        throw Object.assign(new Error('No existing Copilot lock. Run ae install or ae host setup.'), { code: 'E_USAGE', exit: 2 });
+      }
+    }
+  }
+  if (refreshVSCode && flags.dryRun) {
+    if (command === 'upgrade') preserveVSCodeHomes(flags, copilotHome, vscodeOptions.settingsPaths);
+    configureVSCodeSettings({ ...flags, dryRun: true }, () => {}, vscodeOptions);
+  }
+  const installLocks = [];
+  try {
+  if (!flags.dryRun) {
+    const homes = [...new Set([...selectedHomes.values()].map(entry => entry.home))].sort((left, right) => {
+      const a = homeKey(left), b = homeKey(right);
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+    for (const home of homes) {
+      fs.mkdirSync(home, { recursive: true });
+      installLocks.push(acquireInstallLock(home));
+    }
+    for (const entry of selectedHomes.values()) entry.previous = readLock(entry.home, { strict: true });
+    if (command === 'upgrade' && flags.requireExisting) {
+      for (const entry of selectedHomes.values()) {
+        if (!entry.previous || !Array.isArray(entry.previous.targets) || [...entry.targets].some(target => !entry.previous.targets.includes(target))) {
+          throw Object.assign(new Error('No existing Copilot lock. Run ae install or ae host setup.'), { code: 'E_USAGE', exit: 2 });
+        }
+      }
+    }
+    configuredProfiles = copilotSelected && command === 'upgrade' && !flags.configureVsCode ? configuredVSCodeSettingsPaths({ copilotHome }) : [];
+    refreshVSCode = copilotSelected && (flags.configureVsCode || configuredProfiles.length > 0);
+    vscodeOptions = flags.configureVsCode ? {} : { settingsPaths: configuredProfiles };
+    if (refreshVSCode) {
+      if (command === 'upgrade') preserveVSCodeHomes(flags, copilotHome, vscodeOptions.settingsPaths);
+      configureVSCodeSettings({ ...flags, dryRun: true }, () => {}, vscodeOptions);
+    }
   }
   for (const entry of selectedHomes.values()) {
     const oldTargets = entry.previous?.targets || [];
@@ -272,6 +338,12 @@ export async function cmdInstallOrUpgrade(command, argv) {
     if (intellijHome && homeKey(entry.home) === homeKey(intellijHome)) {
       for (const rel of allStats.intellij?.files || []) ownedFiles.add(rel);
       if (allStats.intellij?.files.some(rel => rel.startsWith('instructions/') && rel.endsWith('.instructions.md'))) ownedFiles.add('global-copilot-instructions.md');
+    }
+    if (command === 'upgrade' && flags.requireExisting) {
+      const current = readLock(entry.home, { strict: true });
+      if (!current || !Array.isArray(current.targets) || [...entry.targets].some(target => !current.targets.includes(target))) {
+        throw Object.assign(new Error('No existing Copilot lock. Run ae install or ae host setup.'), { code: 'E_USAGE', exit: 2 });
+      }
     }
     writeLock(entry.home, {
       lockVersion: 2,
@@ -368,6 +440,9 @@ export async function cmdInstallOrUpgrade(command, argv) {
   }
 
   return 0;
+  } finally {
+    releaseInstallLocks(installLocks);
+  }
 }
 
 export async function cmdDoctor(argv) {
@@ -2155,40 +2230,69 @@ export async function cmdGet(argv) {
 export async function cmdUninstall(argv) {
   const flags = parseFlags(argv);
   const copilotHome = resolveCopilotHome(flags.copilotHome);
-  const lock = readLock(copilotHome);
-  if (!lock?.files?.length) {
-    const code = 'E_NOT_INSTALLED';
-    const message = 'no lock file — nothing to uninstall';
-    const hint = 'ae install';
-    if (flags.json) {
-      // Fix-wave C2: error envelopes are emission sinks too.
-      console.error(redactedJson({ ok: false, error: { code, message, hint, exit: 1 } }));
-    } else {
-      for (const l of ui.errorBlock({ code, message, fix: hint, exit: 1 })) console.error(l);
+  const installLocks = [];
+  try {
+    const homePresent = fs.existsSync(copilotHome);
+    if (!flags.dryRun && !homePresent) {
+      const code = 'E_NOT_INSTALLED';
+      const message = 'no lock file — nothing to uninstall';
+      const hint = 'ae install';
+      if (flags.json) {
+        console.error(redactedJson({ ok: false, error: { code, message, hint, exit: 1 } }));
+      } else {
+        for (const l of ui.errorBlock({ code, message, fix: hint, exit: 1 })) console.error(l);
+      }
+      return 1;
     }
-    return 1;
-  }
-  let removed = 0;
-  for (const rel of lock.files) {
-    const dest = resolveContainedPath(copilotHome, rel);
-    if (!dest) {
-      log(flags, `skip unsafe lock path: ${rel}`);
-      continue;
+    if (!flags.dryRun && homePresent) installLocks.push(acquireInstallLock(copilotHome));
+    const lock = readLock(copilotHome, { strict: Boolean(flags.targetsExplicit) });
+    if (!lock?.files?.length) {
+      const code = 'E_NOT_INSTALLED';
+      const message = 'no lock file — nothing to uninstall';
+      const hint = 'ae install';
+      if (flags.json) {
+        // Fix-wave C2: error envelopes are emission sinks too.
+        console.error(redactedJson({ ok: false, error: { code, message, hint, exit: 1 } }));
+      } else {
+        for (const l of ui.errorBlock({ code, message, fix: hint, exit: 1 })) console.error(l);
+      }
+      return 1;
     }
-    if (!fs.existsSync(dest)) continue;
-    if (flags.dryRun) {
-      log(flags, `would remove ${rel}`);
+    if (flags.targetsExplicit && (!Array.isArray(lock.targets) || !lock.targets.length || lock.targets.some(item => !flags.targets.has(item)))) {
+      const code = 'E_TARGET';
+      const message = 'This legacy home is shared by multiple Copilot surfaces. Use ae uninstall only when removing all of them.';
+      const hint = 'ae uninstall';
+      if (flags.json) {
+        console.error(redactedJson({ ok: false, error: { code, message, hint, exit: 1 } }));
+      } else {
+        for (const l of ui.errorBlock({ code, message, fix: hint, exit: 1 })) console.error(l);
+      }
+      return 1;
+    }
+    let removed = 0;
+    for (const rel of lock.files) {
+      const dest = resolveContainedPath(copilotHome, rel);
+      if (!dest) {
+        log(flags, `skip unsafe lock path: ${rel}`);
+        continue;
+      }
+      if (!fs.existsSync(dest)) continue;
+      if (flags.dryRun) {
+        log(flags, `would remove ${rel}`);
+        removed++;
+        continue;
+      }
+      fs.rmSync(dest, { recursive: true, force: true });
       removed++;
-      continue;
     }
-    fs.rmSync(dest, { recursive: true, force: true });
-    removed++;
+    if (!flags.dryRun) {
+      fs.rmSync(path.join(copilotHome, LOCK_NAME), { force: true });
+    }
+    log(flags, `uninstall removed ${removed} paths`);
+    return 0;
+  } finally {
+    releaseInstallLocks(installLocks);
   }
-  if (!flags.dryRun) {
-    fs.rmSync(path.join(copilotHome, LOCK_NAME), { force: true });
-  }
-  log(flags, `uninstall removed ${removed} paths`);
-  return 0;
 }
 
 export async function cmdResolve(argv) {

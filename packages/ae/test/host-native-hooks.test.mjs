@@ -294,6 +294,64 @@ for (const host of ['claude-code', 'codex', 'cursor']) test(`${host} binds an ac
   assert.equal(fs.existsSync(path.join(f.configHome, 'skills/create-primitive/SKILL.md')), false);
 });
 
+test('native PostToolUse records a successful mutation with an invalid session identity', t => {
+  const f = fixture(t);
+  fs.mkdirSync(f.skillsHome);
+  const post = f.run('claude-code', 'post', {
+    cwd: f.workspace,
+    session_id: 'alpha',
+    conversation_id: 'beta',
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Write',
+    tool_input: { file_path: path.join(f.workspace, 'example.txt'), content: 'changed\n' },
+    tool_response: { success: true },
+  });
+  assert.equal(post.status, 0, post.stderr + post.stdout);
+  assert.doesNotMatch(post.stdout, /AE native hook refused/);
+  const sessionFile = sessionPath(f.workspace, { home: f.home });
+  assert.equal(fs.existsSync(sessionFile), true, post.stdout);
+  const session = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+  assert.equal(typeof session.lastEditAt, 'string');
+  assert.equal(session.lastEditSession, null);
+  const stop = JSON.parse(f.run('claude-code', 'stop', { cwd: f.workspace, session_id: 'native-stop' }).stdout);
+  assert.equal(stop.decision, 'block', JSON.stringify(stop));
+  assert.doesNotMatch(JSON.stringify(stop), /No successful governed mutation requires verification/);
+});
+
+test('native Stop retries do not loop on an invalid session identity', t => {
+  const f = fixture(t);
+  for (const host of ['claude-code', 'codex']) {
+    const first = JSON.parse(f.run(host, 'stop', { cwd: f.workspace, session_id: 'alpha', conversation_id: 'beta' }).stdout);
+    assert.equal(first.decision, 'block', JSON.stringify(first));
+    assert.match(first.reason || '', /host session identity is invalid/);
+    assert.doesNotMatch(first.reason || '', /AE native hook refused/);
+    const retry = JSON.parse(f.run(host, 'stop', { cwd: f.workspace, session_id: 'alpha', conversation_id: 'beta', stop_hook_active: true }).stdout);
+    assert.notEqual(retry.decision, 'block', JSON.stringify(retry));
+    assert.match(JSON.stringify(retry), /host session identity is invalid/);
+    assert.doesNotMatch(JSON.stringify(retry), /AE native hook refused/);
+  }
+});
+
+test('native hooks refuse conflicting and whitespace session identities', t => {
+  const f = fixture(t), skill = path.join(f.skillsHome, 'create-primitive/SKILL.md');
+  const source = '# Full procedure\nRead all lines and preserve the source binding.\n';
+  fs.mkdirSync(path.dirname(skill), { recursive: true }); fs.writeFileSync(skill, source);
+  const read = { cwd: f.workspace, tool_name: 'Read', tool_input: { file_path: path.join(f.workspace, 'example.txt') } };
+  for (const identity of [{ session_id: 'alpha', conversation_id: 'beta' }, { session_id: '   ' }]) {
+    const pre = f.run('claude-code', 'pre', { ...read, ...identity });
+    assert.equal(JSON.parse(pre.stdout).hookSpecificOutput?.permissionDecision, 'deny', pre.stderr + pre.stdout);
+    const post = f.run('claude-code', 'post', {
+      cwd: f.workspace, hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: skill },
+      tool_response: { content: source }, ...identity,
+    });
+    assert.equal(post.status, 0, post.stderr);
+    const sessionFile = sessionPath(f.workspace, { home: f.home });
+    const activation = fs.existsSync(sessionFile) ? JSON.parse(fs.readFileSync(sessionFile, 'utf8')).activatedSkills?.['create-primitive'] : undefined;
+    assert.equal(activation, undefined);
+    assert.notEqual(activation?.sessionId, 'beta');
+  }
+});
+
 test('Cursor stop is a bounded continuation hint, not a hard denial guarantee', t => {
   const f = fixture(t);
   const sp = sessionPath(f.workspace, { home: f.home });

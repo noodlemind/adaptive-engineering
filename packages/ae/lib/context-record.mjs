@@ -74,6 +74,43 @@ export function buildContextRecord({ workspace, flags = {}, query = '', facts })
   const represented = new Set(evidence.map(item => item.location));
   const omittedNewFile = neighborhood?.inputs?.some(input => input.state === 'new' && !represented.has(input.rel));
   if (!omittedNewFile && Buffer.byteLength(JSON.stringify(record)) <= MAX_RECORD_BYTES) return record;
+  const inventory = record.slice?.inventory;
+  const inventoryFailed = Array.isArray(record.coverage?.failures) && record.coverage.failures.includes('inventory');
+  if (!omittedNewFile && (inventory || inventoryFailed)) {
+    record.slice = structuredClone(record.slice);
+    const refresh = () => {
+      const shrunkFacts = { ...record.slice, trust: { state: facts.slice.trust.state, digest: facts.slice.trust.digest } };
+      record.contextId = digest(JSON.stringify({ ...identity, facts: shrunkFacts }));
+      record.accounting = accountContext({ boundary: 'orientation-output', components: [{ category: 'evidence', id: 'orientation-facts', content: record.slice }] });
+    };
+    if (inventory?.collected && inventory.editors) {
+      const cloned = record.slice.inventory;
+      while (Buffer.byteLength(JSON.stringify(record)) > MAX_RECORD_BYTES) {
+        const family = Object.values(cloned.editors).filter(item => Array.isArray(item.extensions) && item.extensions.length).sort((left, right) => right.extensions.length - left.extensions.length)[0];
+        if (!family) break;
+        family.extensions.pop();
+        family.omitted = family.extensionCount - family.extensions.length;
+      }
+      refresh();
+      if (Buffer.byteLength(JSON.stringify(record)) <= MAX_RECORD_BYTES) return record;
+      record.slice.inventory = { collected: true, editors: {}, omitted: true };
+      refresh();
+      if (Buffer.byteLength(JSON.stringify(record)) <= MAX_RECORD_BYTES) return record;
+    }
+    if (record.slice.inventory) delete record.slice.inventory;
+    refresh();
+    if (Buffer.byteLength(JSON.stringify(record)) <= MAX_RECORD_BYTES) return record;
+    if (inventoryFailed) {
+      const withoutFailure = { ...record, coverage: { ...record.coverage, failures: record.coverage.failures.filter(item => item !== 'inventory') } };
+      if (Buffer.byteLength(JSON.stringify(withoutFailure)) <= MAX_RECORD_BYTES) {
+        delete record.coverage.limitations;
+        if (Buffer.byteLength(JSON.stringify(record)) <= MAX_RECORD_BYTES) return record;
+        delete record.coverage.unavailable;
+        delete record.coverage.scanOmissions;
+        if (Buffer.byteLength(JSON.stringify(record)) <= MAX_RECORD_BYTES) return record;
+      }
+    }
+  }
   const { state, trusted, cause, digest: currentDigest, approvedDigest, inherited, inheritedFrom, binding, statusCommand, recovery } = facts.slice.trust;
   const barrier = {
     schema: record.schema, contextId: record.contextId, worktree: record.worktree,
@@ -84,7 +121,7 @@ export function buildContextRecord({ workspace, flags = {}, query = '', facts })
     trust: { state, trusted, cause, digest: currentDigest, approvedDigest, inherited, inheritedFrom, binding, statusCommand,
       recovery: recovery ? { owner: recovery.owner, kind: recovery.kind } : null },
     checkReadiness: facts.slice.checkReadiness ? { status: facts.slice.checkReadiness.status, ready: facts.slice.checkReadiness.ready, source: facts.slice.checkReadiness.source, sourceDigest: facts.slice.checkReadiness.sourceDigest, message: facts.slice.checkReadiness.message, inspectionCommand: facts.slice.checkReadiness.inspectionCommand, remediation: facts.slice.checkReadiness.remediation } : null,
-    coverage: { sourceState: record.coverage.sourceState, validationReason: record.coverage.validationReason, semanticCompleteness: 'unverified', maxBytes: MAX_RECORD_BYTES, renderBarrier: true, evidenceOmitted: paths.length },
+    coverage: { sourceState: record.coverage.sourceState, validationReason: record.coverage.validationReason, semanticCompleteness: 'unverified', maxBytes: MAX_RECORD_BYTES, renderBarrier: true, evidenceOmitted: paths.length, ...(Array.isArray(record.coverage.failures) && record.coverage.failures.length ? { failures: record.coverage.failures } : {}) },
     expansion: { command: 'ae orient --read --context-version 2', reason: 'Read the source plan or task contract, then request a smaller explicit file batch. This response contains no partial editing context.' },
   };
   barrier.accounting = accountContext({ boundary: 'orientation-output', components: [{ category: 'evidence', id: 'orientation-barrier', content: barrier }] });

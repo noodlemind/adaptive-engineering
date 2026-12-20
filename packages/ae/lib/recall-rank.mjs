@@ -177,12 +177,12 @@ export function rankRecall(query, { copilotHome, workspace, limit = 3, collectio
   }));
 }
 
-export function findMatchingPlans(workspace, query, limit = 3) {
+export function findMatchingPlans(workspace, query, limit = 3, { home } = {}) {
   const queryTokens = new Set(tokenize(query));
   const results = [];
   const seen = new Set();
 
-  for (const { dir, label } of planReadDirs(workspace)) {
+  for (const { dir, label } of planReadDirs(workspace, { home })) {
     for (const f of fs.readdirSync(dir)) {
       if (!/\.(?:md|hplan)$/.test(f) || seen.has(f)) continue;
       const full = path.join(dir, f);

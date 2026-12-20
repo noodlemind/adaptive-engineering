@@ -23,6 +23,41 @@ import { withGitIdentityCache } from './git-observation-cache.mjs';
 import { capabilityContext, adaptationContext } from './adaptive-context.mjs';
 import { planWorkflow } from './plan-decisions.mjs';
 import { repoKbDelta } from './repo-kb.mjs';
+import { runInventory } from './inventory.mjs';
+
+const INVENTORY_LIST_CAP = 32;
+const INVENTORY_SLICE_BYTES = 6144;
+
+function compactExtension(extension) {
+  const row = { id: extension.id, version: extension.version };
+  if (extension.enabled === false) row.enabled = false;
+  return row;
+}
+
+function compactInventory(home) {
+  const empty = { collected: false, editors: {} };
+  const shown = runInventory({ verb: 'show', home });
+  if (shown.status !== 'ok') throw new Error(shown.reason || 'Inventory cache is unreadable');
+  if (!shown.collected || !shown.inventory) return empty;
+  const editors = {};
+  for (const [family, record] of Object.entries(shown.inventory.editors)) {
+    const listed = record.extensions.slice(0, INVENTORY_LIST_CAP).map(compactExtension);
+    editors[family] = {
+      status: record.status,
+      extensionCount: record.extensions.length,
+      extensions: listed,
+      ...(record.extensions.length > listed.length ? { omitted: record.extensions.length - listed.length } : {}),
+    };
+  }
+  const slice = { collected: true, editors };
+  while (Buffer.byteLength(JSON.stringify(slice)) > INVENTORY_SLICE_BYTES) {
+    const family = Object.values(editors).filter(record => record.extensions.length).sort((left, right) => right.extensions.length - left.extensions.length)[0];
+    if (!family) break;
+    family.extensions.pop();
+    family.omitted = family.extensionCount - family.extensions.length;
+  }
+  return slice;
+}
 
 function indexPlane(plane) {
   if (!plane?.indexed) return 'missing';
@@ -43,8 +78,8 @@ function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', 
   const advisory = (name, fallback, read) => {
     try { return read(); } catch { failures.push(name); return fallback; }
   };
-  const matches = advisory('plans', [], () => findMatchingPlans(workspace, q, flags.limit || 3));
-  const active = advisory('active-plan', null, () => flags.plan ? loadPlan(workspace, flags.plan) : pickActivePlan(workspace, session, matches, listPlanRels(workspace)));
+  const matches = advisory('plans', [], () => findMatchingPlans(workspace, q, flags.limit || 3, { home }));
+  const active = advisory('active-plan', null, () => flags.plan ? loadPlan(workspace, flags.plan, { home }) : pickActivePlan(workspace, session, matches, listPlanRels(workspace, { home }), { home }));
   const supplied = Array.isArray(files) ? files : flags.files;
   const priorFiles = flags.contextVersion === 2 ? session.lastContextFiles || session.files : session.files;
   const namedFiles = supplied?.length ? supplied : active ? parseImpactedFiles(active) : priorFiles || [];
@@ -100,13 +135,17 @@ function readOrientationFacts({ workspace, copilotHome, flags = {}, query = '', 
     planGoal: active ? extractGoalFromPlan(active) : null,
     trust,
     checkReadiness,
-    reviewCoverage: reviewCoverageFacts({ workspace, plan: active, copilotHome }),
+    reviewCoverage: reviewCoverageFacts({ workspace, plan: active, copilotHome, home }),
     learnings, skills: procedure && !skills.some(skill => skill.id === procedure.id) ? [...skills, procedure] : skills, procedure: procedureFact, instructions, contacts,
     index: { knowledge: indexPlane(status?.knowledge), structural: indexPlane(status?.structural) },
     gateStatus: gate.pass ? 'pass' : 'blocked',
     activePlan: active ? { path: active.path, status: active.status, plan_lock: active.plan_lock } : null,
     workflow: planWorkflow(active, { workspace, evaluatedAction: 'start', missing: gate.checks?.filter(check => !check.pass).map(check => check.message) || (gate.pass ? [] : [gate.blockedReason || 'Implement gate unavailable']) }),
     layout: advisory('layout', emptyLayout(), () => detectWorkspace(workspace, { home })),
+    ...(flags.contextVersion === 2 ? (() => {
+      try { return { inventory: compactInventory(home) }; }
+      catch { failures.push('inventory'); return {}; }
+    })() : {}),
   };
   if (flags.questionKind) slice.impactContext = buildChangeImpactContext({ workspace, copilotHome, home, query: q, files: flags.files || [], questionKind: flags.questionKind, graphPreparation });
   return { slice, repoDelta, active, session, namedFiles, matches, gate, status, routingLines, failures, sourceSnapshot, query: q, procedure, obligation };

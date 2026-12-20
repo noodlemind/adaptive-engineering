@@ -55,6 +55,7 @@ test('clean installed package expands current context and rejects stale source r
   assert.ok(fs.existsSync(path.join(copilotHome, 'skills/references/context-budget.md')));
   const binding = ok('orient', '--read');
   assert.equal(Object.keys(binding).length, 20);
+  assert.equal('inventory' in binding, false);
   assert.equal(binding.workflow.mutationAuthority, 'none');
   assert.equal(binding.checkReadiness.status, 'missing');
   assert.equal(binding.checkReadiness.ready, false);
@@ -73,6 +74,7 @@ test('clean installed package expands current context and rejects stale source r
   ok('index', '--structural');
   const context = ok('orient', '--read', '--context-version', '2', '--query', 'repair item', '--file', 'a.mjs');
   assert.equal(context.schema, 'harness.context.v2');
+  assert.deepEqual(context.slice.inventory, { collected: false, editors: {} });
   assert.equal(context.coverage.sourceState, 'validated');
   const first = ok('search', 'item', '--source', 'code', '--match', 'literal', '--limit', '1', '--context-version', '2');
   assert.ok(first.nextCursor);

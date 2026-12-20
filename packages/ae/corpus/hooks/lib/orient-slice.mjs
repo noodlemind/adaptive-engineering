@@ -9,7 +9,11 @@ export function unwrapOrientSlice(parsed, empty) {
     task: parsed.task, evidence: parsed.evidence, coverage: parsed.coverage, expansion: parsed.expansion,
   } : null;
   if (!value || typeof value !== 'object' || !REQUIRED.every(key => Object.hasOwn(value, key))) {
-    return contextEvidence ? { ...empty, ...(parsed.workflow ? { workflow: parsed.workflow } : {}), contextEvidence } : empty;
+    const fallback = contextEvidence ? { ...empty, ...(parsed.workflow ? { workflow: parsed.workflow } : {}), contextEvidence } : { ...empty };
+    delete fallback.inventory;
+    return fallback;
   }
-  return { ...empty, ...value, ...(contextEvidence ? { contextEvidence } : {}) };
+  const unwrapped = { ...empty, ...value, ...(contextEvidence ? { contextEvidence } : {}) };
+  if (!Object.hasOwn(value, 'inventory')) delete unwrapped.inventory;
+  return unwrapped;
 }

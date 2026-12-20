@@ -101,9 +101,9 @@ function installedSource(resource) {
   return { origin: 'installed', path: resource.path, resourceId: resource.key, name: resource.id, format: resource.format, state: bytes === null ? 'unreadable' : 'regular', sha256: bytes === null ? null : createHash('sha256').update(bytes).digest('hex') };
 }
 
-function projectPlanLocation(workspace, file, { plan } = {}) {
+function projectPlanLocation(workspace, file, { plan, home } = {}) {
   if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.(?:md|hplan)$/.test(file) || /[\0\r\n]/.test(file)) return null;
-  const home = plan ? planHome(workspace, plan) : harnessGlobalHome();
+  home = plan ? planHome(workspace, plan, home) : (home || harnessGlobalHome());
   const raw = path.resolve(file);
   let full;
   try {
@@ -146,14 +146,14 @@ function currentSource(workspace, ref, options = {}) {
   return source(ref.origin === 'corpus' ? getCorpusRoot() : workspace, ref.path, ref.origin);
 }
 
-function selectedSource(workspace, file, kind, plan, requireSafeAncestors = false) {
+function selectedSource(workspace, file, kind, plan, requireSafeAncestors = false, home) {
   const full = path.resolve(workspace, file), rel = path.relative(workspace, full).replace(/\\/g, '/');
   if (rel && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel)) {
     if (requireSafeAncestors && !assertNoSymlinkAncestors(workspace, rel)) throw new Error('Selected document path has unsafe symlink ancestors');
     return source(workspace, rel, 'product');
   }
   if (kind === 'document') {
-    const location = projectPlanLocation(workspace, full, { plan });
+    const location = projectPlanLocation(workspace, full, { plan, home });
     if (location) {
       const ref = { ...source(location.root, location.rel, location.origin || 'project-plan'), path: full.replace(/\\/g, '/') };
       if (ref.sha256) return ref;
@@ -162,13 +162,13 @@ function selectedSource(workspace, file, kind, plan, requireSafeAncestors = fals
   throw new Error('Review files must be inside the workspace or readable plans in the current project store for document reviews');
 }
 
-export function selectedDocumentSources(workspace, files) {
+export function selectedDocumentSources(workspace, files, { home } = {}) {
   if (!Array.isArray(files) || !files.length) throw new Error('Selected document review requires a nonempty file list');
   const refs = new Map();
   for (const file of files) {
     if (typeof file !== 'string' || !file || /[\0\r\n]/.test(file) || (path.win32.isAbsolute(file) && !path.isAbsolute(file))) throw new Error(`Invalid selected document path: ${file}`);
     let ref;
-    try { ref = selectedSource(workspace, file.replace(/\\/g, '/'), 'document', undefined, true); }
+    try { ref = selectedSource(workspace, file.replace(/\\/g, '/'), 'document', undefined, true, home); }
     catch (error) { throw new Error(`Selected document ${file}: ${error.message}`); }
     if (ref.state !== 'regular' || !ref.sha256) throw new Error(`Selected document ${file} is ${ref.state}; require a readable regular source within the source hash limit`);
     refs.set(`${ref.origin}:${ref.path}`, ref);
@@ -176,10 +176,10 @@ export function selectedDocumentSources(workspace, files) {
   return [...refs.values()].sort((a, b) => compareText(a.origin, b.origin) || compareText(a.path, b.path));
 }
 
-export function refreshDocumentSources(workspace, refs) {
+export function refreshDocumentSources(workspace, refs, options = {}) {
   return refs.map(ref => ref.origin === 'product' && !assertNoSymlinkAncestors(workspace, ref.path)
     ? { ...ref, state: 'unreadable', sha256: null }
-    : currentSource(workspace, ref));
+    : currentSource(workspace, ref, options));
 }
 
 export function discoverReviewChecks(workspace, files) {
@@ -212,8 +212,9 @@ export function discoverReviewChecks(workspace, files) {
 export function reviewPreparation({ workspace, scope, plan, kind, reviewers, files, maxBytes = 16384, home, copilotHome }) {
   const corpus = getCorpusRoot();
   const selectedDocument = scope.mode === 'selected-document-v1';
+  const resolvedHome = plan ? planHome(workspace, plan, home) : home;
   const selectedRefs = new Map(selectedDocument ? scope.files.map(ref => [ref.path, ref]) : (files?.length ? files : scope.changedFiles).map(file => {
-    const ref = selectedSource(workspace, file, kind, plan);
+    const ref = selectedSource(workspace, file, kind, plan, false, resolvedHome);
     return [ref.path, ref];
   }));
   const selected = [...selectedRefs.keys()].sort(compareText);
@@ -226,7 +227,7 @@ export function reviewPreparation({ workspace, scope, plan, kind, reviewers, fil
   const perspectives = kind === 'document' ? DOCUMENT_REVIEWERS : [...new Set([...selectedReviewers, ...reviewers, ...declaredRequired.filter(id => id !== 'code-review')])];
   const reserved = kind === 'document' ? perspectives : [...new Set([...CODE_REVIEWERS, ...LANGUAGE_REVIEWERS.map(([id]) => id), ...perspectives])];
   const collisions = discovery.checks.filter(c => c.matched && reserved.includes(c.name)).map(c => `Review check name collides with a required perspective: ${c.name}`);
-  const catalogOptions = { workspace, home: plan ? planHome(workspace, plan) : home, copilotHome };
+  const catalogOptions = { workspace, home: resolvedHome, copilotHome };
   const catalog = kind === 'code' ? discoverCapabilities({ ...catalogOptions, limit: 1 }) : null;
   const adaptive = Boolean(catalog?.configured);
   const providers = [], acquisitionPrerequisites = [];
@@ -241,14 +242,14 @@ export function reviewPreparation({ workspace, scope, plan, kind, reviewers, fil
         acquisitionPrerequisites.push({ perspective, kind: 'agent', workflow: 'create-primitive', state: resource ? 'activation-unavailable' : 'missing-provider', action: 'Acquire or activate an independently invocable specialist, then prepare a new packet' });
         continue;
       }
-      providers.push({ perspective, name: resource.id, resourceId: resource.key, path: resource.path, format: resource.format, digest: resource.digest, activation: resource.activation, nativeQualification: resource.nativeQualification });
+      providers.push({ perspective, name: resource.id, resourceId: resource.key, path: resource.path, format: resource.format, digest: resource.digest, ...(resource.sourceDigest ? { sourceDigest: resource.sourceDigest } : {}), activation: resource.activation, nativeQualification: resource.nativeQualification });
       const ref = installedSource(resource);
       if (!sources.some(value => value.resourceId === ref.resourceId)) sources.push(ref);
     }
   } else if (kind === 'code') sources.push(...perspectives.map(id => source(corpus, `agents/${id}.agent.md`, 'corpus')));
   if (!adaptive) sources.push(source(corpus, DOCUMENT_REVIEW_DEFINITIONS[1], 'corpus'));
   const failures = [...discovery.failures, ...collisions, ...sources.filter(s => !s.sha256).map(s => `Review definition unavailable: ${s.path}`), ...acquisitionPrerequisites.map(value => `Independent review provider unavailable for ${value.perspective}; follow create-primitive` )];
-  const impact = kind === 'code' ? reviewImpact({ workspace, home: plan ? planHome(workspace, plan) : home, files: covered }) : null;
+  const impact = kind === 'code' ? reviewImpact({ workspace, home: resolvedHome, files: covered }) : null;
   const refs = selectedDocument ? scope.files : covered.map(file => selectedRefs.get(file) || source(workspace, file, 'product'));
   const diff = selectedDocument ? null : readProductDiff(workspace, { base: scope.base || 'HEAD', planPath: plan?.path });
   const branchResult = spawnGitSync(['branch', '--show-current'], { cwd: workspace, encoding: 'utf8', timeout: 4000, env: gitMetadataEnvironment() });
@@ -257,7 +258,7 @@ export function reviewPreparation({ workspace, scope, plan, kind, reviewers, fil
   let bytes = 0;
   for (const ref of refs) {
     if (!selected.includes(ref.path)) { omitted.push({ ...ref, reason: 'not selected for excerpts; remains in the review scope' }); continue; }
-    const text = readReviewFile(workspace, ref, { maxBytes: 1024 * 1024, plan });
+    const text = readReviewFile(workspace, ref, { maxBytes: 1024 * 1024, plan, home: catalogOptions.home });
     const remaining = budget - bytes;
     if (text === null || remaining < 256) { omitted.push({ ...ref, reason: text === null ? 'deleted, unsafe, binary or over read limit' : 'packet byte budget' }); continue; }
     const excerpt = Buffer.from(text).subarray(0, Math.min(remaining, 4096)).toString('utf8');
@@ -267,25 +268,289 @@ export function reviewPreparation({ workspace, scope, plan, kind, reviewers, fil
   return { declaredRequired, required, ...(adaptive ? { adaptive: { schema: 1, policyRevision: catalog.policyRevision, independentReview: true } } : {}), preparation: { kind, ...(adaptive ? { catalog: { policyRevision: catalog.policyRevision }, providers, acquisitionPrerequisites, findingsSchema: 'review-findings-v1' } : {}), ...(impact ? { impact } : {}), branch: branchResult.status === 0 ? branchResult.stdout.trim() : null, checks: discovery.checks, sources, refs, files: included, omitted, diff: diff === null ? null : Buffer.from(diff).subarray(0, budget).toString('utf8'), diffTruncated: selectedDocument ? false : diff === null || Buffer.byteLength(diff) > budget, coverage: { totalFiles: covered.length, includedFiles: included.length, omittedFiles: omitted.length, byteBudget: budget, excerptBytes: bytes }, failures, provenance: 'Host invocation identity unknown; declarations and same-context perspectives are not independent evidence' } };
 }
 
-export function preparationIsCurrent(workspace, preparation, options = {}) {
+export function unavailableReviewDefinition(packet) {
+  const sources = packet?.preparation?.sources;
+  if (!Array.isArray(sources)) return null;
+  const missing = sources.find(source => source && typeof source.path === 'string' && (source.state === 'missing' || source.sha256 == null));
+  return missing ? `Review definition unavailable: ${missing.path}` : null;
+}
+
+function expectedCorpusDefinitions(packet) {
+  if (packet?.kind === 'document') return [...DOCUMENT_REVIEW_DEFINITIONS];
+  if (packet?.preparation?.catalog) return [];
+  const matched = new Set((packet?.preparation?.checks || []).filter(check => check?.matched && typeof check.name === 'string').map(check => check.name));
+  const agents = [...new Set((packet?.required || []).filter(id => typeof id === 'string' && id !== 'code-review' && !matched.has(id)))].map(id => `agents/${id}.agent.md`);
+  return [...agents, DOCUMENT_REVIEW_DEFINITIONS[1]];
+}
+
+function preparationSourceShape(source) {
+  return Boolean(source && typeof source.path === 'string' && source.path.length > 0 && ['corpus', 'installed'].includes(source.origin) && (
+    (source.state === 'regular' && typeof source.sha256 === 'string' && /^[a-f0-9]{64}$/.test(source.sha256))
+    || (source.state === 'missing' && source.sha256 === null)
+  ));
+}
+
+function preparationCheckPath(origin, rel) {
+  if (typeof rel !== 'string' || !rel || /[\\\0\r\n]/.test(rel) || path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)) return false;
+  if (rel.split('/').includes('..') || path.posix.normalize(rel) !== rel) return false;
+  if (origin === 'corpus') return /^skills\/code-review\/references\/checks\/[^/]+\.md$/.test(rel);
+  if (origin === 'product') return /^\.github\/checks\/[^/]+\.md$/.test(rel);
+  return false;
+}
+
+function preparationCheckRefShape(ref) {
+  return Boolean(ref && typeof ref === 'object' && !Array.isArray(ref) && preparationCheckPath(ref.origin, ref.path) && (
+    (ref.state === 'regular' && typeof ref.sha256 === 'string' && /^[a-f0-9]{64}$/.test(ref.sha256))
+    || ((ref.state === 'missing' || ref.state === 'unreadable') && ref.sha256 === null)
+  ));
+}
+
+function preparationCheckShape(check) {
+  if (!check || typeof check !== 'object' || Array.isArray(check) || !preparationCheckRefShape(check.ref)) return false;
+  if (check.invalid === true) return check.name === null && check.matched === false;
+  return typeof check.name === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(check.name) && typeof check.matched === 'boolean' && check.ref.state === 'regular';
+}
+
+export function preparationMatchesPacket(packet) {
+  const preparation = packet?.preparation;
+  if (!packet || typeof packet !== 'object' || Array.isArray(packet)) return false;
+  if (!preparation || typeof preparation !== 'object' || Array.isArray(preparation)) return false;
+  if (preparation.kind !== packet.kind || (packet.kind !== 'code' && packet.kind !== 'document')) return false;
+  if (packet.kind !== 'code' && (packet.adaptive || preparation.catalog)) return false;
+  if (!Array.isArray(packet.required) || !Array.isArray(preparation.sources) || !Array.isArray(preparation.refs) || !Array.isArray(preparation.checks)) return false;
+  const scoped = packet.scope?.mode === 'selected-document-v1' ? packet.scope.files : packet.scope?.changedFiles;
+  if (!Array.isArray(scoped)) return false;
+  if (scoped.some(value => {
+    const file = typeof value === 'string' ? value : value?.path;
+    return typeof file !== 'string' || !preparation.refs.some(ref => ref?.path === file && (packet.kind !== 'code' || packet.scope?.mode === 'selected-document-v1' || ref.origin === 'product'));
+  })) return false;
+  const capturedDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const capturedRegular = ref => ref.state === 'regular' && capturedDigest(ref.sha256);
+  const capturedMissing = ref => ref.state === 'missing' && ref.sha256 === null;
+  if (packet.kind === 'code' && packet.scope?.mode !== 'selected-document-v1') {
+    const scopedPaths = new Set(scoped.map(value => typeof value === 'string' ? value : value?.path).filter(file => typeof file === 'string' && file));
+    const seen = new Set();
+    const canonicalProductPath = value => typeof value === 'string' && value.length > 0 && !/[\\\0\r\n]/.test(value)
+      && !path.posix.isAbsolute(value) && !path.win32.isAbsolute(value) && value !== '.'
+      && !value.split('/').includes('..') && path.posix.normalize(value) === value
+      && !value.split('/').some(part => part.toLowerCase() === '.git' || part.toLowerCase() === '.harness');
+    if (preparation.refs.some(ref => {
+      if (!ref || ref.origin !== 'product' || !canonicalProductPath(ref.path) || seen.has(ref.path)) return true;
+      seen.add(ref.path);
+      if (scopedPaths.has(ref.path)) return !capturedRegular(ref) && !capturedMissing(ref);
+      return !capturedRegular(ref);
+    })) return false;
+  }
+  if (packet.kind === 'document' && packet.scope?.mode !== 'selected-document-v1') {
+    if (preparation.refs.some(ref => !ref || typeof ref.path !== 'string' || !ref.path
+      || !['product', 'project-plan'].includes(ref.origin)
+      || (!capturedRegular(ref) && !(ref.origin === 'product' && capturedMissing(ref))))) return false;
+  }
+  if (preparation.sources.some(source => !preparationSourceShape(source))) return false;
+  const seenChecks = new Set();
+  if (preparation.checks.some(check => {
+    if (!preparationCheckShape(check)) return true;
+    const key = `${check.ref.origin}:${check.ref.path}`;
+    if (seenChecks.has(key)) return true;
+    seenChecks.add(key);
+    return false;
+  })) return false;
+  if (expectedCorpusDefinitions(packet).some(expected => !preparation.sources.some(source => source?.origin === 'corpus' && source.path === expected))) return false;
+  if (Boolean(packet.adaptive) !== Boolean(preparation.catalog)) return false;
   if (preparation.catalog) {
-    const catalogOptions = { ...options, workspace, home: options.plan ? planHome(workspace, options.plan) : options.home };
-    const catalog = discoverCapabilities({ ...catalogOptions, limit: 1 });
-    if (!catalog.configured || catalog.policyRevision !== preparation.catalog.policyRevision) return false;
-    for (const provider of preparation.providers) {
-      const resource = resolveCapability({ ...catalogOptions, kind: 'agent', id: provider.perspective })
-        || (preparation.checks.some(check => check.matched && check.name === provider.perspective) ? resolveCapability({ ...catalogOptions, kind: 'agent', id: 'code-simplicity-reviewer' }) : null);
-      if (!resource || resource.invocable === false || resource.key !== provider.resourceId || resource.path !== provider.path || resource.digest !== provider.digest || resource.format !== provider.format) return false;
+    if (!packet.adaptive || packet.adaptive.independentReview !== true || packet.adaptive.policyRevision !== preparation.catalog.policyRevision) return false;
+    if (!Array.isArray(preparation.providers)) return false;
+    if (preparation.providers.some(provider => !provider || typeof provider !== 'object' || Array.isArray(provider) || !preparation.sources.some(source => source?.resourceId === provider.resourceId))) return false;
+  } else if (!preparation.sources.length) return false;
+  if (preparation.impact !== undefined && preparation.impact !== null && !impactShapeValid(preparation.impact)) return false;
+  return true;
+}
+
+function impactShapeValid(impact) {
+  if (!impact || typeof impact !== 'object' || Array.isArray(impact)) return false;
+  if (impact.seeds !== undefined && !Array.isArray(impact.seeds)) return false;
+  for (const seed of impact.seeds || []) {
+    if (!seed || typeof seed !== 'object' || Array.isArray(seed)) return false;
+    if (seed.dependents !== undefined && !Array.isArray(seed.dependents)) return false;
+    for (const dependent of seed.dependents || []) {
+      if (!dependent || typeof dependent !== 'object' || Array.isArray(dependent) || typeof dependent.file !== 'string' || !dependent.file || typeof dependent.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(dependent.sha256)) return false;
     }
   }
-  if (preparation.kind !== 'document' && preparation.refs.some(ref => ref.origin === 'project-plan')) return false;
-  if (preparation.impact && !impactDependents(preparation.impact).every(row => source(workspace, row.file, 'product').sha256 === row.sha256)) return false;
-  if (preparation.kind === 'code') {
-    const discovery = discoverReviewChecks(workspace, preparation.refs.map(ref => ref.path));
-    if (stableJson(discovery.checks) !== stableJson(preparation.checks)) return false;
-  }
-  return [...preparation.sources, ...preparation.checks.map(c => c.ref), ...preparation.refs].every(ref => {
-    const current = currentSource(workspace, ref, options);
-    return current.hashPolicy === ref.hashPolicy && current.sha256 === ref.sha256 && (ref.sha256 !== null || (ref.state === 'missing' && current.state === 'missing'));
+  return true;
+}
+
+function preparationCodeRefsCanonical(workspace, packet, { allowMissing = false } = {}) {
+  if (packet?.kind !== 'code' && packet?.preparation?.kind !== 'code') return true;
+  const refs = packet?.preparation?.refs;
+  if (!Array.isArray(refs)) return false;
+  return !refs.some(ref => {
+    if (ref?.origin !== 'product' || typeof ref.path !== 'string') return true;
+    if (!assertNoSymlinkAncestors(workspace, ref.path)) return true;
+    if (ref.state !== 'regular') return false;
+    const full = path.join(workspace, ref.path);
+    const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+    if (!stat) {
+      const missingAllowed = typeof allowMissing === 'function' ? allowMissing(ref) : allowMissing;
+      if (!missingAllowed) return true;
+      const relative = ref.path.replace(/\\/g, '/');
+      return !relative || path.posix.isAbsolute(relative) || path.win32.isAbsolute(ref.path) || relative.split('/').includes('..') || path.posix.normalize(relative) !== relative;
+    }
+    if (stat.isSymbolicLink()) return true;
+    try {
+      const relative = path.relative(canonicalPath(workspace), canonicalPath(full)).split(path.sep).join('/');
+      return relative !== ref.path;
+    } catch { return true; }
   });
+}
+
+export function preparationRefsCurrent(workspace, packet, options = {}) {
+  const refs = packet?.preparation?.refs;
+  if (!Array.isArray(refs)) return false;
+  const rehash = Array.isArray(options.rehashPaths) ? new Set(options.rehashPaths) : null;
+  if (!preparationCodeRefsCanonical(workspace, packet, { allowMissing: options.rehash === false ? true : rehash ? ref => !rehash.has(ref.path) : false })) return false;
+  if (options.rehash === false) return true;
+  const home = options.plan ? planHome(workspace, options.plan, options.home) : options.home;
+  const resolved = { ...options, workspace, home };
+  try {
+    return refs.every(ref => {
+      if (!ref || typeof ref.path !== 'string' || !ref.path) return false;
+      if (rehash && !rehash.has(ref.path)) return true;
+      const current = currentSource(workspace, ref, resolved);
+      return current.hashPolicy === ref.hashPolicy && current.sha256 === ref.sha256 && current.state === ref.state
+        && (ref.sha256 !== null || (ref.state === 'missing' && current.state === 'missing'));
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function preparationIsCurrent(workspace, preparation, options = {}) {
+  if (!preparation || typeof preparation !== 'object' || Array.isArray(preparation)) return false;
+  if (preparation.kind !== 'code' && preparation.kind !== 'document') return false;
+  if (!Array.isArray(preparation.sources) || !Array.isArray(preparation.refs) || !Array.isArray(preparation.checks)) return false;
+  if (preparation.sources.some(source => !source || typeof source.path !== 'string' || !source.path) || preparation.refs.some(ref => !ref || typeof ref.path !== 'string' || !ref.path) || preparation.checks.some(check => !preparationCheckShape(check))) return false;
+  const home = options.plan ? planHome(workspace, options.plan, options.home) : options.home;
+  const resolved = { ...options, workspace, home };
+  try {
+    if (preparation.catalog) {
+      if (!Array.isArray(preparation.providers)) return false;
+      const catalog = discoverCapabilities({ ...resolved, limit: 1 });
+      if (!catalog.configured || catalog.policyRevision !== preparation.catalog.policyRevision) return false;
+      for (const provider of preparation.providers) {
+        if (!provider || typeof provider !== 'object' || Array.isArray(provider)) return false;
+        const resource = resolveCapability({ ...resolved, kind: 'agent', id: provider.perspective })
+          || (preparation.checks.some(check => check.matched && check.name === provider.perspective) ? resolveCapability({ ...resolved, kind: 'agent', id: 'code-simplicity-reviewer' }) : null);
+        if (!resource || resource.invocable === false || resource.key !== provider.resourceId || resource.path !== provider.path || resource.digest !== provider.digest || resource.format !== provider.format) return false;
+      }
+    }
+    if (preparation.kind !== 'document' && preparation.refs.some(ref => ref.origin === 'project-plan')) return false;
+    if (preparation.impact !== undefined && preparation.impact !== null) {
+      if (!impactShapeValid(preparation.impact)) return false;
+      if (!impactDependents(preparation.impact).every(row => source(workspace, row.file, 'product').sha256 === row.sha256)) return false;
+    }
+    if (preparation.kind === 'code') {
+      const discovery = discoverReviewChecks(workspace, preparation.refs.map(ref => ref.path));
+      if (stableJson(discovery.checks) !== stableJson(preparation.checks)) return false;
+      if (preparation.refs.some(ref => {
+        if (ref?.origin !== 'product' || typeof ref.path !== 'string') return true;
+        if (!assertNoSymlinkAncestors(workspace, ref.path)) return true;
+        if (ref.state !== 'regular') return false;
+        try {
+          const relative = path.relative(canonicalPath(workspace), canonicalPath(path.join(workspace, ref.path))).split(path.sep).join('/');
+          return relative !== ref.path;
+        } catch { return true; }
+      })) return false;
+    }
+    return [...preparation.sources, ...preparation.checks.map(c => c.ref), ...preparation.refs].every(ref => {
+      const current = currentSource(workspace, ref, resolved);
+      return current.hashPolicy === ref.hashPolicy && current.sha256 === ref.sha256 && current.state === ref.state && (ref.sha256 !== null || (ref.state === 'missing' && current.state === 'missing'));
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function packetCoversMandatoryReviewers(workspace, plan, packet, { live = true } = {}) {
+  if (!packet || !Array.isArray(packet.required) || (packet.kind !== 'code' && packet.kind !== 'document')) return false;
+  if (packet.kind === 'document' && packet.scope?.files !== undefined && !Array.isArray(packet.scope.files)) return false;
+  const covered = packet.kind === 'document'
+    ? (packet.scope?.files || []).map(ref => typeof ref === 'string' ? ref : ref?.path).filter(file => typeof file === 'string' && file)
+    : Array.isArray(packet.preparation?.refs)
+      ? packet.preparation.refs.map(ref => ref?.path).filter(file => typeof file === 'string' && file)
+      : null;
+  if (!Array.isArray(covered) || (packet.kind === 'code' && !covered.length && (packet.scope?.changedFiles || []).length)) return false;
+  const selectedReviewers = packet.kind === 'document' ? DOCUMENT_REVIEWERS : reviewBudget(covered);
+  const declaredRequired = [...new Set(plan?.fm.reviews?.required || [])].filter(id => id !== 'code-review');
+  let matched = [];
+  if (packet.kind === 'code') {
+    if (live) {
+      const discovery = discoverReviewChecks(workspace, covered);
+      if (discovery.failures.some(failure => failure === 'corpus checks unreadable' || failure === 'product checks unreadable' || failure === 'corpus check directory is unsafe' || failure === 'product check directory is unsafe')) return false;
+      matched = discovery.checks.filter(check => check.matched).map(check => check.name);
+    } else {
+      matched = (Array.isArray(packet.preparation?.checks) ? packet.preparation.checks : []).filter(check => check?.matched && typeof check.name === 'string').map(check => check.name);
+    }
+  }
+  return [...new Set([...selectedReviewers, ...declaredRequired, ...matched])].every(id => packet.required.includes(id));
+}
+
+function reviewCoveredPaths(packet) {
+  if (packet?.kind === 'document') return (packet.scope?.files || []).map(ref => typeof ref === 'string' ? ref : ref?.path).filter(file => typeof file === 'string' && file);
+  if (!Array.isArray(packet?.preparation?.refs)) return null;
+  return packet.preparation.refs.map(ref => ref?.path).filter(file => typeof file === 'string' && file);
+}
+
+function reservedReviewPerspectives(plan, packet, covered) {
+  const selectedReviewers = packet?.kind === 'document' ? DOCUMENT_REVIEWERS : reviewBudget(covered);
+  const declaredRequired = [...new Set(plan?.fm.reviews?.required || packet?.declaredRequired || [])].filter(id => id !== 'code-review');
+  return [...new Set([...(packet?.kind === 'document' ? selectedReviewers : [...CODE_REVIEWERS, ...LANGUAGE_REVIEWER_IDS, ...selectedReviewers]), ...declaredRequired])];
+}
+
+export function liveReviewCheckFailures(workspace, plan, packet) {
+  if (packet?.kind !== 'code') return [];
+  const covered = reviewCoveredPaths(packet);
+  if (!Array.isArray(covered)) return ['Review check discovery is unavailable'];
+  const discovery = discoverReviewChecks(workspace, covered);
+  const reserved = reservedReviewPerspectives(plan, packet, covered);
+  const collisions = discovery.checks.filter(check => check.matched && reserved.includes(check.name)).map(check => `Review check name collides with a required perspective: ${check.name}`);
+  return [...discovery.failures, ...collisions];
+}
+
+function checkOriginUnavailable(failures, origin) {
+  return Array.isArray(failures) && failures.some(failure => failure === `${origin} checks unreadable` || failure === `${origin} check directory is unsafe`);
+}
+
+export function preparationChecksCurrent(workspace, packet, options = {}) {
+  if (packet?.kind !== 'code') return true;
+  const checks = packet?.preparation?.checks;
+  if (!Array.isArray(checks)) return false;
+  const covered = reviewCoveredPaths(packet);
+  if (!Array.isArray(covered)) return false;
+  const discovery = discoverReviewChecks(workspace, covered);
+  try {
+    return checks.every(check => {
+      const ref = check?.ref;
+      if (!preparationCheckShape(check)) return false;
+      if (checkOriginUnavailable(discovery.failures, ref.origin)) return true;
+      const live = discovery.checks.find(item => item?.ref?.origin === ref.origin && item?.ref?.path === ref.path);
+      if (!live) return false;
+      if (live.ref?.state === 'unreadable') return true;
+      return stableJson(live) === stableJson(check);
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function packetHasOpenCheckDiagnostics(workspace, plan, packet, { live = true } = {}) {
+  if (packet?.kind !== 'code') return false;
+  const failures = packet?.preparation?.failures;
+  if (Array.isArray(failures) && failures.length) return true;
+  const checks = Array.isArray(packet?.preparation?.checks) ? packet.preparation.checks : [];
+  if (checks.some(check => check?.invalid === true)) return true;
+  const matched = checks.filter(check => check?.matched && typeof check.name === 'string').map(check => check.name);
+  if (matched.length !== new Set(matched).size) return true;
+  const covered = reviewCoveredPaths(packet);
+  if (Array.isArray(covered) && matched.some(name => reservedReviewPerspectives(plan, packet, covered).includes(name))) return true;
+  return Boolean(live && liveReviewCheckFailures(workspace, plan, packet).length);
 }

@@ -20,6 +20,7 @@ import {
   analyzeShellMutation,
   normalizeToolPayload,
   planUsesCreatePrimitive,
+  toolMutationConflict,
   toolMutationSucceeded,
 } from '../corpus/hooks/lib/tool-payload.mjs';
 
@@ -1248,6 +1249,170 @@ test('PostToolUse records only successful mutations and emits event schema v2', 
   assert.equal(event.success, true);
 });
 
+test('conflicting mutation result or event aliases still record pending verification', () => {
+  const workspace = tempWorkspace();
+  const plan = writePlan(workspace);
+  writePassedGate(workspace, plan);
+  const target = path.join(workspace, 'src/schema.json');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '{}\n');
+
+  const failed = runHook('record-successful-edit.mjs', workspace, {
+    tool_name: 'create_file',
+    tool_input: { filePath: 'src/schema.json', content: '{}\n' },
+    tool_response: { result_type: 'failure' },
+  });
+  assert.equal(failed.status, 0, failed.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8')).lastEditAt, undefined);
+
+  for (const extra of [
+    { tool_response: { result_type: 'success', resultType: 'failure' } },
+    { hook_event_name: 'PostToolUse', hookEventName: 'postToolUse', tool_response: { result_type: 'success' } },
+  ]) {
+    const session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+    delete session.lastEditAt;
+    delete session.lastEditEffect;
+    fs.writeFileSync(aeSessionPath(workspace), JSON.stringify(session));
+    const recorded = runHook('record-successful-edit.mjs', workspace, {
+      tool_name: 'create_file',
+      tool_input: { filePath: 'src/schema.json', content: '{}\n' },
+      ...extra,
+    });
+    assert.equal(recorded.status, 0, recorded.stderr);
+    const current = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+    assert.match(current.lastEditAt, /^\d{4}-\d{2}-\d{2}T/, JSON.stringify(extra));
+    assert.equal(current.lastEditEffect, 'unknown');
+    const stop = runHook('require-verification.mjs', workspace, {
+      hook_event_name: 'Stop',
+      stop_hook_active: false,
+    });
+    assert.equal(outputJson(stop).hookSpecificOutput?.decision, 'block', JSON.stringify(extra));
+  }
+
+  for (const extra of [
+    { tool_response: { result_type: 'success' }, tool_result: { result_type: 'failure' } },
+    { tool_response: { resultType: 'success' }, toolResult: { result_type: 'failure' } },
+    { tool_response: { result_type: 'success', success: false } },
+    { tool_response: { result_type: 'success', error: 'write failed' } },
+    { success: true, tool_response: { result_type: 'failure' } },
+    { success: false, tool_response: { result_type: 'success' } },
+    { ok: false, tool_response: { result_type: 'success' } },
+  ]) {
+    const session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+    delete session.lastEditAt;
+    delete session.lastEditEffect;
+    fs.writeFileSync(aeSessionPath(workspace), JSON.stringify(session));
+    const recorded = runHook('record-successful-edit.mjs', workspace, {
+      tool_name: 'create_file',
+      tool_input: { filePath: 'src/schema.json', content: '{}\n' },
+      ...extra,
+    });
+    assert.equal(recorded.status, 0, recorded.stderr);
+    const current = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+    assert.match(current.lastEditAt, /^\d{4}-\d{2}-\d{2}T/, JSON.stringify(extra));
+    assert.equal(current.lastEditEffect, 'unknown');
+    const stop = runHook('require-verification.mjs', workspace, {
+      hook_event_name: 'Stop',
+      stop_hook_active: false,
+    });
+    assert.equal(outputJson(stop).hookSpecificOutput?.decision, 'block', JSON.stringify(extra));
+  }
+});
+
+test('contradictory or malformed mutation outcomes still record pending verification', () => {
+  const workspace = tempWorkspace();
+  const plan = writePlan(workspace);
+  writePassedGate(workspace, plan);
+  const target = path.join(workspace, 'src/schema.json');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '{}\n');
+
+  const failed = runHook('record-successful-edit.mjs', workspace, {
+    tool_name: 'create_file',
+    tool_input: { filePath: 'src/schema.json', content: '{}\n' },
+    tool_response: { result_type: 'failure' },
+  });
+  assert.equal(failed.status, 0, failed.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8')).lastEditAt, undefined);
+  assert.equal(toolMutationConflict({ success: true, is_error: true }), true);
+  assert.equal(toolMutationSucceeded({ success: true, is_error: true }), false);
+
+  for (const extra of [
+    { success: true, is_error: true },
+    { success: true, isError: true },
+    { ok: true, failed: true },
+    { tool_response: { result_type: 'success' }, is_error: true },
+    { tool_response: { result_type: 'success' }, isError: true },
+    { tool_response: { result_type: 'success' }, failed: true },
+    { tool_response: { result_type: 'success' }, tool_result: 42 },
+    { tool_response: { result_type: 'success' }, tool_result: [] },
+    { tool_response: [{ type: 'text', text: 'File edited' }] },
+    { tool_response: 42 },
+  ]) {
+    const session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+    delete session.lastEditAt;
+    delete session.lastEditEffect;
+    fs.writeFileSync(aeSessionPath(workspace), JSON.stringify(session));
+    const recorded = runHook('record-successful-edit.mjs', workspace, {
+      tool_name: 'create_file',
+      tool_input: { filePath: 'src/schema.json', content: '{}\n' },
+      ...extra,
+    });
+    assert.equal(recorded.status, 0, recorded.stderr);
+    const current = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+    assert.match(current.lastEditAt, /^\d{4}-\d{2}-\d{2}T/, JSON.stringify(extra));
+    assert.equal(current.lastEditEffect, 'unknown', JSON.stringify(extra));
+    const stop = runHook('require-verification.mjs', workspace, {
+      hook_event_name: 'Stop',
+      stop_hook_active: false,
+    });
+    assert.equal(outputJson(stop).hookSpecificOutput?.decision, 'block', JSON.stringify(extra));
+  }
+});
+
+test('a failure event with success signals records unknown mutation effect', () => {
+  const workspace = tempWorkspace();
+  const plan = writePlan(workspace);
+  writePassedGate(workspace, plan);
+  const target = path.join(workspace, 'src/schema.json');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '{}\n');
+
+  const failed = runHook('record-successful-edit.mjs', workspace, {
+    tool_name: 'create_file',
+    tool_input: { filePath: 'src/schema.json', content: '{}\n' },
+    hook_event_name: 'PostToolUseFailure',
+    success: false,
+  });
+  assert.equal(failed.status, 0, failed.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8')).lastEditAt, undefined);
+
+  for (const extra of [
+    { hook_event_name: 'PostToolUseFailure', success: true, tool_response: { result_type: 'success' } },
+    { hook_event_name: 'PostToolUseFailure', tool_response: { result_type: 'success' } },
+    { hookEventName: 'postToolUseFailure', success: true, tool_response: { result_type: 'success' } },
+  ]) {
+    const session = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+    delete session.lastEditAt;
+    delete session.lastEditEffect;
+    fs.writeFileSync(aeSessionPath(workspace), JSON.stringify(session));
+    const recorded = runHook('record-successful-edit.mjs', workspace, {
+      tool_name: 'create_file',
+      tool_input: { filePath: 'src/schema.json', content: '{}\n' },
+      ...extra,
+    });
+    assert.equal(recorded.status, 0, recorded.stderr);
+    const current = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+    assert.match(current.lastEditAt, /^\d{4}-\d{2}-\d{2}T/, JSON.stringify(extra));
+    assert.equal(current.lastEditEffect, 'unknown');
+    const stop = runHook('require-verification.mjs', workspace, {
+      hook_event_name: 'Stop',
+      stop_hook_active: false,
+    });
+    assert.equal(outputJson(stop).hookSpecificOutput?.decision, 'block', JSON.stringify(extra));
+  }
+});
+
 test('successful PostToolUse without a session persists pending completion state', () => {
   const workspace = tempWorkspace();
   const post = runHook('record-successful-edit.mjs', workspace, {
@@ -1320,7 +1485,11 @@ test('hook configuration registers official lifecycle events from a deterministi
   const config = JSON.parse(fs.readFileSync(path.join(hooksRoot, 'hooks.json'), 'utf8'));
   assert.ok(config.hooks.PreToolUse?.length);
   assert.ok(config.hooks.PostToolUse?.length);
+  assert.ok(config.hooks.PostToolUseFailure?.length);
   assert.ok(config.hooks.Stop?.length);
+  const failureCommands = config.hooks.PostToolUseFailure.flatMap((entry) => entry.hooks || [entry]).map((command) => command.command);
+  assert.ok(failureCommands.some((command) => command.includes('record-successful-edit.mjs')));
+  assert.ok(failureCommands.some((command) => command.includes('observe-delivery-failure.mjs')));
   for (const event of ['PreToolUse', 'PostToolUse', 'Stop']) {
     const commands = config.hooks[event].flatMap((entry) => entry.hooks || [entry]);
     assert.ok(commands.every((command) => command.cwd === 'hooks'), `${event} cwd`);
@@ -1832,6 +2001,190 @@ test('every enforcement denial names an actionable next command', () => {
   });
   const stop = runHook('require-verification.mjs', workspace, { hook_event_name: 'Stop', stop_hook_active: false });
   assert.match(outputJson(stop).hookSpecificOutput?.reason || '', /next: run `ae verify/, 'Stop denial must carry a verify recipe');
+});
+
+test('a conflicting skill read does not clobber a valid session activation', t => {
+  const workspace = tempWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const plan = writePlan(workspace, { createPrimitive: true });
+  writePassedGate(workspace, plan);
+  const source = skillFixturePath(workspace, 'create-primitive');
+  const recorded = runHook('record-successful-edit.mjs', workspace, {
+    session_id: 'session-A',
+    tool_name: 'read_file',
+    tool_input: { filePath: source },
+    tool_response: { content: fs.readFileSync(source, 'utf8'), truncated: false },
+  });
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const before = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+  assert.equal(before.activatedSkills['create-primitive'].sessionId, 'session-A');
+  const conflict = runHook('record-successful-edit.mjs', workspace, {
+    session_id: 'session-A',
+    conversation_id: 'session-B',
+    tool_name: 'read_file',
+    tool_input: { filePath: source },
+    tool_response: { content: fs.readFileSync(source, 'utf8'), truncated: false },
+  });
+  assert.equal(conflict.status, 0, conflict.stderr);
+  const after = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+  assert.equal(after.activatedSkills['create-primitive'].sessionId, 'session-A');
+  assert.equal(after.activatedSkills['create-primitive'].complete, true);
+});
+
+test('a conflicting primitive edit is denied after a valid session activation', t => {
+  const workspace = tempWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const plan = writePlan(workspace, { createPrimitive: true });
+  writePassedGate(workspace, plan);
+  const source = skillFixturePath(workspace, 'create-primitive');
+  runHook('record-successful-edit.mjs', workspace, {
+    session_id: 'session-A',
+    tool_name: 'read_file',
+    tool_input: { filePath: source },
+    tool_response: { content: fs.readFileSync(source, 'utf8'), truncated: false },
+  });
+  const denied = runHook('require-plan-gate.mjs', workspace, {
+    session_id: 'session-A',
+    conversation_id: 'session-B',
+    tool_name: 'replace_string_in_file',
+    tool_input: { filePath: 'packages/ae/corpus/skills/example/SKILL.md' },
+  });
+  assert.equal(outputJson(denied).hookSpecificOutput?.permissionDecision, 'deny');
+});
+
+test('a conflicting identity cannot amend a plan through ae plan-update', t => {
+  const workspace = tempWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const plan = writePlan(workspace, { createPrimitive: true });
+  writePassedGate(workspace, plan);
+  const source = skillFixturePath(workspace, 'create-primitive');
+  runHook('record-successful-edit.mjs', workspace, {
+    session_id: 'session-A',
+    tool_name: 'read_file',
+    tool_input: { filePath: source },
+    tool_response: { content: fs.readFileSync(source, 'utf8'), truncated: false },
+  });
+  const before = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+  const denied = outputJson(runHook('require-plan-gate.mjs', workspace, {
+    session_id: 'session-A',
+    conversation_id: 'session-B',
+    tool_name: 'run_in_terminal',
+    tool_input: { command: `ae plan-update --plan ${plan} --file - --json` },
+  }));
+  assert.equal(denied.hookSpecificOutput?.permissionDecision, 'deny');
+  assert.match(denied.hookSpecificOutput?.permissionDecisionReason || '', /invalid-session-identity/);
+  const after = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+  assert.equal(after.sessionId, before.sessionId);
+  assert.equal(after.activatedSkills['create-primitive'].sessionId, 'session-A');
+});
+
+test('a conflicting identity cannot amend a plan through piped, chained, MCP, or read tools', t => {
+  const workspace = tempWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const plan = writePlan(workspace, { createPrimitive: true });
+  writePassedGate(workspace, plan);
+  fs.writeFileSync(path.join(workspace, 'README.md'), 'fixture\n');
+  const identity = { session_id: 'session-A', conversation_id: 'session-B' };
+  const deny = payload => {
+    const result = outputJson(runHook('require-plan-gate.mjs', workspace, { ...identity, ...payload }));
+    assert.equal(result.hookSpecificOutput?.permissionDecision, 'deny', JSON.stringify(result));
+    assert.match(result.hookSpecificOutput?.permissionDecisionReason || '', /invalid-session-identity/);
+  };
+  deny({ tool_name: 'run_in_terminal', tool_input: { command: `printf '%s' '{}' | ae plan-update --plan ${plan} --file - --json` } });
+  deny({ tool_name: 'run_in_terminal', tool_input: { command: `ae plan-update --plan ${plan} --file - --json <<'EOF'\n{}\nEOF` } });
+  deny({ tool_name: 'run_in_terminal', tool_input: { command: `ae plan-update --plan ${plan} --file - --json && echo ok` } });
+  deny({ tool_name: 'mcp_ae_ae_plan_update', tool_input: { plan, decision: { version: 1, action: 'progress' } } });
+  deny({ tool_name: 'read_file', tool_input: { filePath: 'README.md' } });
+});
+
+test('invalid session identity fails closed under warn and observe enforcement', t => {
+  for (const enforcement of ['warn', 'observe']) {
+    const workspace = tempWorkspace();
+    t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(workspace, 'README.md'), 'fixture\n');
+    const env = { ...process.env, COPILOT_HOME: path.join(workspace, 'copilot-home'), HARNESS_BIN: binPath, HARNESS_ENFORCEMENT: enforcement };
+    const result = spawnSync(process.execPath, [path.join(hooksRoot, 'require-plan-gate.mjs')], {
+      cwd: workspace,
+      input: JSON.stringify({
+        cwd: workspace,
+        session_id: 'session-A',
+        conversation_id: 'session-B',
+        hook_event_name: 'PreToolUse',
+        tool_name: 'read_file',
+        tool_input: { filePath: 'README.md' },
+      }),
+      encoding: 'utf8',
+      env,
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const output = outputJson(result);
+    assert.equal(output.hookSpecificOutput?.permissionDecision, 'deny', JSON.stringify(output));
+    assert.match(output.hookSpecificOutput?.permissionDecisionReason || '', /invalid-session-identity/);
+  }
+});
+
+test('session-state write failures stay advisory under warn and observe enforcement', { skip: process.getuid?.() === 0 ? 'chmod is not enforced for root' : false }, t => {
+  for (const enforcement of ['warn', 'observe']) {
+    const workspace = tempWorkspace();
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-hook-home-'));
+    const onWindows = process.platform === 'win32';
+    t.after(() => {
+      const restore = onWindows ? aeSessionPath(workspace, { home }) : path.dirname(aeSessionPath(workspace, { home }));
+      if (fs.existsSync(restore)) fs.chmodSync(restore, onWindows ? 0o666 : 0o755);
+      fs.rmSync(workspace, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    });
+    fs.writeFileSync(path.join(workspace, 'README.md'), 'fixture\n');
+    const sessionFile = aeSessionPath(workspace, { home });
+    fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+    fs.writeFileSync(sessionFile, `${JSON.stringify({ sessionId: 'old-session', sessionStartedAt: new Date().toISOString() }, null, 2)}\n`);
+    fs.chmodSync(onWindows ? sessionFile : path.dirname(sessionFile), onWindows ? 0o444 : 0o555);
+    const result = spawnSync(process.execPath, [path.join(hooksRoot, 'require-plan-gate.mjs')], {
+      cwd: workspace,
+      input: JSON.stringify({
+        cwd: workspace,
+        session_id: 'new-session',
+        hook_event_name: 'PreToolUse',
+        tool_name: 'read_file',
+        tool_input: { filePath: 'README.md' },
+      }),
+      encoding: 'utf8',
+      env: { ...process.env, AE_HOME: home, HARNESS_HOME: home, COPILOT_HOME: path.join(workspace, 'copilot-home'), HARNESS_BIN: binPath, HARNESS_ENFORCEMENT: enforcement },
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const output = outputJson(result);
+    assert.notEqual(output.hookSpecificOutput?.permissionDecision, 'deny', JSON.stringify(output));
+    assert.equal(output.continue, true, JSON.stringify(output));
+    assert.match(`${output.systemMessage || ''} ${result.stderr}`, /session-state-unwritable|EACCES|EPERM|permission denied/i);
+  }
+});
+
+test('invalid post-mutation identity does not attribute the edit to the stored session', t => {
+  const workspace = tempWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const plan = writePlan(workspace);
+  writePassedGate(workspace, plan);
+  fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(workspace, 'src/schema.json'), '{}\n');
+  runHook('record-successful-edit.mjs', workspace, {
+    session_id: 'edit-session',
+    tool_name: 'replace_string_in_file',
+    tool_input: { filePath: 'src/schema.json' },
+    tool_response: { success: true },
+  });
+  const afterEdit = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+  assert.equal(afterEdit.lastEditSession, 'edit-session');
+  runHook('record-successful-edit.mjs', workspace, {
+    session_id: 'session-A',
+    conversation_id: 'session-B',
+    tool_name: 'replace_string_in_file',
+    tool_input: { filePath: 'src/schema.json' },
+    tool_response: { success: true },
+  });
+  const afterConflict = JSON.parse(fs.readFileSync(aeSessionPath(workspace), 'utf8'));
+  assert.equal(afterConflict.sessionId, afterEdit.sessionId);
+  assert.notEqual(afterConflict.lastEditSession, afterConflict.sessionId);
+  assert.notEqual(afterConflict.lastEditSession, 'fixture-session');
 });
 
 test('scoped todo controls recognize only exact supported metadata operations', () => {

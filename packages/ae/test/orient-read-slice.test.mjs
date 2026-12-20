@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { getCorpusRoot } from '../lib/assets.mjs';
 import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
+import { unwrapOrientSlice } from '../corpus/hooks/lib/orient-slice.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -121,7 +122,7 @@ function sliceFrom(additionalContext) {
 }
 
 function assertColdSlice(slice, { contextVersion = 1 } = {}) {
-  assert.deepEqual(Object.keys(slice).sort(), (contextVersion === 2 ? [...SLICE_KEYS, 'contextEvidence'] : SLICE_KEYS).slice().sort());
+  assert.deepEqual(Object.keys(slice).sort(), (contextVersion === 2 ? [...SLICE_KEYS, 'inventory', 'contextEvidence'] : SLICE_KEYS).slice().sort());
   assert.equal(slice.neighborhood, null);
   assert.deepEqual(slice.learnings, []);
   assert.deepEqual(slice.skills, []);
@@ -199,7 +200,8 @@ test('a broken index read still returns JSON with both labels missing', () => {
     assert.deepEqual(slice.index, { knowledge: 'missing', structural: 'missing' });
     assert.equal(slice.checkReadiness, null, 'unavailable orientation must not invent check readiness');
     assert.equal(slice.workflow, undefined, 'unavailable orientation must not invent workflow state');
-    assert.deepEqual(Object.keys(slice), SLICE_KEYS.filter(key => key !== 'workflow'));
+    assert.equal('inventory' in slice, false, 'unavailable orientation must not invent inventory');
+    assert.deepEqual(Object.keys(slice).sort(), SLICE_KEYS.filter(key => key !== 'workflow').sort());
   } finally {
     removeRepo(c);
   }
@@ -238,6 +240,7 @@ test('ae orient --read --json on a cold repo prints neighborhood null and writes
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const slice = JSON.parse(result.stdout);
     assertColdSlice(slice);
+    assert.equal('inventory' in slice, false);
     assert.equal('schema' in slice, false);
     assert.equal('status' in slice, false);
     assertNoOrientWrites(c.ws);
@@ -294,7 +297,8 @@ test('orient --read on a read-only workspace still returns the slice', { skip: r
     const result = orient(c, ['--read', '--query', 'save skips the audit stamp']);
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const slice = JSON.parse(result.stdout);
-    assert.deepEqual(Object.keys(slice), SLICE_KEYS);
+    assert.deepEqual(Object.keys(slice).sort(), SLICE_KEYS.slice().sort());
+    assert.equal('inventory' in slice, false);
     assert.match(result.stderr, /repeat check was not armed/);
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'session.json')), false);
     assert.equal(fs.existsSync(path.join(c.ws, '.harness', 'repo-map.md')), false);
@@ -329,4 +333,89 @@ test('intent detail retrieves an omitted long path and orientation does not prep
   assert.equal(JSON.parse(page.stdout).intentDetail.paths[0].path, rel);
   assert.equal(fs.readFileSync(sp, 'utf8'), priorSession);
   for (const bad of [['--intent-page', '0'], ['--intent-page-size', '33']]) assert.equal(orient(c, ['--read', ...bad]).status, 2);
+});
+
+test('legacy orient --read omits inventory while context version 2 keeps it', () => {
+  const c = coldRepo();
+  try {
+    const legacy = orient(c, ['--read']);
+    assert.equal(legacy.status, 0, legacy.stderr || legacy.stdout);
+    const legacySlice = JSON.parse(legacy.stdout);
+    assert.equal('inventory' in legacySlice, false);
+    const current = orient(c, ['--read', '--context-version', '2']);
+    assert.equal(current.status, 0, current.stderr || current.stdout);
+    const body = JSON.parse(current.stdout);
+    assert.deepEqual(body.slice.inventory, { collected: false, editors: {} });
+  } finally {
+    removeRepo(c);
+  }
+});
+
+test('unwrapOrientSlice preserves a budget-omitted inventory field', () => {
+  const empty = {
+    neighborhood: null,
+    learnings: [],
+    skills: [],
+    instructions: [],
+    contacts: [],
+    index: { knowledge: 'missing', structural: 'missing' },
+    gateStatus: 'blocked',
+    activePlan: null,
+  };
+  const slice = {
+    neighborhood: null,
+    learnings: [],
+    skills: [],
+    instructions: [],
+    contacts: [],
+    index: { knowledge: 'missing', structural: 'missing' },
+    gateStatus: 'blocked',
+    activePlan: null,
+  };
+  const unwrapped = unwrapOrientSlice({
+    schema: 'harness.context.v2',
+    contextId: 'a'.repeat(64),
+    sourceState: { version: 1, digest: 'b'.repeat(64) },
+    task: { plan: null, contractDigest: null },
+    evidence: [],
+    coverage: { renderBarrier: false },
+    expansion: { command: 'ae orient --read --context-version 2' },
+    slice,
+  }, empty);
+  assert.equal(Object.hasOwn(unwrapped, 'inventory'), false);
+});
+
+test('unwrapOrientSlice does not restore inventory on a render barrier or a legacy slice', () => {
+  const empty = {
+    neighborhood: null,
+    learnings: [],
+    skills: [],
+    instructions: [],
+    contacts: [],
+    index: { knowledge: 'missing', structural: 'missing' },
+    gateStatus: 'blocked',
+    activePlan: null,
+  };
+  const barrier = unwrapOrientSlice({
+    schema: 'harness.context.v2',
+    contextId: 'a'.repeat(64),
+    sourceState: { version: 1, digest: 'b'.repeat(64) },
+    task: { plan: null, contractDigest: null },
+    evidence: [],
+    coverage: { renderBarrier: true },
+    expansion: { command: 'ae orient --read --context-version 2' },
+    slice: null,
+  }, empty);
+  assert.equal(Object.hasOwn(barrier, 'inventory'), false);
+  const legacy = unwrapOrientSlice({
+    neighborhood: null,
+    learnings: [],
+    skills: [],
+    instructions: [],
+    contacts: [],
+    index: { knowledge: 'missing', structural: 'missing' },
+    gateStatus: 'blocked',
+    activePlan: null,
+  }, { ...empty, inventory: { collected: false, editors: {} } });
+  assert.equal(Object.hasOwn(legacy, 'inventory'), false);
 });
