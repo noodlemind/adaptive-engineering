@@ -407,3 +407,76 @@ test('evo3: untracked pycache ignored in scope, review assemble infers packet id
   assert.equal(verRes.status, 0, `${verRes.stderr}\n${verRes.stdout}`);
   assert.equal(JSON.parse(verRes.stdout).outcome, 'passed');
 });
+
+test('evo4: plan-new --start --compact, --packet latest/prefix, review assemble --verify, verify/compound --compact', t => {
+  const f = fixture(t);
+
+  // 1) plan-new --start --compact is tiny (< 700 bytes) with essential fields.
+  const planRes = f.runAe(['plan-new', '--file', '-', '--start', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    format: 'short',
+    slug: 'evo4-ultra',
+    goal: 'Coerce inputs in add',
+    acceptance: ['add handles strings'],
+    constraints: ['Keep API'],
+    scope: ['src/math.js'],
+    check: 'unit-test',
+  }));
+  assert.equal(planRes.status, 0, `${planRes.stderr}\n${planRes.stdout}`);
+  assert.ok(Buffer.byteLength(planRes.stdout) < 700, `expected <700 bytes, got ${Buffer.byteLength(planRes.stdout)}: ${planRes.stdout}`);
+  const planData = JSON.parse(planRes.stdout);
+  assert.equal(planData.started, true);
+  assert.equal(planData.gate?.pass, true);
+  assert.equal(planData.status, 'in-progress');
+
+  // 2) verify fails cleanly through review assemble --verify when out-of-scope file exists (zero gate weakening).
+  fs.writeFileSync(path.join(f.workspace, 'src', 'math.js'), 'export function add(a, b) {\n  return Number(a) + Number(b);\n}\n');
+  fs.writeFileSync(path.join(f.workspace, 'src', 'extra.js'), 'export const bad = true;\n');
+  const badPrepRes = f.runAe(['review', 'prepare', '--plan', planData.path, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(badPrepRes.status, 0, badPrepRes.stderr);
+  const badPrep = JSON.parse(badPrepRes.stdout);
+  const badAssemRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'latest', '--base', 'HEAD', '--verify', '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({ ...badPrep.assembleTemplate, packet: undefined }));
+  assert.equal(badAssemRes.status, 1, `expected exit 1 on out-of-scope verify: ${badAssemRes.stdout}`);
+  const badAssemData = JSON.parse(badAssemRes.stdout);
+  assert.equal(badAssemData.status, 'ok');
+  assert.equal(badAssemData.verify?.outcome, 'failed');
+  assert.ok(badAssemData.verify?.failedChecks?.some(c => c.id === 'scope' || c.id === 'plan-scope'));
+
+  // Remove out-of-scope file, prepare again, verify prefix packet ID + --packet latest --verify.
+  fs.rmSync(path.join(f.workspace, 'src', 'extra.js'));
+  const prepRes = f.runAe(['review', 'prepare', '--plan', planData.path, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(prepRes.status, 0, prepRes.stderr);
+  const prep = JSON.parse(prepRes.stdout);
+  const prefix = prep.id.slice(0, 12);
+
+  // Prefix packet ID works too.
+  const prefixRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', prefix, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({ ...prep.assembleTemplate, packet: undefined }));
+  assert.equal(prefixRes.status, 0, `${prefixRes.stderr}\n${prefixRes.stdout}`);
+
+  // Batched --packet latest --verify --compact passes and persists evidence for compound --complete.
+  const assemVerRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'latest', '--base', 'HEAD', '--verify', '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  assert.equal(assemVerRes.status, 0, `${assemVerRes.stderr}\n${assemVerRes.stdout}`);
+  const assemVer = JSON.parse(assemVerRes.stdout);
+  assert.equal(assemVer.verify?.outcome, 'passed');
+  assert.ok(assemVer.verify?.checksPassed > 0);
+
+  // 3) verify --compact on pass emits checks: [] and < 450 bytes.
+  const verRes = f.runAe(['verify', '--plan', planData.path, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(verRes.status, 0, `${verRes.stderr}\n${verRes.stdout}`);
+  assert.ok(Buffer.byteLength(verRes.stdout) < 450, `expected <450 bytes, got ${Buffer.byteLength(verRes.stdout)}: ${verRes.stdout}`);
+  const verData = JSON.parse(verRes.stdout);
+  assert.equal(verData.outcome, 'passed');
+  assert.deepEqual(verData.checks, []);
+  assert.ok(verData.checksPassed > 0);
+
+  // 4) compound --complete --compact succeeds immediately after review assemble --verify!
+  const compRes = f.runAe(['compound', '--plan', planData.path, '--learning-decision', '-', '--complete', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    operation: 'op-comp-evo4',
+    decision: 'no-learning',
+    rationale: 'Clean coercion.',
+  }));
+  assert.equal(compRes.status, 0, `${compRes.stderr}\n${compRes.stdout}`);
+  const compData = JSON.parse(compRes.stdout);
+  assert.equal(compData.pass, true);
+  assert.equal(compData.completed?.ok, true);
+});

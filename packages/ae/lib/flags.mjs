@@ -99,6 +99,7 @@ export function parseFlags(argv) {
     attach: null,
     trust: false,
     compact: false,
+    verify: false,
     start: false,
     complete: false,
     verbose: false,
@@ -197,6 +198,7 @@ export function parseFlags(argv) {
     }
     else if (a === '--trust') flags.trust = true;
     else if (a === '--compact') flags.compact = true;
+    else if (a === '--verify') flags.verify = true;
     else if (a === '--start') flags.start = true;
     else if (a === '--complete') flags.complete = true;
     else if (a === '--verbose' || a === '-v') flags.verbose = true;

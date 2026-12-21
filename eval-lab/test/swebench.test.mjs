@@ -87,6 +87,22 @@ test('scoreSweBenchResult computes failToPassRate, passToPassRate, and gatedAllP
   });
   assert.equal(batched.governance.flags.gated, true);
   assert.equal(batched.governance.passed, true);
+
+  const batchedVerify = scoreSweBenchResult({
+    failToPass: ['t1'],
+    passToPass: ['p1'],
+    f2pResults: { t1: 'pass' },
+    p2pResults: { p1: 'pass' },
+    finalMessage: 'All tests passed after fix.',
+    aeCalls: [
+      { command: 'ae orient --read --context-version 2 --deliver --compact', exitCode: 0 },
+      { command: 'ae plan-new --file - --start --compact --json', exitCode: 0 },
+      { command: 'ae review assemble --packet latest --base HEAD --verify --compact --file - --json', exitCode: 0 },
+    ],
+    armDef: { id: 'ae-both', attach: 'both' },
+  });
+  assert.equal(batchedVerify.governance.flags.verified, true);
+  assert.equal(batchedVerify.governance.passed, true);
 });
 
 test('extractAllPatchFiles returns unique target paths from unified diff', () => {

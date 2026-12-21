@@ -8,7 +8,7 @@ import { loadPlan } from './plan-parse.mjs';
 import { createEvidenceBinding, proofPolicyDigest, readEvidence, validateEvidence } from './evidence.mjs';
 import { collectChangedFiles } from './plan-scope.mjs';
 import { readFileNoFollow, writeFileContained, readBoundedInput } from './fs-safe.mjs';
-import { readSession } from './session.mjs';
+import { readSession, writeSession } from './session.mjs';
 import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, stripRuntimePrefix } from './project-layout.mjs';
 import { resolveCopilotHome } from './paths.mjs';
 import { redactedJson } from './redact.mjs';
@@ -115,8 +115,30 @@ export function prepareReview({ workspace, plan, base = null, copilotHome, kind 
   }
   if (JSON.stringify(scope) !== JSON.stringify(packetScopeNow(workspace, plan, packet, copilotHome)) || !preparationIsCurrent(workspace, prepared.preparation, { plan, home, copilotHome })) throw usage('Review scope changed during preparation');
   if (Buffer.byteLength(JSON.stringify(packet)) > 1024 * 1024) throw usage('Review packet exceeds storage limit; narrow the explicit review files');
-  if (!dryRun) publishReviewRecord(recordRoot, rel, packet, { home: recordHome });
+  if (!dryRun) {
+    publishReviewRecord(recordRoot, rel, packet, { home: recordHome });
+    publishReviewRecord(recordRoot, `reviews/latest-packet/${reviewKey(plan)}.json`, { id: packet.id }, { home: recordHome });
+  }
   return packet;
+}
+
+function resolvePacketId({ recordRoot, recordHome, plan, rawPacketId }) {
+  if (!rawPacketId || typeof rawPacketId !== 'string') return rawPacketId;
+  const trimmed = rawPacketId.trim();
+  if (ID.test(trimmed)) return trimmed;
+  if (trimmed === 'latest') {
+    const rec = readReviewRecord(recordRoot, `reviews/latest-packet/${reviewKey(plan)}.json`, { home: recordHome });
+    return ID.test(rec?.id || '') ? rec.id : trimmed;
+  }
+  if (/^[a-f0-9]{8,63}$/.test(trimmed)) {
+    const dir = path.join(checkoutRuntimeDir(recordRoot, { home: recordHome }), 'reviews', 'packets');
+    try {
+      const matches = fs.readdirSync(dir)
+        .filter(name => name.endsWith('.json') && name.startsWith(trimmed) && ID.test(name.slice(0, -5)));
+      if (matches.length === 1) return matches[0].slice(0, -5);
+    } catch { /* fall through */ }
+  }
+  return trimmed;
 }
 
 // The ledger is waived only when every changed file is prose or media; any other file may carry behavior.
@@ -327,12 +349,10 @@ export async function reviewResultOf(argv) {
       const existingTestFiles = discoverExistingTestFiles(workspace);
       const { impactFiles, probeHints } = compactImpactAndProbes(packet);
       const testPrefix = existingTestFiles.length === 0
-        ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap" and test:null for positive flows (never put a shell command or non-existent path in test, and never create out-of-scope test files). '
-        : `Existing test files you may cite in test: ${existingTestFiles.join(', ')}. `;
+        ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap", test:null. '
+        : `Existing test files: ${existingTestFiles.join(', ')}. `;
       return {
         id: packet.id,
-        packetPath,
-        persisted: !flags.dryRun,
         plan: packet.plan,
         kind: packet.kind,
         required: packet.required,
@@ -343,7 +363,7 @@ export async function reviewResultOf(argv) {
         failures: packet.preparation?.failures || [],
         flowLedgerRequired: needsFlowLedger,
         ...(needsFlowLedger ? {
-          flowLedgerRules: `${testPrefix}Keep the exact same entry string across all 8 flow_classes (each distinct entry requires all 8). For traced rows, path hops must be existing <file>:<line> lines. Use verdict:"pass" with test:"<existing-test-file>: <case>" ONLY if a real test file already exists in the repo; otherwise use verdict:"gap" with test:null (do NOT create out-of-scope test files). For "not-applicable", use path:[] and test:null. Always set finding:null unless verdict is "defect".`,
+          flowLedgerRules: `${testPrefix}Same entry across all 8 flow_classes; path hops are <file>:<line>; use verdict:"gap" & test:null if uncovered; not-applicable => path:[], test:null; finding:null unless defect.`,
         } : {}),
         assembleTemplate: template,
       };
@@ -354,11 +374,17 @@ export async function reviewResultOf(argv) {
   if (!text || Buffer.byteLength(text) > 1024 * 1024) throw usage('Review input is absent, unreadable, or too large');
   let input;
   try { input = JSON.parse(text); } catch { throw usage('Review input must be JSON'); }
-  if (flags.packet && input && typeof input === 'object' && input.packet && input.packet !== flags.packet) {
+  const recordRoot = planRecordRoot(workspace, plan);
+  const recordHome = plan ? planHome(workspace, plan, flags.harnessHome) : flags.harnessHome;
+  const flagPacketId = flags.packet ? resolvePacketId({ recordRoot, recordHome, plan, rawPacketId: flags.packet }) : null;
+  const inputPacketId = input && typeof input === 'object' && typeof input.packet === 'string'
+    ? resolvePacketId({ recordRoot, recordHome, plan, rawPacketId: input.packet })
+    : null;
+  if (flagPacketId && inputPacketId && inputPacketId !== flagPacketId) {
     throw usage('--packet must match input.packet');
   }
-  const effectivePacketId = flags.packet || (input && typeof input === 'object' && typeof input.packet === 'string' ? input.packet : null);
-  const normalizedInput = input && typeof input === 'object' && !Array.isArray(input) && !input.packet && effectivePacketId
+  const effectivePacketId = flagPacketId || inputPacketId || null;
+  const normalizedInput = input && typeof input === 'object' && !Array.isArray(input) && effectivePacketId
     ? { ...input, packet: effectivePacketId }
     : input;
   // Loaded on demand: decision-agent already imports this module, and only assembly with verifications reads it.
@@ -368,6 +394,38 @@ export async function reviewResultOf(argv) {
     verificationFor = requestId => findingVerification({ workspace, home: flags.harnessHome, requestId });
   }
   const result = assembleReview({ workspace, plan, home: flags.harnessHome, packetId: effectivePacketId, input: normalizedInput, copilotHome, dryRun: flags.dryRun, verificationFor });
+  let verifySummary = null;
+  if (flags.verify && result.status === 'ok' && !flags.dryRun) {
+    const { runVerify } = await import('./verify.mjs');
+    const verifyRes = await runVerify({
+      workspace,
+      flags: { ...flags, plan: plan?.path || flags.plan, base: flags.base || 'HEAD' },
+    });
+    const diffFingerprint = verifyRes.diffFingerprint;
+    const sessionHome = flags.harnessHome || flags.home;
+    const previous = readSession(workspace, { home: sessionHome }) || {};
+    writeSession(
+      workspace,
+      {
+        ...previous,
+        activePlan: verifyRes.plan || previous.activePlan || null,
+        lastVerifyAt: new Date().toISOString(),
+        lastVerifyOutcome: verifyRes.outcome,
+        lastEvidencePath: verifyRes.evidencePath,
+        ...(typeof diffFingerprint === 'string' ? { diffFingerprint } : {}),
+      },
+      false,
+      { home: sessionHome },
+    );
+    verifySummary = {
+      outcome: verifyRes.outcome,
+      evidencePath: verifyRes.evidencePath || null,
+      checksPassed: (verifyRes.checks || []).filter(c => c.status === 'passed').length,
+      failedChecks: verifyRes.failedChecks || [],
+      nextAction: verifyRes.nextAction ?? null,
+      scopeViolations: verifyRes.scopeViolations || [],
+    };
+  }
   const recordPath = `reviews/records/${result.id}.json`;
   if (flags.compact) {
     const missingReviewers = result.coverage?.missing || [];
@@ -378,7 +436,7 @@ export async function reviewResultOf(argv) {
       ...missingReviewers.map(reviewer => ({ reviewer, reason: 'missing' })),
       ...reviewerErrors,
     ];
-    let nextAction = null;
+    let nextAction = verifySummary?.nextAction ?? null;
     if (result.status === 'blocked') {
       const flowErr = reviewerErrors.some(e => e.reviewer === FLOW_REVIEWER && e.errors.some(m => /flow_ledger/i.test(m)));
       const names = [...new Set([...missingReviewers, ...reviewerErrors.map(e => e.reviewer).filter(Boolean)])];
@@ -397,14 +455,23 @@ export async function reviewResultOf(argv) {
       findingsCount: findings.length,
       criticalCount: findings.filter(f => f.severity === 'P1').length,
       findings,
+      ...(verifySummary ? { verify: verifySummary } : {}),
     };
   }
   const rendered = renderReview({ ...result, recordPath });
-  return { ...result, results: result.results.map(({ raw, ...entry }) => entry), recordPath, report: rendered.text, reportOmittedRows: rendered.omittedRows, persisted: !flags.dryRun };
+  return {
+    ...result,
+    results: result.results.map(({ raw, ...entry }) => entry),
+    recordPath,
+    report: rendered.text,
+    reportOmittedRows: rendered.omittedRows,
+    persisted: !flags.dryRun,
+    ...(verifySummary ? { verify: verifySummary } : {}),
+  };
 }
 
 export async function cmdReview(argv) {
   const result = await reviewResultOf(argv);
   console.log(redactedJson(result));
-  return result.status === 'blocked' ? 1 : 0;
+  return (result.status === 'blocked' || (result.verify && result.verify.outcome !== 'passed')) ? 1 : 0;
 }

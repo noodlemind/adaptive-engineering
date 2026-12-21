@@ -904,22 +904,24 @@ function compactOrientResult(result) {
         status: readinessSrc.status,
         ready: readinessSrc.ready,
         ...(rawChecks ? { checks: rawChecks.map(c => (typeof c === 'string' ? c : c.id || c.name)).filter(Boolean) } : {}),
-        message: readinessSrc.message || null,
+        ...(readinessSrc.ready ? {} : { message: readinessSrc.message || null }),
       };
     })() : null,
-    plans: plansSrc.map(p => ({ path: p.path, status: p.status, phase: p.phase ?? null })),
-    recalledLearnings: learningsSrc.slice(0, 8).map(l => ({ id: l.id, title: l.title || l.claim || null })),
-    intentSources: slice?.intentSources || result.intentSources || [],
-    repoDelta: repoDeltaSrc ? {
-      summary: repoDeltaSrc.summary || null,
-      changedFiles: Array.isArray(repoDeltaSrc.changedFiles) ? repoDeltaSrc.changedFiles.slice(0, 20) : undefined,
-    } : null,
+    ...(plansSrc.length ? { plans: plansSrc.map(p => ({ path: p.path, status: p.status, phase: p.phase ?? null })) } : {}),
+    ...(learningsSrc.length ? { recalledLearnings: learningsSrc.slice(0, 8).map(l => ({ id: l.id, title: l.title || l.claim || null })) } : {}),
+    ...((slice?.intentSources || result.intentSources || []).length ? { intentSources: slice?.intentSources || result.intentSources } : {}),
+    ...(repoDeltaSrc && (repoDeltaSrc.summary || (Array.isArray(repoDeltaSrc.changedFiles) && repoDeltaSrc.changedFiles.length)) ? {
+      repoDelta: {
+        summary: repoDeltaSrc.summary || null,
+        changedFiles: Array.isArray(repoDeltaSrc.changedFiles) ? repoDeltaSrc.changedFiles.slice(0, 20) : undefined,
+      },
+    } : {}),
     coverage: result.coverage ? {
       sourceState: result.coverage.sourceState,
       validationReason: result.coverage.validationReason || null,
       renderBarrier: Boolean(result.coverage.renderBarrier),
     } : null,
-    nextTools: result.nextTools || slice?.nextTools || [],
+    ...((result.nextTools || slice?.nextTools || []).length ? { nextTools: result.nextTools || slice?.nextTools } : {}),
   };
 }
 
@@ -1115,18 +1117,26 @@ export async function cmdVerify(argv, ctx = {}) {
   }
 
   if (flags.json) {
-    emitJson(flags, flags.compact ? {
+    emitJson(flags, flags.compact ? (result.outcome === 'passed' ? {
+      outcome: 'passed',
+      checksPassed: (result.checks || []).length,
+      failedChecks: [],
+      nextAction: null,
+      plan: result.plan,
+      evidencePath: result.evidencePath,
+      checks: [],
+    } : {
       outcome: result.outcome,
       failedChecks: result.failedChecks || [],
       nextAction: result.nextAction ?? null,
       plan: result.plan,
       evidencePath: result.evidencePath,
-      checks: (result.checks || []).map(c => ({ id: c.id, status: c.status, severity: c.severity, message: c.message })),
+      checks: (result.checks || []).filter(c => c.status !== 'passed').map(c => ({ id: c.id, status: c.status, severity: c.severity, message: c.message })),
       unverifiedCriteria: result.unverifiedCriteria || [],
       scopeViolations: result.scopeViolations || [],
       openHardGaps: result.openHardGaps || [],
       requiredReviews: result.requiredReviews || [],
-    } : result);
+    }) : result);
   } else {
     const gating = isGatingCheck;
     const failed = result.checks.filter(gating).length;
@@ -1464,7 +1474,15 @@ export async function cmdCompound(argv, ctx = {}) {
   });
 
   if (flags.json) {
-    emitJson(flags, result);
+    emitJson(flags, flags.compact ? {
+      pass: result.pass,
+      exitCode: finalExit,
+      decision: result.decision || result.kind || null,
+      plan: result.plan || null,
+      verificationEvidence: result.verificationEvidence || null,
+      ...(result.blockedReason ? { blockedReason: result.blockedReason } : {}),
+      ...(result.completed ? { completed: result.completed } : {}),
+    } : result);
   } else {
     if (result.pass && result.kind === 'insight') {
       console.log(

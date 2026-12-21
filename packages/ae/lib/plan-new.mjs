@@ -299,6 +299,7 @@ export async function cmdPlanNew(argv) {
   const opts = { impacted: [], criteria: [], acceptance: [], constraints: [], intentSources: [] };
   let workspace = process.cwd();
   let json = false;
+  let compact = false;
   let dryRun = false;
   let toStdout = false;
   let autoStart = false;
@@ -342,6 +343,7 @@ export async function cmdPlanNew(argv) {
       workspace = path.resolve(value);
     }
     else if (a === '--json') json = true;
+    else if (a === '--compact') compact = true;
     else if (a === '--dry-run') dryRun = true;
     else if (a === '--stdout') toStdout = true;
     else if (a === '--start') autoStart = true;
@@ -424,7 +426,7 @@ export async function cmdPlanNew(argv) {
     const finalized = autoStart && !dryRun
       ? finalizeAutoStart({ workspace, home: harnessGlobalHome(), created, copilotHome: opts.copilotHome })
       : created;
-    if (json) console.log(redactedJson(finalized));
+    if (json) console.log(redactedJson(compact ? compactPlanNewOutput(finalized) : finalized));
     else {
       const ui = createStyle();
       console.log(ui.line({ state: finalized.gate && !finalized.gate.pass ? 'error' : 'ok', key: 'plan-new', value: dryRun ? `would create ${full}` : `${full}${finalized.started ? ' (started)' : ''}` }));
@@ -499,13 +501,24 @@ export async function cmdPlanNew(argv) {
   const finalized = autoStart && !dryRun
     ? finalizeAutoStart({ workspace, home: harnessGlobalHome(), created, copilotHome: opts.copilotHome })
     : created;
-  if (json) console.log(redactedJson(finalized));
+  if (json) console.log(redactedJson(compact ? compactPlanNewOutput(finalized) : finalized));
   else {
     const ui = createStyle();
     console.log(ui.line({ state: finalized.gate && !finalized.gate.pass ? 'error' : 'ok', key: 'plan-new', value: dryRun ? `would create ${rel}` : `${rel}${finalized.started ? ' (started)' : ''}` }));
     if (!finalized.started) console.log(ui.paint('muted', `${ui.arrow} ae gate --phase implement --plan ${rel} --json`));
   }
   return finalized.gate && !finalized.gate.pass ? 1 : 0;
+}
+
+function compactPlanNewOutput(res) {
+  return {
+    path: res.path,
+    created: res.created,
+    revision: res.revision,
+    ...(res.started !== undefined ? { started: res.started, startStatus: res.startStatus, gate: res.gate } : {}),
+    status: res.workflow?.plan?.status || null,
+    missing: res.missing || [],
+  };
 }
 
 function finalizeAutoStart({ workspace, home, created, copilotHome }) {

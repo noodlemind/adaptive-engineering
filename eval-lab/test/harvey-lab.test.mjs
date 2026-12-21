@@ -61,4 +61,18 @@ test('scoreLabVerdicts enforces LAB-AA v1.1 hallucination gate zeroing all-pass'
   const mock = runIndependentJudge({ criteria, deliverables: [{ rel: 'out.md', text: 'C-001 C-002' }], sources: [], driver: 'mock' });
   assert.equal(mock.verdicts.every(v => v.verdict === 'pass'), true);
   assert.equal(mock.parseOk, true);
+
+  const batched = scoreLabVerdicts({
+    criteria,
+    verdicts: [{ id: 'C-001', verdict: 'pass' }, { id: 'C-002', verdict: 'pass' }],
+    hallucinations: [],
+    aeCalls: [
+      { command: 'ae orient --read --context-version 2 --deliver --compact', exitCode: 0 },
+      { command: 'ae plan-new --file - --start --compact --json', exitCode: 0 },
+      { command: 'ae review assemble --packet latest --base HEAD --verify --compact --file - --json', exitCode: 0 },
+    ],
+    armDef: { id: 'ae-both', attach: 'both' },
+  });
+  assert.equal(batched.governance.flags.verified, true);
+  assert.equal(batched.governance.passed, true);
 });

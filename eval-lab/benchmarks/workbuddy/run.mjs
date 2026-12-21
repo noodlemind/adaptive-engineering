@@ -161,7 +161,7 @@ export function scoreWorkbuddyResult({
     const flags = {
       oriented: cmds.some(c => /\borient\b|ae_orient/.test(c)),
       planLocked: cmds.some(c => /\bplan-new\b|ae_plan_new/.test(c)),
-      verified: cmds.some(c => /\bverify\b|ae_verify/.test(c)),
+      verified: (aeCalls || []).some(c => /\bverify\b|ae_verify/.test(String(c.command || '')) || (/--verify\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
     };
     governance = { applicable: true, passed: flags.oriented && flags.planLocked && flags.verified, flags, aeCallCount: aeCalls.length, friction: { nonZeroExits } };
   }

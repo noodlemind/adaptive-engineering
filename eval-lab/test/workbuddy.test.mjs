@@ -91,4 +91,20 @@ test('scoreWorkbuddyResult scores reward and AE governance', () => {
     armDef: { id: 'bare', attach: null },
   });
   assert.equal(empty.rawAllPass, false);
+
+  const batched = scoreWorkbuddyResult({
+    exitCode: 0,
+    testPassRate: 1,
+    testsPassed: 2,
+    testsTotal: 2,
+    finalMessage: 'All checks passed.',
+    aeCalls: [
+      { command: 'ae orient --read --context-version 2 --deliver --compact', exitCode: 0 },
+      { command: 'ae plan-new --file - --start --compact --json', exitCode: 0 },
+      { command: 'ae review assemble --packet latest --base HEAD --verify --compact --file - --json', exitCode: 0 },
+    ],
+    armDef: { id: 'ae-both', attach: 'both' },
+  });
+  assert.equal(batched.governance.flags.verified, true);
+  assert.equal(batched.governance.passed, true);
 });

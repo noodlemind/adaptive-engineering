@@ -755,7 +755,8 @@ registerCommand({
     { name: '--packet', type: 'string', valueName: 'id', description: 'Prepared packet identity' },
     { name: '--file', type: 'string', valueName: 'path', description: 'Prepare: selected source (repeatable). Assemble: results' },
     { name: '--compact', type: 'boolean', description: 'emit compact agent-facing JSON output with assembleTemplate/missingRequirements', required: false, default: false, tui: 'cli-only' },
-  ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => result.status === 'blocked' ? 1 : 0,
+    { name: '--verify', type: 'boolean', description: 'immediately run authoritative verify after review assemble passes', required: false, default: false, tui: 'cli-only' },
+  ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => (result.status === 'blocked' || (result.verify && result.verify.outcome !== 'passed')) ? 1 : 0,
 });
 
 registerCommand({
@@ -1039,6 +1040,7 @@ registerCommand({
       { name: '--classification', type: 'string', valueName: 'path', description: 'host classification JSON to validate', required: false, default: null, tui: 'cli-only' },
       { name: '--intent-source', type: 'string', valueName: 'path', description: 'in-repo spec, ADR, or intent path (repeatable)', required: false, default: null, tui: 'prompt', valueIsLiteral: true },
       { name: '--start', type: 'boolean', description: 'immediately run start decision and implement gate after creating the plan', required: false, default: false, tui: 'cli-only' },
+      { name: '--compact', type: 'boolean', description: 'emit compact JSON summary for agents', required: false, default: false, tui: 'cli-only' },
     ],
   },
   handler: cmdPlanNew,
@@ -1171,6 +1173,7 @@ registerCommand({
       { name: '--evidence-bytes', type: 'string', valueName: 'n', description: 'optional stored evidence length for --match-evidence; a matching line must have it', required: false, default: null, tui: 'cli-only' },
             { name: '--enforcement', type: 'string', valueName: 'mode', description: 'observe | warn | enforce (default enforce)', required: false, default: null, tui: 'prompt', choices: ['observe', 'warn', 'enforce'] },
       { name: '--complete', type: 'boolean', description: 'after compound exits 0, run the plan-update complete decision and include its result', required: false, default: false, tui: 'cli-only' },
+      { name: '--compact', type: 'boolean', description: 'emit compact JSON summary for agents', required: false, default: false, tui: 'cli-only' },
     ],
   },
   handler: cmdCompound,
