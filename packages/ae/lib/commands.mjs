@@ -1006,7 +1006,18 @@ export async function cmdGate(argv) {
   });
 
   if (flags.json) {
-    emitJson(flags, result);
+    if (flags.compact) {
+      emitJson(flags, {
+        pass: result.pass,
+        phase: result.phase,
+        plan: result.plan?.path || null,
+        blockedReason: result.blockedReason || null,
+        failedChecks: (result.checks || []).filter((c) => !c.pass).map((c) => ({ id: c.id, message: c.message })),
+        nextTools: result.nextTools || [],
+      });
+    } else {
+      emitJson(flags, result);
+    }
   } else {
     const failed = result.checks.filter((c) => !c.pass).length;
     console.log(

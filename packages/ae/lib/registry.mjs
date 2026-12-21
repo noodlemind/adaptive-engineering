@@ -329,6 +329,9 @@ export function validateArgs(entry, argv) {
       if (entry.name === 'compound' && compoundLineMayBeSplit(argv)) {
         throw usageError('unknown flag (not shown, because it may be part of an unquoted evidence line)', `ae help ${entry.name}`);
       }
+      if (entry.name === 'status' && ['--trust', '--trustOnly', '--trust-only'].includes(flagName)) {
+        throw usageError(`unknown flag: ${flagName}`, 'Use ae trust status --json to inspect workspace trust');
+      }
       throw usageError(`unknown flag: ${flagName}`, hint);
     }
     if (def.type !== 'boolean' || eq === -1) present.add(def.name);
@@ -1102,6 +1105,7 @@ registerCommand({
             { name: '--strict-intent', type: 'boolean', description: 'fail locked plans missing intent fields', required: false, default: false, tui: 'cli-only' },
       { name: '--allow-inplace', type: 'boolean', description: 'allow implement on the current branch instead of a linked worktree', required: false, default: false, tui: 'cli-only' },
       { name: '--enforcement', type: 'string', valueName: 'mode', description: 'observe | warn | enforce (default enforce)', required: false, default: null, tui: 'prompt', choices: ['observe', 'warn', 'enforce'] },
+      { name: '--compact', type: 'boolean', description: 'emit compact JSON summary for agents', required: false, default: false, tui: 'cli-only' },
     ],
   },
   handler: cmdGate,

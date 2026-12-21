@@ -297,6 +297,12 @@ function compactImpactAndProbes(packet) {
   if (hints.length < 3 && /\b(async|await|Promise|lock|mutex|thread|retry|timeout)\b/.test(diff)) {
     hints.push('Check rejection/cancellation, retry idempotency, and ordering.');
   }
+  if (hints.length < 3 && /(?:\/\/\s*2|\b(?:center|offset|window|slice|step|position|index)\b)/.test(diff)) {
+    hints.push('Check even/odd sizes, off-by-one boundaries, and non-default parameter combinations.');
+  }
+  if (hints.length < 3 && /\b(?:isinstance|has\(|return None|except\b)/.test(diff)) {
+    hints.push('Verify this fixes the root cause rather than masking a symptom that sibling callers still hit.');
+  }
   return { impactFiles, probeHints: hints.slice(0, 3) };
 }
 
@@ -348,13 +354,20 @@ export async function reviewResultOf(argv) {
   if (!text || Buffer.byteLength(text) > 1024 * 1024) throw usage('Review input is absent, unreadable, or too large');
   let input;
   try { input = JSON.parse(text); } catch { throw usage('Review input must be JSON'); }
+  if (flags.packet && input && typeof input === 'object' && input.packet && input.packet !== flags.packet) {
+    throw usage('--packet must match input.packet');
+  }
+  const effectivePacketId = flags.packet || (input && typeof input === 'object' && typeof input.packet === 'string' ? input.packet : null);
+  const normalizedInput = input && typeof input === 'object' && !Array.isArray(input) && !input.packet && effectivePacketId
+    ? { ...input, packet: effectivePacketId }
+    : input;
   // Loaded on demand: decision-agent already imports this module, and only assembly with verifications reads it.
   let verificationFor;
-  if (input?.verifications !== undefined) {
+  if (normalizedInput?.verifications !== undefined) {
     const { findingVerification } = await import('./decision-agent.mjs');
     verificationFor = requestId => findingVerification({ workspace, home: flags.harnessHome, requestId });
   }
-  const result = assembleReview({ workspace, plan, home: flags.harnessHome, packetId: flags.packet, input, copilotHome, dryRun: flags.dryRun, verificationFor });
+  const result = assembleReview({ workspace, plan, home: flags.harnessHome, packetId: effectivePacketId, input: normalizedInput, copilotHome, dryRun: flags.dryRun, verificationFor });
   const recordPath = `reviews/records/${result.id}.json`;
   if (flags.compact) {
     const missingReviewers = result.coverage?.missing || [];

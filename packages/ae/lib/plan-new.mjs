@@ -350,7 +350,7 @@ export async function cmdPlanNew(argv) {
   if (file) {
     if (Object.keys(opts).some(key => !['impacted', 'criteria', 'acceptance', 'constraints', 'intentSources', 'copilotHome'].includes(key)) || [opts.impacted, opts.criteria, opts.acceptance, opts.constraints, opts.intentSources].some(values => values.length)) throw new Error('plan-new: --file cannot be combined with authoring flags');
     const raw = file === '-' ? readBoundedInput() : readFileNoFollow(path.resolve(workspace, file), { maxBytes: 1024 * 1024 });
-    if (file === '-' && !raw) throw new Error('plan-new: decision on stdin is missing, unreadable, or over 1 MiB');
+    if (file === '-' && !raw) throw new Error('plan-new: decision on stdin is missing, unreadable, or over 1 MiB — pass JSON via heredoc: ae plan-new --file - --start --json <<\'EOF\'\n{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"..."}\nEOF');
     let input;
     try { input = JSON.parse(raw); } catch { throw new Error('plan-new: decision file must contain valid JSON'); }
     const keys = ['version', 'format', 'slug', 'type', 'title', 'goal', 'acceptance', 'constraints', 'scope', 'check', 'intentSources', 'risk', 'status', 'notes', 'phases', 'outputs', 'skillsUsed', 'verificationRecipe', 'playbook', 'start'];

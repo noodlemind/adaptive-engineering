@@ -116,7 +116,7 @@ export function scoreSweBenchResult({ failToPass, passToPass, f2pResults, p2pRes
     const flags = {
       oriented: cmds.some(c => /\borient\b|ae_orient/.test(c)),
       planLocked: cmds.some(c => /\bplan-new\b|ae_plan_new/.test(c)),
-      gated: cmds.some(c => /\bgate\b|ae_gate/.test(c)),
+      gated: (aeCalls || []).some(c => (/\bgate\b|ae_gate|\bplan-new\b[^\n]*--start|\bplan-update\b[^\n]*\bstart\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
       reviewed: cmds.some(c => /\breview\s+assemble\b|ae_review_assemble/.test(c)),
       verified: cmds.some(c => /\bverify\b|ae_verify/.test(c)),
       compounded: cmds.some(c => /\bcompound\b|ae_compound/.test(c)),

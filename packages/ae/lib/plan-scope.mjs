@@ -37,6 +37,8 @@ export function matchesScope(file, allowed) {
   });
 }
 
+const EPHEMERAL_UNTRACKED_CACHE = /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache)(?:\/|$)|\.py[cod]$|(?:^|\/)\.coverage(?:\.[^/]+)?$/;
+
 export function collectChangedFiles(workspace, base = null) {
   return cachedGitObservation(['changed', path.resolve(workspace), base], () => readChangedFiles(workspace, base));
 }
@@ -65,7 +67,8 @@ function readChangedFiles(workspace, base) {
     return { files: [], error: untracked.error?.message || String(untracked.stderr || '').trim() || 'git ls-files failed' };
   }
 
-  const files = [...new Set([...lines(diff.stdout), ...lines(untracked.stdout)])]
+  const untrackedFiles = lines(untracked.stdout).filter((file) => !EPHEMERAL_UNTRACKED_CACHE.test(file));
+  const files = [...new Set([...lines(diff.stdout), ...untrackedFiles])]
     .filter((file) => !file.startsWith('.harness/'))
     .sort();
   return { files, error: null };

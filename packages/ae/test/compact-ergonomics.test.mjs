@@ -355,3 +355,55 @@ test('evo2: checks configureTemplate, configure error example, top-level scope h
   assert.match(String(verData.nextAction || ''), /plan-update/);
   assert.match(String(verData.nextAction || ''), /review prepare/);
 });
+
+test('evo3: untracked pycache ignored in scope, review assemble infers packet id, gate --compact, and status --trust hint', t => {
+  const f = fixture(t);
+
+  // 1) status --trust hint redirects to ae trust status --json.
+  const badStatus = f.runAe(['status', '--trust', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(badStatus.status, 2);
+  assert.match(JSON.parse(badStatus.stderr).error.hint, /ae trust status --json/);
+
+  // 2) plan-new --start + gate --compact.
+  const planRes = f.runAe(['plan-new', '--file', '-', '--start', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    format: 'short',
+    slug: 'evo3-checks',
+    goal: 'Handle center window edge case',
+    acceptance: ['add handles center offset'],
+    constraints: ['Keep API'],
+    scope: ['src/math.js'],
+    check: 'unit-test',
+  }));
+  assert.equal(planRes.status, 0, `${planRes.stderr}\n${planRes.stdout}`);
+  const planData = JSON.parse(planRes.stdout);
+  const gateRes = f.runAe(['gate', '--phase', 'implement', '--plan', planData.path, '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(gateRes.status, 0, `${gateRes.stderr}\n${gateRes.stdout}`);
+  const gateData = JSON.parse(gateRes.stdout);
+  assert.equal(gateData.pass, true);
+  assert.ok(Array.isArray(gateData.failedChecks));
+
+  // 3) untracked __pycache__/*.pyc does NOT fail scope/verify; tracked edit outside scope still fails.
+  fs.mkdirSync(path.join(f.workspace, 'src', '__pycache__'), { recursive: true });
+  fs.writeFileSync(path.join(f.workspace, 'src', '__pycache__', 'math.cpython-311.pyc'), 'bytecode');
+  fs.writeFileSync(path.join(f.workspace, 'src', 'math.js'), 'export function add(a, b) {\n  const offset = Math.floor(2 / 2);\n  return a + b + offset - offset;\n}\n');
+
+  const prepRes = f.runAe(['review', 'prepare', '--plan', planData.path, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(prepRes.status, 0, `${prepRes.stderr}\n${prepRes.stdout}`);
+  const prep = JSON.parse(prepRes.stdout);
+  assert.ok(!prep.changedFiles.some(p => p.includes('__pycache__')), `unexpected __pycache__ in changedFiles: ${JSON.stringify(prep.changedFiles)}`);
+  assert.ok(prep.probeHints.some(h => /off-by-one|even\/odd/i.test(h)), `expected window/offset probeHint in ${JSON.stringify(prep.probeHints)}`);
+
+  // 4) review assemble works WITHOUT --packet when input.packet is present, and rejects mismatch.
+  const mismatch = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'a'.repeat(64), '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  assert.equal(mismatch.status, 2);
+  assert.match(`${mismatch.stderr}\n${mismatch.stdout}`, /--packet must match input\.packet/);
+
+  const inferRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  assert.equal(inferRes.status, 0, `${inferRes.stderr}\n${inferRes.stdout}`);
+  assert.equal(JSON.parse(inferRes.stdout).status, 'ok');
+
+  const verRes = f.runAe(['verify', '--plan', planData.path, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(verRes.status, 0, `${verRes.stderr}\n${verRes.stdout}`);
+  assert.equal(JSON.parse(verRes.stdout).outcome, 'passed');
+});
