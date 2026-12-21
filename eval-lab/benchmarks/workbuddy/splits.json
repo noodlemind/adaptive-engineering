@@ -1,0 +1,280 @@
+{
+  "schema": "ae-workbuddy-code-splits-v1",
+  "dataset": "tencent/workbuddy-bench (wb-bench-code-v1.0)",
+  "createdAt": "2026-12-21T10:27:43.290Z",
+  "totalDiscovered": 80,
+  "dev": [
+    {
+      "taskId": "api_contract-hard-markup_errors",
+      "category": "api-contract",
+      "difficulty": "hard",
+      "repo": "Textualize/rich",
+      "complexity": "L5",
+      "workspaceBytes": 945,
+      "split": "dev"
+    },
+    {
+      "taskId": "data_quality-hard-label_conflicts",
+      "category": "data-quality",
+      "difficulty": "hard",
+      "repo": "synthetic/algo-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1698,
+      "split": "dev"
+    },
+    {
+      "taskId": "feature-easy-add_python_dotenv_disabled",
+      "category": "feature",
+      "difficulty": "easy",
+      "repo": "python-dotenv",
+      "complexity": "L4",
+      "workspaceBytes": 28502,
+      "split": "dev"
+    },
+    {
+      "taskId": "model_evaluation-hard-calibration_bins",
+      "category": "model-evaluation",
+      "difficulty": "hard",
+      "repo": "synthetic/algo-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1450,
+      "split": "dev"
+    },
+    {
+      "taskId": "product_analytics-hard-ab_test_analysis",
+      "category": "product-analytics",
+      "difficulty": "hard",
+      "repo": "synthetic/pm-data-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1571,
+      "split": "dev"
+    },
+    {
+      "taskId": "python_port-medium-audio_scan",
+      "category": "python-port",
+      "difficulty": "medium",
+      "repo": "Borewit/music-metadata",
+      "complexity": "L3",
+      "workspaceBytes": 102304363,
+      "split": "dev"
+    },
+    {
+      "taskId": "reliability-hard-ack_after_success",
+      "category": "reliability",
+      "difficulty": "hard",
+      "repo": "celery/celery",
+      "complexity": "L5",
+      "workspaceBytes": 1382,
+      "split": "dev"
+    },
+    {
+      "taskId": "schema_behavior-hard-oneof_best_error",
+      "category": "schema-behavior",
+      "difficulty": "hard",
+      "repo": "jsonschema",
+      "complexity": "L4",
+      "workspaceBytes": 1610,
+      "split": "dev"
+    },
+    {
+      "taskId": "testing-hard-router_matching",
+      "category": "testing",
+      "difficulty": "hard",
+      "repo": "pallets/werkzeug",
+      "complexity": "L4",
+      "workspaceBytes": 1529,
+      "split": "dev"
+    },
+    {
+      "taskId": "api_contract-hard-openapi_params",
+      "category": "api-contract",
+      "difficulty": "hard",
+      "repo": "tiangolo/fastapi",
+      "complexity": "L4",
+      "workspaceBytes": 858,
+      "split": "dev"
+    },
+    {
+      "taskId": "data_quality-hard-outlier_winsorize",
+      "category": "data-quality",
+      "difficulty": "hard",
+      "repo": "synthetic/algo-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1613,
+      "split": "dev"
+    },
+    {
+      "taskId": "feature-easy-dictofitems_type_for_configura",
+      "category": "feature",
+      "difficulty": "easy",
+      "repo": "mkdocs",
+      "complexity": "L4",
+      "workspaceBytes": 4020940,
+      "split": "dev"
+    },
+    {
+      "taskId": "model_evaluation-hard-multiclass_report",
+      "category": "model-evaluation",
+      "difficulty": "hard",
+      "repo": "synthetic/algo-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1408,
+      "split": "dev"
+    },
+    {
+      "taskId": "product_analytics-hard-day7_retention",
+      "category": "product-analytics",
+      "difficulty": "hard",
+      "repo": "synthetic/pm-data-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1398,
+      "split": "dev"
+    },
+    {
+      "taskId": "python_port-medium-blog_tags",
+      "category": "python-port",
+      "difficulty": "medium",
+      "repo": "getzola/zola",
+      "complexity": "L3",
+      "workspaceBytes": 49662066,
+      "split": "dev"
+    }
+  ],
+  "held-out": [
+    {
+      "taskId": "bug_fix-easy-a_crash_in_local",
+      "category": "bug-fix",
+      "difficulty": "easy",
+      "repo": "asgiref",
+      "complexity": "L3",
+      "workspaceBytes": 40262,
+      "split": "held-out"
+    },
+    {
+      "taskId": "data_reporting-hard-invoice_line_export",
+      "category": "data-reporting",
+      "difficulty": "hard",
+      "repo": "synthetic/pm-data-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1605,
+      "split": "held-out"
+    },
+    {
+      "taskId": "feature_pipeline-hard-cross_categorical",
+      "category": "feature-pipeline",
+      "difficulty": "hard",
+      "repo": "synthetic/algo-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1530,
+      "split": "held-out"
+    },
+    {
+      "taskId": "performance-hard-help_format_cache",
+      "category": "performance",
+      "difficulty": "hard",
+      "repo": "pallets/click",
+      "complexity": "L4",
+      "workspaceBytes": 1435,
+      "split": "held-out"
+    },
+    {
+      "taskId": "product_policy-medium-coupon_eligibility",
+      "category": "product-policy",
+      "difficulty": "medium",
+      "repo": "synthetic/pm-data-workspace",
+      "complexity": "L3",
+      "workspaceBytes": 1687,
+      "split": "held-out"
+    },
+    {
+      "taskId": "refactor-hard-sync_async_bridge",
+      "category": "refactor",
+      "difficulty": "hard",
+      "repo": "django/asgiref",
+      "complexity": "L4",
+      "workspaceBytes": 1314,
+      "split": "held-out"
+    },
+    {
+      "taskId": "repo_understanding-hard-build_pipeline",
+      "category": "repo-understanding",
+      "difficulty": "hard",
+      "repo": "jekyll",
+      "complexity": "L4",
+      "workspaceBytes": 1472672,
+      "split": "held-out"
+    },
+    {
+      "taskId": "security_hardening-hard-archive_path_traversal",
+      "category": "security-hardening",
+      "difficulty": "hard",
+      "repo": "python/cpython",
+      "complexity": "L5",
+      "workspaceBytes": 1339,
+      "split": "held-out"
+    },
+    {
+      "taskId": "tool_behavior-easy-diagnostics_and_observability",
+      "category": "tool-behavior",
+      "difficulty": "easy",
+      "repo": "poetry",
+      "complexity": "L3",
+      "workspaceBytes": 4821394,
+      "split": "held-out"
+    },
+    {
+      "taskId": "bug_fix-easy-filtered_relation_queryset_arg",
+      "category": "bug-fix",
+      "difficulty": "easy",
+      "repo": "django",
+      "complexity": "L3",
+      "workspaceBytes": 10367840,
+      "split": "held-out"
+    },
+    {
+      "taskId": "data_reporting-hard-support_sla",
+      "category": "data-reporting",
+      "difficulty": "hard",
+      "repo": "synthetic/pm-data-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1477,
+      "split": "held-out"
+    },
+    {
+      "taskId": "feature_pipeline-hard-text_hashing",
+      "category": "feature-pipeline",
+      "difficulty": "hard",
+      "repo": "synthetic/algo-workspace",
+      "complexity": "L4",
+      "workspaceBytes": 1548,
+      "split": "held-out"
+    },
+    {
+      "taskId": "performance-hard-selector_cache",
+      "category": "performance",
+      "difficulty": "hard",
+      "repo": "scrapy/parsel",
+      "complexity": "L4",
+      "workspaceBytes": 1787,
+      "split": "held-out"
+    },
+    {
+      "taskId": "product_policy-medium-refund_policy",
+      "category": "product-policy",
+      "difficulty": "medium",
+      "repo": "synthetic/pm-data-workspace",
+      "complexity": "L3",
+      "workspaceBytes": 1734,
+      "split": "held-out"
+    },
+    {
+      "taskId": "refactor-hard-validation_error_paths",
+      "category": "refactor",
+      "difficulty": "hard",
+      "repo": "python-jsonschema/jsonschema",
+      "complexity": "L4",
+      "workspaceBytes": 1343,
+      "split": "held-out"
+    }
+  ]
+}

@@ -291,12 +291,14 @@ async function runSingleTask({ taskMeta, armDef, opts, snapshotId, sdk, trialDir
     }
 
     // Attach AE cleanly (without disturbing any pre-existing .git history on git tasks!).
+    let aeAttached = false;
     if (armDef.attach) {
       const hasGit = await runCmd(sandbox, 'sh', ['-c', `test -d '${finalWorkdir}/.git'`], { cwd: finalWorkdir, env });
       if (hasGit.exitCode === 0) {
         const initRes = await runCmd(sandbox, 'ae', ['init-repo', '--workspace', finalWorkdir, '--ae-home', '/ae-state', '--attach', armDef.attach, '--json'], { cwd: finalWorkdir, env, timeoutMs: 60_000 });
         if (initRes.exitCode === 0) {
           await runCmd(sandbox, 'ae', ['trust', 'approve', '--workspace', finalWorkdir, '--ae-home', '/ae-state', '--json'], { cwd: finalWorkdir, env });
+          aeAttached = true;
         }
       }
     }
@@ -314,8 +316,8 @@ async function runSingleTask({ taskMeta, armDef, opts, snapshotId, sdk, trialDir
       }
     }
 
-    const prompt = armDef.attach
-      ? `${instruction}\n\n(If Adaptive Engineering is attached in AGENTS.md, follow its orient -> plan -> gate -> edit -> verify workflow while preserving any task-specific git state.)`
+    const prompt = aeAttached
+      ? `${instruction}\n\nFollow the AE lifecycle in \`AGENTS.md\` (run \`ae orient --read --context-version 2 --deliver --compact\`, create/lock a short plan, gate, edit, verify) while preserving any task-specific git state.`
       : instruction;
     fs.writeFileSync(path.join(trialDir, 'prompt.txt'), prompt, 'utf8');
     const agentCmd = buildAgentCommand({ driver: opts.driver, provider: opts.provider, model: opts.model, prompt });
@@ -352,7 +354,7 @@ async function runSingleTask({ taskMeta, armDef, opts, snapshotId, sdk, trialDir
     return {
       status: agentRes.exitCode === 124 ? 'timeout' : 'ok',
       wallMs,
-      driver: { turns: parsedDriver.turns, tokens: parsedDriver.tokens, aeCallCount: parsedDriver.aeCalls.length },
+      driver: { turns: parsedDriver.turns, tokens: parsedDriver.tokens, aeCallCount: parsedDriver.aeCalls.length, aeAttached },
       score,
     };
   } finally {
