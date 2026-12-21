@@ -1,0 +1,249 @@
+{
+  "schema": "ae-tbench-splits-v1",
+  "dataset": "harbor-framework/terminal-bench-2",
+  "createdAt": "2026-12-21T10:15:06.836Z",
+  "dev": [
+    {
+      "taskId": "break-filter-js-from-html",
+      "difficulty": "medium",
+      "category": "security",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "build-pmars",
+      "difficulty": "medium",
+      "category": "software-engineering",
+      "baseImage": "debian:13.0-slim",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "code-from-image",
+      "difficulty": "medium",
+      "category": "software-engineering",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "crack-7z-hash",
+      "difficulty": "medium",
+      "category": "security",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "db-wal-recovery",
+      "difficulty": "medium",
+      "category": "file-operations",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "feal-linear-cryptanalysis",
+      "difficulty": "hard",
+      "category": "mathematics",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "financial-document-processor",
+      "difficulty": "medium",
+      "category": "data-processing",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "fix-git",
+      "difficulty": "easy",
+      "category": "software-engineering",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app/personal-site",
+      "split": "dev"
+    },
+    {
+      "taskId": "git-leak-recovery",
+      "difficulty": "medium",
+      "category": "software-engineering",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "headless-terminal",
+      "difficulty": "medium",
+      "category": "software-engineering",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "large-scale-text-editing",
+      "difficulty": "medium",
+      "category": "file-operations",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "log-summary-date-ranges",
+      "difficulty": "medium",
+      "category": "data-processing",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "merge-diff-arc-agi-task",
+      "difficulty": "medium",
+      "category": "debugging",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "multi-source-data-merger",
+      "difficulty": "medium",
+      "category": "data-processing",
+      "baseImage": "python:3.11-slim",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    },
+    {
+      "taskId": "openssl-selfsigned-cert",
+      "difficulty": "medium",
+      "category": "security",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "dev"
+    }
+  ],
+  "held-out": [
+    {
+      "taskId": "build-cython-ext",
+      "difficulty": "medium",
+      "category": "debugging",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "cancel-async-tasks",
+      "difficulty": "hard",
+      "category": "software-engineering",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "configure-git-webserver",
+      "difficulty": "hard",
+      "category": "system-administration",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "custom-memory-heap-crash",
+      "difficulty": "medium",
+      "category": "debugging",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "feal-differential-cryptanalysis",
+      "difficulty": "hard",
+      "category": "mathematics",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "filter-js-from-html",
+      "difficulty": "medium",
+      "category": "security",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "fix-code-vulnerability",
+      "difficulty": "hard",
+      "category": "security",
+      "baseImage": "python:3.11-slim",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "gcode-to-text",
+      "difficulty": "medium",
+      "category": "file-operations",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "git-multibranch",
+      "difficulty": "medium",
+      "category": "system-administration",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "kv-store-grpc",
+      "difficulty": "medium",
+      "category": "software-engineering",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "largest-eigenval",
+      "difficulty": "medium",
+      "category": "mathematics",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "mailman",
+      "difficulty": "medium",
+      "category": "system-administration",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "model-extraction-relu-logits",
+      "difficulty": "hard",
+      "category": "mathematics",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "nginx-request-logging",
+      "difficulty": "medium",
+      "category": "system-administration",
+      "baseImage": "python:3.13-slim-bookworm",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    },
+    {
+      "taskId": "password-recovery",
+      "difficulty": "hard",
+      "category": "security",
+      "baseImage": "ubuntu:24.04",
+      "finalWorkdir": "/app",
+      "split": "held-out"
+    }
+  ]
+}
