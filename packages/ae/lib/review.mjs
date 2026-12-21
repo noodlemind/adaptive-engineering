@@ -13,7 +13,7 @@ import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, stripRuntimePrefix } from
 import { resolveCopilotHome } from './paths.mjs';
 import { redactedJson } from './redact.mjs';
 import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources, reviewHash, stableJson, compareText, DOCUMENT_REVIEW_DEFINITIONS, FLOW_REVIEWER } from './review-preparation.mjs';
-import { synthesizeReview, renderReview } from './review-synthesis.mjs';
+import { synthesizeReview, renderReview, FLOW_CLASSES } from './review-synthesis.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import * as nativeSpecialists from './native-specialist-observation.mjs';
 
@@ -123,6 +123,28 @@ export function prepareReview({ workspace, plan, base = null, copilotHome, kind 
 const PROSE_OR_MEDIA = /\.(?:md|markdown|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico)$/i;
 const touchesSource = files => (Array.isArray(files) ? files : []).some(file => !PROSE_OR_MEDIA.test(String(file)));
 
+function buildAssembleTemplate(packet) {
+  const needsFlowLedger = packet.kind !== 'document' && packet.required.includes(FLOW_REVIEWER) && touchesSource(packet.scope?.changedFiles);
+  const results = packet.required.map(reviewer => {
+    const entry = { reviewer, status: 'completed', findings: [], residual_risks: [], testing_gaps: [] };
+    if (reviewer === FLOW_REVIEWER && needsFlowLedger) {
+      entry.flow_ledger = FLOW_CLASSES.map(flow_class => ({
+        flow_class,
+        entry: '<fn>',
+        input: '<case>',
+        path: ['<file>:<line>'],
+        expected: '<expected>',
+        observed: '<observed>',
+        verdict: flow_class === 'positive' ? 'pass' : 'not-applicable',
+        test: flow_class === 'positive' ? '<test-file>: <case>' : null,
+        finding: null,
+      }));
+    }
+    return entry;
+  });
+  return { needsFlowLedger, template: { packet: packet.id, results } };
+}
+
 export function assembleReview({ workspace, plan, packetId, input, copilotHome, dryRun = false, home, verificationFor }) {
   const recordRoot = planRecordRoot(workspace, plan);
   const recordHome = plan ? planHome(workspace, plan, home) : home;
@@ -132,7 +154,7 @@ export function assembleReview({ workspace, plan, packetId, input, copilotHome, 
   if (packet.version !== 2) throw usage('Review packet version requires current preparation; version 1 records remain readable');
   const scope = packetScopeNow(workspace, plan, packet, copilotHome);
   if (packet.plan !== (plan?.path || null) || JSON.stringify(scope) !== JSON.stringify(packet.scope) || (packet.version === 2 && !preparationIsCurrent(workspace, packet.preparation, { plan, home, copilotHome }))) throw usage('Review packet is stale; prepare and review the current scope');
-  if (input?.packet !== packetId || !Array.isArray(input.results)) throw usage('Results must reference the packet and contain a results array — example: {"packet":"<packet-id>","results":[{"reviewer":"<name>","findings":[]}]}');
+  if (input?.packet !== packetId || !Array.isArray(input.results)) throw usage('Results must reference the packet and contain a results array — example: {"packet":"<packet-id>","results":[{"reviewer":"<name>","status":"completed","findings":[],"residual_risks":[],"testing_gaps":[]}]}');
   const synthesis = synthesizeReview(workspace, packet.required, input, packet.preparation?.failures || [], packet.kind === 'document' ? packet.preparation.refs : [], scope.mode === 'selected-document-v1', {
     requireIndependent: Boolean(packet.adaptive?.independentReview), providers: packet.preparation?.providers || [],
     // A diff of only prose or media files needs no flow ledger; one that is supplied is still checked.
@@ -226,7 +248,26 @@ export async function reviewResultOf(argv) {
   const copilotHome = resolveCopilotHome(flags.copilotHome);
   if (verb === 'prepare') {
     const packet = prepareReview({ workspace, plan, home: flags.harnessHome, base: flags.base, copilotHome, kind: flags.domain || 'code', reviewers: flags.reviewers || [], files: flags.files, maxBytes: argv.some(a => a.startsWith('--max-bytes')) ? flags.maxBytes : 16384, dryRun: flags.dryRun });
-    return { ...packet, packetPath: `reviews/packets/${packet.id}.json`, persisted: !flags.dryRun };
+    const packetPath = `reviews/packets/${packet.id}.json`;
+    if (flags.compact) {
+      const { needsFlowLedger, template } = buildAssembleTemplate(packet);
+      return {
+        id: packet.id,
+        packetPath,
+        persisted: !flags.dryRun,
+        plan: packet.plan,
+        kind: packet.kind,
+        required: packet.required,
+        changedFiles: packet.scope?.changedFiles || [],
+        failures: packet.preparation?.failures || [],
+        flowLedgerRequired: needsFlowLedger,
+        ...(needsFlowLedger ? {
+          flowLedgerRules: 'All 8 flow_classes required per traced entry; path hops must be existing <file>:<line> lines; verdict "pass" requires an existing test file path in test (use "gap" with test:null if untested; "not-applicable" allowed for non-positive classes with path:[]).',
+        } : {}),
+        assembleTemplate: template,
+      };
+    }
+    return { ...packet, packetPath, persisted: !flags.dryRun };
   }
   const text = flags.files?.length && flags.files[0] !== '-' ? readFileNoFollow(path.resolve(workspace, flags.files[0]), { maxBytes: 1024 * 1024 }) : readBoundedInput();
   if (!text || Buffer.byteLength(text) > 1024 * 1024) throw usage('Review input is absent, unreadable, or too large');
@@ -240,6 +281,36 @@ export async function reviewResultOf(argv) {
   }
   const result = assembleReview({ workspace, plan, home: flags.harnessHome, packetId: flags.packet, input, copilotHome, dryRun: flags.dryRun, verificationFor });
   const recordPath = `reviews/records/${result.id}.json`;
+  if (flags.compact) {
+    const missingReviewers = result.coverage?.missing || [];
+    const reviewerErrors = result.results
+      .filter(entry => Array.isArray(entry.errors) && entry.errors.length)
+      .map(entry => ({ reviewer: entry.reviewer, errors: entry.errors }));
+    const missingRequirements = [
+      ...missingReviewers.map(reviewer => ({ reviewer, reason: 'missing' })),
+      ...reviewerErrors,
+    ];
+    let nextAction = null;
+    if (result.status === 'blocked') {
+      const flowErr = reviewerErrors.some(e => e.reviewer === FLOW_REVIEWER && e.errors.some(m => /flow_ledger/i.test(m)));
+      const names = [...new Set([...missingReviewers, ...reviewerErrors.map(e => e.reviewer).filter(Boolean)])];
+      nextAction = `Fix and resubmit ae review assemble --packet ${result.packet} --compact for: ${names.join(', ') || 'failed entries'}${flowErr ? ' (ensure spec-flow-analyzer flow_ledger covers all 8 flow_classes with valid file:line hops and test paths)' : ''}.`;
+    }
+    const findings = result.findings || [];
+    return {
+      status: result.status,
+      id: result.id,
+      packet: result.packet,
+      recordPath,
+      persisted: !flags.dryRun,
+      coverage: result.coverage,
+      missingRequirements,
+      nextAction,
+      findingsCount: findings.length,
+      criticalCount: findings.filter(f => f.severity === 'P1').length,
+      findings,
+    };
+  }
   const rendered = renderReview({ ...result, recordPath });
   return { ...result, results: result.results.map(({ raw, ...entry }) => entry), recordPath, report: rendered.text, reportOmittedRows: rendered.omittedRows, persisted: !flags.dryRun };
 }

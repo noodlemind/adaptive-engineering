@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { FLOW_CLASSES } from '../lib/review-synthesis.mjs';
+import { writeChecks } from './helpers/cli-fixtures.mjs';
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
+
+function fixture(t) {
+  const rawRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-compact-'));
+  const root = fs.realpathSync.native(rawRoot);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const workspace = path.join(root, 'repo');
+  const home = path.join(root, 'ae-home');
+  const copilotHome = path.join(root, 'copilot');
+  fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(workspace, 'test'), { recursive: true });
+  fs.mkdirSync(copilotHome, { recursive: true });
+  const git = args => {
+    const r = spawnSync('git', args, { cwd: workspace, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  git(['init', '-q']);
+  git(['config', 'user.name', 'Test']);
+  git(['config', 'user.email', 'test@example.test']);
+  fs.writeFileSync(path.join(workspace, 'package.json'), JSON.stringify({ name: 'demo', type: 'module', scripts: { test: 'node --test' } }, null, 2));
+  fs.writeFileSync(path.join(workspace, 'src', 'math.js'), 'export function add(a, b) {\n  return a + b;\n}\n');
+  fs.writeFileSync(path.join(workspace, 'test', 'math.test.js'), 'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { add } from "../src/math.js";\ntest("add", () => assert.equal(add(1, 2), 3));\n');
+  writeChecks(workspace, {
+    'unit-test': { command: [process.execPath, '-e', 'process.exit(0)'] },
+  });
+  git(['add', '.']);
+  git(['commit', '-qm', 'init']);
+
+  const runAe = (args, input = undefined) => spawnSync(process.execPath, [binPath, ...args], {
+    encoding: 'utf8',
+    input,
+    env: {
+      ...process.env,
+      HOME: root,
+      AE_HOME: home,
+      COPILOT_HOME: copilotHome,
+    },
+  });
+
+  // Ensure checks configured & workspace trusted cleanly.
+  const initRes = runAe(['init-repo', '--workspace', workspace, '--ae-home', home, '--copilot-home', copilotHome, '--json']);
+  assert.equal(initRes.status, 0, initRes.stderr);
+  git(['add', '.']);
+  git(['commit', '-qm', 'init-ae']);
+  const checkRes = runAe(['checks', 'list', '--workspace', workspace, '--ae-home', home, '--copilot-home', copilotHome, '--json']);
+  assert.equal(checkRes.status, 0, checkRes.stderr);
+  const checksList = JSON.parse(checkRes.stdout);
+  const firstCheck = checksList.checks?.[0]?.name || checksList.available?.[0]?.name || checksList.configured?.[0]?.name;
+
+  const trustRes = runAe(['trust', 'approve', '--workspace', workspace, '--ae-home', home, '--json']);
+  assert.equal(trustRes.status, 0, trustRes.stderr);
+
+  return { root, workspace, home, copilotHome, git, runAe, firstCheck };
+}
+
+test('orient --compact returns substantially smaller payload with core actionable fields', t => {
+  const f = fixture(t);
+  const full = f.runAe(['orient', '--read', '--context-version', '2', '--deliver', '--query', 'update add', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  const compact = f.runAe(['orient', '--read', '--context-version', '2', '--deliver', '--compact', '--query', 'update add', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(full.status, 0, full.stderr);
+  assert.equal(compact.status, 0, compact.stderr);
+  const fullData = JSON.parse(full.stdout);
+  const compactData = JSON.parse(compact.stdout);
+
+  assert.ok(compact.stdout.length < full.stdout.length, `expected compact (${compact.stdout.length}) < full (${full.stdout.length})`);
+  assert.equal(compactData.schema, fullData.schema);
+  assert.ok('workflow' in compactData);
+  assert.ok('trust' in compactData && typeof compactData.trust.trusted === 'boolean');
+  assert.ok('checkReadiness' in compactData);
+  assert.ok('task' in compactData);
+  assert.equal(compactData.slice, undefined);
+});
+
+test('review prepare --compact emits valid assembleTemplate with 8 flow classes and assemble --compact reports missingRequirements', t => {
+  const f = fixture(t);
+  // Create a real code diff.
+  fs.writeFileSync(path.join(f.workspace, 'src', 'math.js'), 'export function add(a, b) {\n  return Number(a) + Number(b);\n}\n');
+
+  const prepRes = f.runAe(['review', 'prepare', '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(prepRes.status, 0, prepRes.stderr);
+  const prep = JSON.parse(prepRes.stdout);
+
+  assert.equal(prep.flowLedgerRequired, true);
+  assert.ok(typeof prep.flowLedgerRules === 'string' && prep.flowLedgerRules.length > 0);
+  assert.equal(prep.assembleTemplate.packet, prep.id);
+  assert.ok(Array.isArray(prep.assembleTemplate.results) && prep.assembleTemplate.results.length > 0);
+
+  const flowEntry = prep.assembleTemplate.results.find(r => r.reviewer === 'spec-flow-analyzer');
+  assert.ok(flowEntry, 'expected spec-flow-analyzer in assembleTemplate');
+  assert.equal(flowEntry.status, 'completed');
+  assert.deepEqual(flowEntry.flow_ledger.map(r => r.flow_class), [...FLOW_CLASSES]);
+
+  // Submitting incomplete results returns exit 1 with top-level missingRequirements and nextAction.
+  const badInput = JSON.stringify({ packet: prep.id, results: [] });
+  const badRes = f.runAe(['review', 'assemble', '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], badInput);
+  assert.equal(badRes.status, 1, badRes.stderr);
+  const badData = JSON.parse(badRes.stdout);
+  assert.equal(badData.status, 'blocked');
+  assert.ok(Array.isArray(badData.missingRequirements) && badData.missingRequirements.length > 0);
+  assert.ok(typeof badData.nextAction === 'string' && badData.nextAction.includes('spec-flow-analyzer'));
+
+  // Filling the emitted template succeeds with exit 0.
+  const filled = structuredClone(prep.assembleTemplate);
+  const filledFlow = filled.results.find(r => r.reviewer === 'spec-flow-analyzer');
+  for (const row of filledFlow.flow_ledger) {
+    row.entry = 'add';
+    row.input = row.flow_class === 'positive' ? 'add(1, 2)' : 'n/a';
+    row.expected = row.flow_class === 'positive' ? '3' : 'n/a';
+    row.observed = row.flow_class === 'positive' ? '3' : 'n/a';
+    if (row.flow_class === 'positive') {
+      row.path = ['src/math.js:2'];
+      row.verdict = 'pass';
+      row.test = 'test/math.test.js: add';
+    } else {
+      row.path = [];
+      row.verdict = 'not-applicable';
+      row.test = null;
+    }
+    row.finding = null;
+  }
+  const okRes = f.runAe(['review', 'assemble', '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(filled));
+  assert.equal(okRes.status, 0, `${okRes.stderr}\n${okRes.stdout}`);
+  const okData = JSON.parse(okRes.stdout);
+  assert.equal(okData.status, 'ok');
+  assert.equal(okData.nextAction, null);
+  assert.deepEqual(okData.missingRequirements, []);
+  assert.equal(okData.findingsCount, 0);
+  assert.equal(okData.criticalCount, 0);
+});
+
+test('plan-update op-id collision error preserves prefix and includes unique-id hint, and verify --compact emits concise shape', t => {
+  const f = fixture(t);
+
+  const planRes = f.runAe(['plan-new', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    format: 'short',
+    slug: 'compact-test',
+    goal: 'Coerce inputs in add',
+    acceptance: ['add(1, 2) returns 3'],
+    constraints: ['Keep API'],
+    scope: ['src/math.js'],
+    check: 'unit-test',
+  }));
+  assert.equal(planRes.status, 0, `${planRes.stderr}\n${planRes.stdout}`);
+  const planData = JSON.parse(planRes.stdout);
+  const planPath = planData.path || planData.plan?.path;
+  const rev1 = planData.revision || planData.workflow?.plan?.revision;
+
+  const startRes = f.runAe(['plan-update', '--plan', planPath, '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    id: 'op-1',
+    action: 'start',
+    expect: rev1,
+  }));
+  assert.equal(startRes.status, 0, `${startRes.stderr}\n${startRes.stdout}`);
+  const startData = JSON.parse(startRes.stdout);
+  const rev2 = startData.revision || startData.workflow?.plan?.revision;
+
+  // Reuse op-1 with a different payload -> collision error preserves prefix + adds hint.
+  const collideRes = f.runAe(['plan-update', '--plan', planPath, '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    id: 'op-1',
+    action: 'progress',
+    expect: rev2,
+    progress: { criteria: ['AC1'] },
+  }));
+  assert.equal(collideRes.status, 2);
+  const errText = `${collideRes.stderr}\n${collideRes.stdout}`;
+  assert.match(errText, /operation identity has different or corrupt payload/);
+  assert.match(errText, /fresh unique id/);
+
+  // verify --compact emits compact shape with failedChecks and nextAction.
+  const verifyRes = f.runAe(['verify', '--plan', planPath, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.ok([0, 1].includes(verifyRes.status), verifyRes.stderr);
+  const verifyData = JSON.parse(verifyRes.stdout);
+  assert.ok('outcome' in verifyData);
+  assert.ok(Array.isArray(verifyData.failedChecks));
+  assert.ok('nextAction' in verifyData);
+  assert.ok(Array.isArray(verifyData.checks));
+  assert.equal(verifyData.binding, undefined);
+  assert.equal(verifyData.repeatEvidence, undefined);
+});

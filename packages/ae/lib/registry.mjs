@@ -686,6 +686,7 @@ registerCommand({
             { name: '--explain', type: 'boolean', description: 'decompose learning ranking (deterministic)', required: false, default: false, tui: 'verb' },
       { name: '--file', type: 'string', valueName: 'path', description: 'one file to place in the change neighborhood (repeatable)', required: false, default: null, tui: 'prompt' },
       { name: '--read', type: 'boolean', description: 'print the bounded session slice and write no context pack', required: false, default: false, tui: 'cli-only' },
+      { name: '--compact', type: 'boolean', description: 'emit compact agent-facing JSON output', required: false, default: false, tui: 'cli-only' },
       { name: '--deliver', type: 'boolean', description: 'track the current observed Copilot request as active delivery; requires --read --context-version 2', required: false, default: false, tui: 'cli-only' },
       { name: '--context-version', type: 'number', valueName: '1|2', description: 'select legacy facts or source-bound context evidence', required: false, default: 1, tui: 'cli-only' },
       { name: '--question-kind', type: 'string', valueName: 'kind', description: 'explicit lookup, dependency-path, change-impact or prior-lesson packet; requires --read --context-version 2', required: false, default: null, tui: 'cli-only' },
@@ -750,6 +751,7 @@ registerCommand({
     { name: '--base', type: 'string', valueName: 'ref', description: 'Captured comparison revision' },
     { name: '--packet', type: 'string', valueName: 'id', description: 'Prepared packet identity' },
     { name: '--file', type: 'string', valueName: 'path', description: 'Prepare: selected source (repeatable). Assemble: results' },
+    { name: '--compact', type: 'boolean', description: 'emit compact agent-facing JSON output with assembleTemplate/missingRequirements', required: false, default: false, tui: 'cli-only' },
   ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => result.status === 'blocked' ? 1 : 0,
 });
 
@@ -1117,6 +1119,7 @@ registerCommand({
       { name: '--base', type: 'string', valueName: 'git-ref', description: 'compare changed files to this git ref', required: false, default: null, tui: 'prompt' },
       { name: '--enforcement', type: 'string', valueName: 'mode', description: 'observe | warn | enforce (default enforce)', required: false, default: null, tui: 'prompt', choices: ['observe', 'warn', 'enforce'] },
             { name: '--learnings', type: 'string', valueName: 'a,b', description: 'learning ids cited by this verified change', required: false, default: null, tui: 'prompt' },
+      { name: '--compact', type: 'boolean', description: 'emit compact agent-facing JSON output', required: false, default: false, tui: 'cli-only' },
     ],
   },
   handler: cmdVerify,

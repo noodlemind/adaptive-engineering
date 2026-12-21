@@ -98,6 +98,7 @@ export function parseFlags(argv) {
     shared: false,
     attach: null,
     trust: false,
+    compact: false,
     verbose: false,
     json: false,
     preserveKnowledge: true,
@@ -193,6 +194,7 @@ export function parseFlags(argv) {
       flags.attach = value;
     }
     else if (a === '--trust') flags.trust = true;
+    else if (a === '--compact') flags.compact = true;
     else if (a === '--verbose' || a === '-v') flags.verbose = true;
     else if (a === '--json') flags.json = true;
     else if (a === '--effective-policy') flags.effectivePolicy = true;

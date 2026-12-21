@@ -873,10 +873,54 @@ export async function computeOrientResult(argv) {
   return { flags, workspace, copilotHome, query, result, read: false };
 }
 
+function compactOrientResult(result) {
+  if (!result || typeof result !== 'object') return result;
+  const slice = result.slice || null;
+  const trustSrc = slice?.trust || result.trust || null;
+  const readinessSrc = slice?.checkReadiness || result.checkReadiness || null;
+  const workflowSrc = result.workflow || slice?.workflow || null;
+  const learningsSrc = Array.isArray(slice?.learnings) ? slice.learnings : Array.isArray(result.learnings) ? result.learnings : [];
+  const plansSrc = Array.isArray(slice?.plans) ? slice.plans : Array.isArray(result.plans) ? result.plans : [];
+  const repoDeltaSrc = slice?.repoDelta || result.repoDelta || null;
+  return {
+    schema: result.schema || null,
+    contextId: result.contextId || null,
+    task: result.task || (result.activePlan ? { plan: result.activePlan.path, contractDigest: null } : null),
+    workflow: workflowSrc ? {
+      version: workflowSrc.version,
+      plan: workflowSrc.plan || null,
+      observedIntent: workflowSrc.observedIntent || null,
+      actions: Array.isArray(workflowSrc.actions)
+        ? workflowSrc.actions.map(a => ({ action: a.action, command: a.command, required: a.required, blocked: a.prerequisites?.missing?.length ? a.prerequisites.missing : undefined }))
+        : [],
+    } : null,
+    trust: trustSrc ? { state: trustSrc.state, trusted: trustSrc.trusted, cause: trustSrc.cause || null } : null,
+    checkReadiness: readinessSrc ? {
+      status: readinessSrc.status,
+      ready: readinessSrc.ready,
+      ...(Array.isArray(readinessSrc.checks) ? { checks: readinessSrc.checks.map(c => (typeof c === 'string' ? c : c.id || c.name)).filter(Boolean) } : {}),
+      message: readinessSrc.message || null,
+    } : null,
+    plans: plansSrc.map(p => ({ path: p.path, status: p.status, phase: p.phase ?? null })),
+    recalledLearnings: learningsSrc.slice(0, 8).map(l => ({ id: l.id, title: l.title || l.claim || null })),
+    intentSources: slice?.intentSources || result.intentSources || [],
+    repoDelta: repoDeltaSrc ? {
+      summary: repoDeltaSrc.summary || null,
+      changedFiles: Array.isArray(repoDeltaSrc.changedFiles) ? repoDeltaSrc.changedFiles.slice(0, 20) : undefined,
+    } : null,
+    coverage: result.coverage ? {
+      sourceState: result.coverage.sourceState,
+      validationReason: result.coverage.validationReason || null,
+      renderBarrier: Boolean(result.coverage.renderBarrier),
+    } : null,
+    nextTools: result.nextTools || slice?.nextTools || [],
+  };
+}
+
 export async function cmdOrient(argv) {
   const computed = await computeOrientResult(argv);
   if (computed.read) {
-    emitJson(computed.flags, computed.result);
+    emitJson(computed.flags, computed.flags.compact ? compactOrientResult(computed.result) : computed.result);
     return 0;
   }
   const { flags, workspace, query, result } = computed;
@@ -1053,8 +1097,20 @@ export async function cmdVerify(argv, ctx = {}) {
     return exitCode;
   }
 
-  if (flags.json) emitJson(flags, result);
-  else {
+  if (flags.json) {
+    emitJson(flags, flags.compact ? {
+      outcome: result.outcome,
+      failedChecks: result.failedChecks || [],
+      nextAction: result.nextAction ?? null,
+      plan: result.plan,
+      evidencePath: result.evidencePath,
+      checks: (result.checks || []).map(c => ({ id: c.id, status: c.status, severity: c.severity, message: c.message })),
+      unverifiedCriteria: result.unverifiedCriteria || [],
+      scopeViolations: result.scopeViolations || [],
+      openHardGaps: result.openHardGaps || [],
+      requiredReviews: result.requiredReviews || [],
+    } : result);
+  } else {
     const gating = isGatingCheck;
     const failed = result.checks.filter(gating).length;
     const passed = result.outcome === 'passed';
