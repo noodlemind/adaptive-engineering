@@ -24,7 +24,7 @@ const flowText = value => typeof value === 'string' && value.trim() !== '' && va
 const HOP = /^([^\0\r\n]{1,512}):(\d+)$/;
 // The covering test is named by its file path first, such as `test/x.test.mjs: rejects empty input`.
 const testPath = value => /^[^\s:]+/.exec(value)?.[0] || '';
-const TEST_FILE = /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\.[A-Za-z0-9]+$|(?:^|\/)test_[^/]+\.py$|Tests?\.[A-Za-z]+$/;
+export const TEST_FILE = /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\.[A-Za-z0-9]+$|(?:^|\/)test_[^/]+\.py$|Tests?\.[A-Za-z]+$/;
 
 /**
  * Line counts of workspace files, for binding ledger hops and tests to real code. Returns null for a path
@@ -69,7 +69,7 @@ export function validateFlowLedger(ledger, findings = [], { lineCount = null } =
       }
     }
     if (row.test !== null && !flowText(row.test)) errors.push(`${label} test must name the covering test or be null`);
-    else if (row.test !== null && lineCount && (!TEST_FILE.test(testPath(row.test)) || lineCount(testPath(row.test)) === null)) errors.push(`${label} test must start with the path of an existing test file`);
+    else if (row.test !== null && lineCount && (!TEST_FILE.test(testPath(row.test)) || lineCount(testPath(row.test)) === null)) errors.push(`${label} test must start with the path of an existing test file (if no test file exists in the repo, use verdict:"gap" and test:null instead of a command string)`);
     if (row.verdict === 'pass' && row.test === null) errors.push(`${label} passing flow without a covering test is a gap`);
     if (row.verdict === 'defect' && (!flowText(row.finding) || !titles.has(normalizedTitle(row.finding)))) errors.push(`${label} defect must name the title of a finding in the same result`);
     if (row.verdict !== 'defect' && row.finding !== undefined && row.finding !== null) errors.push(`${label} only a defect names a finding`);

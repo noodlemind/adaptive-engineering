@@ -93,7 +93,8 @@ test('review prepare --compact emits valid assembleTemplate with 8 flow classes 
   const prep = JSON.parse(prepRes.stdout);
 
   assert.equal(prep.flowLedgerRequired, true);
-  assert.ok(typeof prep.flowLedgerRules === 'string' && prep.flowLedgerRules.length > 0);
+  assert.ok(Array.isArray(prep.existingTestFiles) && prep.existingTestFiles.includes('test/math.test.js'));
+  assert.ok(typeof prep.flowLedgerRules === 'string' && prep.flowLedgerRules.includes('test/math.test.js'));
   assert.equal(prep.assembleTemplate.packet, prep.id);
   assert.ok(Array.isArray(prep.assembleTemplate.results) && prep.assembleTemplate.results.length > 0);
 
@@ -112,6 +113,27 @@ test('review prepare --compact emits valid assembleTemplate with 8 flow classes 
     assert.equal(row.test, null);
     assert.equal(row.finding, null);
   }
+
+  // Command string in test field returns exit 1 with guidance to use verdict:"gap" and test:null.
+  const cmdTestInput = structuredClone(prep.assembleTemplate);
+  const cmdTestFlow = cmdTestInput.results.find(r => r.reviewer === 'spec-flow-analyzer');
+  cmdTestFlow.flow_ledger[0].verdict = 'pass';
+  cmdTestFlow.flow_ledger[0].test = 'node -e "assert(true)"';
+  const cmdTestRes = f.runAe(['review', 'assemble', '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(cmdTestInput));
+  assert.equal(cmdTestRes.status, 1, cmdTestRes.stderr);
+  const cmdTestData = JSON.parse(cmdTestRes.stdout);
+  assert.match(JSON.stringify(cmdTestData.missingRequirements), /test must start with the path of an existing test file/);
+  assert.match(JSON.stringify(cmdTestData.missingRequirements), /verdict:\\"gap\\"/);
+
+  // Removing the test file yields existingTestFiles: [] and empty-repo guidance.
+  const savedTest = fs.readFileSync(path.join(f.workspace, 'test', 'math.test.js'), 'utf8');
+  fs.rmSync(path.join(f.workspace, 'test', 'math.test.js'));
+  const noTestPrep = f.runAe(['review', 'prepare', '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(noTestPrep.status, 0, noTestPrep.stderr);
+  const noTestData = JSON.parse(noTestPrep.stdout);
+  assert.deepEqual(noTestData.existingTestFiles, []);
+  assert.match(noTestData.flowLedgerRules, /NO test files exist/);
+  fs.writeFileSync(path.join(f.workspace, 'test', 'math.test.js'), savedTest);
 
   // Submitting incomplete results returns exit 1 with top-level missingRequirements and nextAction.
   const badInput = JSON.stringify({ packet: prep.id, results: [] });

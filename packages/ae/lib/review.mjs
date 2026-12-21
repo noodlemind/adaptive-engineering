@@ -13,7 +13,7 @@ import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, stripRuntimePrefix } from
 import { resolveCopilotHome } from './paths.mjs';
 import { redactedJson } from './redact.mjs';
 import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources, reviewHash, stableJson, compareText, DOCUMENT_REVIEW_DEFINITIONS, FLOW_REVIEWER } from './review-preparation.mjs';
-import { synthesizeReview, renderReview, FLOW_CLASSES } from './review-synthesis.mjs';
+import { synthesizeReview, renderReview, FLOW_CLASSES, TEST_FILE } from './review-synthesis.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import * as nativeSpecialists from './native-specialist-observation.mjs';
 
@@ -122,6 +122,29 @@ export function prepareReview({ workspace, plan, base = null, copilotHome, kind 
 // The ledger is waived only when every changed file is prose or media; any other file may carry behavior.
 const PROSE_OR_MEDIA = /\.(?:md|markdown|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico)$/i;
 const touchesSource = files => (Array.isArray(files) ? files : []).some(file => !PROSE_OR_MEDIA.test(String(file)));
+
+const SKIP_TEST_DIRS = new Set(['.git', 'node_modules', '.harness', '.ae-project']);
+function discoverExistingTestFiles(workspace, maxFiles = 10) {
+  const found = [];
+  const walk = (dir, rel, depth) => {
+    if (depth > 6 || found.length >= maxFiles) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => compareText(a.name, b.name));
+    for (const entry of entries) {
+      if (found.length >= maxFiles || entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (SKIP_TEST_DIRS.has(entry.name)) continue;
+        walk(path.join(dir, entry.name), rel ? `${rel}/${entry.name}` : entry.name, depth + 1);
+      } else if (entry.isFile()) {
+        const posixRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (TEST_FILE.test(posixRel)) found.push(posixRel);
+      }
+    }
+  };
+  walk(workspace, '', 0);
+  return found;
+}
 
 function buildAssembleTemplate(packet) {
   const needsFlowLedger = packet.kind !== 'document' && packet.required.includes(FLOW_REVIEWER) && touchesSource(packet.scope?.changedFiles);
@@ -266,6 +289,10 @@ export async function reviewResultOf(argv) {
     const packetPath = `reviews/packets/${packet.id}.json`;
     if (flags.compact) {
       const { needsFlowLedger, template } = buildAssembleTemplate(packet);
+      const existingTestFiles = discoverExistingTestFiles(workspace);
+      const testPrefix = existingTestFiles.length === 0
+        ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap" and test:null for positive flows (never put a shell command or non-existent path in test, and never create out-of-scope test files). '
+        : `Existing test files you may cite in test: ${existingTestFiles.join(', ')}. `;
       return {
         id: packet.id,
         packetPath,
@@ -274,10 +301,11 @@ export async function reviewResultOf(argv) {
         kind: packet.kind,
         required: packet.required,
         changedFiles: packet.scope?.changedFiles || [],
+        existingTestFiles,
         failures: packet.preparation?.failures || [],
         flowLedgerRequired: needsFlowLedger,
         ...(needsFlowLedger ? {
-          flowLedgerRules: 'Keep the exact same entry string across all 8 flow_classes (each distinct entry requires all 8). For traced rows, path hops must be existing <file>:<line> lines. Use verdict:"pass" with test:"<existing-test-file>: <case>" ONLY if a real test file already exists in the repo; otherwise use verdict:"gap" with test:null (do NOT create out-of-scope test files). For "not-applicable", use path:[] and test:null. Always set finding:null unless verdict is "defect".',
+          flowLedgerRules: `${testPrefix}Keep the exact same entry string across all 8 flow_classes (each distinct entry requires all 8). For traced rows, path hops must be existing <file>:<line> lines. Use verdict:"pass" with test:"<existing-test-file>: <case>" ONLY if a real test file already exists in the repo; otherwise use verdict:"gap" with test:null (do NOT create out-of-scope test files). For "not-applicable", use path:[] and test:null. Always set finding:null unless verdict is "defect".`,
         } : {}),
         assembleTemplate: template,
       };
