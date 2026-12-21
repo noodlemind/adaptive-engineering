@@ -247,6 +247,21 @@ async function runSingleLabTask({ taskMeta, armDef, opts, snapshotId, trialDir }
   }
 }
 
+async function runWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const count = Math.max(1, Math.min(limit, items.length));
+  async function pump() {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+  await Promise.all(Array.from({ length: count }, () => pump()));
+  return results;
+}
+
 export async function runHarveyLabSuite(opts) {
   const splits = JSON.parse(fs.readFileSync(defaultSplitsPath, 'utf8'));
   let list = splits[opts.split] || [];
@@ -282,18 +297,16 @@ export async function runHarveyLabSuite(opts) {
     }
   }
 
-  const rows = [];
-  for (const job of jobs) {
+  const rows = await runWithConcurrency(jobs, opts.dryRun ? 1 : Math.max(1, opts.concurrency || 1), async job => {
     const trialDir = path.join(outRoot, 'trials', job.trialId);
     fs.mkdirSync(trialDir, { recursive: true });
     if (opts.dryRun || opts.driver === 'mock') {
       const score = scoreLabVerdicts({ criteria: [{ id: 'C-001' }], verdicts: [{ id: 'C-001', verdict: opts.driver === 'mock' ? 'pass' : 'fail' }], hallucinations: [], aeCalls: [], armDef: job.armDef });
-      rows.push({ trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, status: opts.dryRun ? 'dry-run' : 'ok', wallMs: 0, driver: { turns: 0, tokens: { total: 0 } }, score });
-      continue;
+      return { trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, status: opts.dryRun ? 'dry-run' : 'ok', wallMs: 0, driver: { turns: 0, tokens: { total: 0 } }, score };
     }
     const res = await runSingleLabTask({ taskMeta: job.taskMeta, armDef: job.armDef, opts, snapshotId, trialDir });
-    rows.push({ trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, repeat: job.repeat, ...res });
-  }
+    return { trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, repeat: job.repeat, ...res };
+  });
 
   const summary = {};
   for (const armDef of selectedArms) {

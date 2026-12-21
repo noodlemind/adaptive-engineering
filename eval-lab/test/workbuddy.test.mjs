@@ -1,7 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildWorkbuddySplits } from '../benchmarks/workbuddy/fetch.mjs';
-import { scoreWorkbuddyResult } from '../benchmarks/workbuddy/run.mjs';
+import {
+  parseDockerfileSetupCommands,
+  parseVerifierToml,
+  rewriteVerifierCommand,
+  scoreWorkbuddyResult,
+} from '../benchmarks/workbuddy/run.mjs';
+
+test('parseVerifierToml extracts family, cwd, and multiline command', () => {
+  const toml = [
+    'schema_version = "workbuddy.code_lite.verifier.v1"',
+    'family = "pytest_injected"',
+    '',
+    '[run]',
+    'cwd = "/workspace"',
+    "command = '''python -m pytest tests/test_a.py \\",
+    '  tests/test_b.py -q --junitxml=/logs/verifier/results.xml\'\'\'',
+  ].join('\n');
+  const parsed = parseVerifierToml(toml);
+  assert.equal(parsed.family, 'pytest_injected');
+  assert.equal(parsed.cwd, '/workspace');
+  assert.match(parsed.command, /python -m pytest tests\/test_a\.py/);
+  assert.match(rewriteVerifierCommand(parsed.command), /\/opt\/venv\/bin\/python -m pytest/);
+});
+
+test('parseDockerfileSetupCommands rewrites pip to uv and keeps SETUPTOOLS_SCM env', () => {
+  const df = [
+    'FROM python:3.12-slim',
+    'RUN apt-get update && apt-get install -y git',
+    'RUN SETUPTOOLS_SCM_PRETEND_VERSION=4.9.0 python -m pip install --upgrade pip setuptools && SETUPTOOLS_SCM_PRETEND_VERSION=4.9.0 python -m pip install -e . pytest',
+  ].join('\n');
+  const cmds = parseDockerfileSetupCommands(df);
+  assert.equal(cmds.length, 1);
+  assert.match(cmds[0], /SETUPTOOLS_SCM_PRETEND_VERSION=4\.9\.0 uv pip install --python \/opt\/venv\/bin\/python/);
+  assert.doesNotMatch(cmds[0], /--upgrade pip\b/);
+});
 
 test('buildWorkbuddySplits produces disjoint dev and held-out splits', () => {
   const items = Array.from({ length: 12 }, (_, i) => ({
@@ -33,4 +67,28 @@ test('scoreWorkbuddyResult scores reward and AE governance', () => {
   const fail = scoreWorkbuddyResult({ exitCode: 1, reward: 0, finalMessage: 'Failed', aeCalls: [], armDef: { id: 'bare', attach: null } });
   assert.equal(fail.rawAllPass, false);
   assert.equal(fail.gatedAllPass, false);
+
+  const partial = scoreWorkbuddyResult({
+    exitCode: 0,
+    testPassRate: 0.5,
+    testsPassed: 1,
+    testsTotal: 2,
+    finalMessage: 'Done',
+    aeCalls: [],
+    armDef: { id: 'bare', attach: null },
+  });
+  assert.equal(partial.denseCriterionRate, 0.5);
+  assert.equal(partial.rawAllPass, false);
+  assert.equal(partial.gatedAllPass, false);
+
+  const empty = scoreWorkbuddyResult({
+    exitCode: 0,
+    testPassRate: 0,
+    testsPassed: 0,
+    testsTotal: 0,
+    finalMessage: 'Done',
+    aeCalls: [],
+    armDef: { id: 'bare', attach: null },
+  });
+  assert.equal(empty.rawAllPass, false);
 });

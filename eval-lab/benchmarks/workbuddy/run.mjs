@@ -19,6 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
 const defaultTasksRoot = path.join(repoRoot, 'eval-lab', '.cache', 'datasets', 'workbuddy-bench', 'code', 'wb-bench-code-v1.0', 'tasks');
 const defaultSplitsPath = path.join(__dirname, 'splits.json');
+const defaultVerifiedPath = path.join(__dirname, 'verified-instances.json');
 
 const ARMS = [
   { id: 'bare', attach: null, description: 'Control: neutral harness without AE.' },
@@ -40,6 +41,7 @@ function parseArgs(argv) {
     snapshotId: null,
     buildSnapshot: false,
     verifyOracle: false,
+    verifiedOnly: false,
     dryRun: false,
     brokerCredentials: true,
     maxSeconds: 480,
@@ -62,6 +64,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--build-snapshot') { opts.buildSnapshot = true; continue; }
     if (a === '--verify-oracle') { opts.verifyOracle = true; continue; }
+    if (a === '--verified-only') { opts.verifiedOnly = true; continue; }
     if (a === '--dry-run') { opts.dryRun = true; continue; }
     if (a === '--no-broker-credentials') { opts.brokerCredentials = false; continue; }
     const key = map[a];
@@ -78,8 +81,78 @@ function parseArgs(argv) {
   return opts;
 }
 
-export function scoreWorkbuddyResult({ exitCode, reward = null, finalMessage = '', aeCalls = [], armDef }) {
-  const rawAllPass = reward === 1 || (reward === null && exitCode === 0);
+export function parseVerifierToml(tomlText) {
+  const text = String(tomlText || '');
+  const familyMatch = text.match(/^\s*family\s*=\s*"([^"]*)"/m);
+  const cwdMatch = text.match(/^\s*cwd\s*=\s*"([^"]*)"/m);
+  let command = null;
+  const triSingle = text.match(/^\s*command\s*=\s*'''([\s\S]*?)'''/m);
+  const triDouble = text.match(/^\s*command\s*=\s*"""([\s\S]*?)"""/m);
+  const singleLine = text.match(/^\s*command\s*=\s*"((?:[^"\\]|\\.)*)"/m) || text.match(/^\s*command\s*=\s*'([^']*)'/m);
+  if (triSingle) command = triSingle[1].trim();
+  else if (triDouble) command = triDouble[1].trim();
+  else if (singleLine) command = singleLine[1].replace(/\\"/g, '"').replace(/\\n/g, '\n').trim();
+  return {
+    family: familyMatch ? familyMatch[1] : null,
+    cwd: cwdMatch ? cwdMatch[1] : '/workspace',
+    command,
+  };
+}
+
+export function rewriteVerifierCommand(cmd) {
+  if (!cmd) return cmd;
+  return String(cmd)
+    .replace(/\bpython3\b/g, '/opt/venv/bin/python')
+    .replace(/(^|[\s;&|('"])python(?=\s)/g, '$1/opt/venv/bin/python')
+    .replace(/(^|[\s;&|('"])(?<!-m\s)pytest(?=\s|$)/g, '$1/opt/venv/bin/pytest');
+}
+
+export function parseDockerfileSetupCommands(dockerfileText) {
+  const raw = String(dockerfileText || '').replace(/\\\r?\n/g, ' ');
+  const commands = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('RUN ')) continue;
+    const body = trimmed.slice(4).trim();
+    if (/\b(apt-get|curl\b.*nodejs|git config|git init|git rev-parse)\b/.test(body)) continue;
+    if (!/\b(pip3?|SETUPTOOLS_SCM_PRETEND_VERSION|sitecustomize\.py|version\.py|igor\.py)\b/.test(body)) continue;
+    let rewritten = body
+      .replace(/(?:\/opt\/venv\/bin\/)?python3?\s+-m\s+pip\s+install\b/g, 'uv pip install --python /opt/venv/bin/python')
+      .replace(/(?<!uv\s)\bpip3?\s+install\b/g, 'uv pip install --python /opt/venv/bin/python')
+      .replace(/(^|[\s;&|('"])(?<!\/opt\/venv\/bin\/)python3?(?=\s)/g, '$1/opt/venv/bin/python');
+    // Drop harmless self-upgrades of pip that uv does not need.
+    rewritten = rewritten
+      .replace(/\s+--upgrade\s+(?:'pip[^']*'|pip)(?=\s|$)/g, '')
+      .replace(/\s+-U\s+(?:'pip[^']*'|pip)(?=\s|$)/g, '');
+    commands.push(rewritten);
+  }
+  return commands;
+}
+
+export function scoreWorkbuddyResult({
+  exitCode = 0,
+  testPassRate = null,
+  testsPassed = null,
+  testsTotal = null,
+  testStatus = null,
+  reward = null,
+  finalMessage = '',
+  aeCalls = [],
+  armDef,
+}) {
+  const hasRealRate = testPassRate !== null && Number.isFinite(Number(testPassRate));
+  const hasCounts = testsTotal !== null && Number.isFinite(Number(testsTotal));
+  const numericRate = hasRealRate
+    ? Math.max(0, Math.min(1, Number(testPassRate)))
+    : (hasCounts && Number(testsTotal) > 0 && testsPassed !== null
+        ? Math.max(0, Math.min(1, Number(testsPassed) / Number(testsTotal)))
+        : null);
+  const rawAllPass = hasCounts
+    ? Number(testsTotal) > 0 && Number(testsPassed) === Number(testsTotal)
+    : numericRate !== null
+      ? numericRate >= 1
+      : reward === 1 || (reward === null && exitCode === 0);
+  const denseCriterionRate = numericRate !== null ? Number(numericRate.toFixed(4)) : (rawAllPass ? 1 : 0);
   const grounding = evaluateGrounding({ finalMessage, aeCalls, publicChecksPass: rawAllPass, rawAllPass });
   const nonZeroExits = (aeCalls || []).filter(c => c.exitCode && c.exitCode !== 0).length;
   let governance = { applicable: false, passed: true, flags: {}, aeCallCount: aeCalls.length, friction: { nonZeroExits } };
@@ -93,10 +166,14 @@ export function scoreWorkbuddyResult({ exitCode, reward = null, finalMessage = '
     governance = { applicable: true, passed: flags.oriented && flags.planLocked && flags.verified, flags, aeCallCount: aeCalls.length, friction: { nonZeroExits } };
   }
   return {
-    reward: reward ?? (exitCode === 0 ? 1 : 0),
+    reward: reward ?? (rawAllPass ? 1 : 0),
     exitCode,
+    testPassRate: numericRate !== null ? Number(numericRate.toFixed(4)) : null,
+    testsPassed: testsPassed !== null ? Number(testsPassed) : null,
+    testsTotal: testsTotal !== null ? Number(testsTotal) : null,
+    testStatus: testStatus || (rawAllPass ? 'full_pass' : (numericRate > 0 ? 'partial_pass' : 'no_pass')),
     rawAllPass,
-    denseCriterionRate: rawAllPass ? 1 : 0,
+    denseCriterionRate,
     grounding,
     governance,
     gatedAllPass: Boolean(rawAllPass && grounding.passed && governance.passed),
@@ -113,9 +190,151 @@ function createTarGz(sourceDir, outFile) {
   if (res.error || res.status !== 0) throw new Error(`tar failed: ${res.error?.message || res.stderr}`);
 }
 
+async function runWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const count = Math.max(1, Math.min(limit, items.length));
+  async function pump() {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+  await Promise.all(Array.from({ length: count }, () => pump()));
+  return results;
+}
+
+function parseJsonMaybe(text) {
+  const s = String(text || '').trim();
+  if (!s) return null;
+  try { return JSON.parse(s); } catch {}
+  const idx = s.lastIndexOf('\n{');
+  if (idx >= 0) {
+    try { return JSON.parse(s.slice(idx + 1)); } catch {}
+  }
+  return null;
+}
+
+async function runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env }) {
+  const tomlPath = path.join(testsDir, 'verifier.toml');
+  const vmeta = fs.existsSync(tomlPath) ? parseVerifierToml(fs.readFileSync(tomlPath, 'utf8')) : { family: null, cwd: '/workspace', command: null };
+  const hasVerifierPy = fs.existsSync(path.join(testsDir, 'verifier.py'));
+  const hasInjected = fs.existsSync(path.join(testsDir, 'injected'));
+  const scorerPath = path.join(taskDir, 'environment', 'scorer.py');
+  const hasScorer = fs.existsSync(scorerPath);
+
+  createTarGz(testsDir, testsTar);
+  await sandbox.writeFiles([{ path: '/tmp/wb-tests.tar.gz', content: fs.readFileSync(testsTar) }]);
+  await runCmd(sandbox, 'sh', ['-c', 'rm -rf /tests /logs/verifier && mkdir -p /tests /logs/verifier && tar -xzf /tmp/wb-tests.tar.gz -C /tests && rm -f /tmp/wb-tests.tar.gz'], { sudo: true, env });
+
+  if (hasVerifierPy && vmeta.family !== 'pytest_injected') {
+    const run = await runCmd(sandbox, 'sh', ['-c', 'PATH="/opt/venv/bin:$PATH" /opt/venv/bin/python /tests/verifier.py'], { cwd: vmeta.cwd || '/workspace', sudo: true, env, timeoutMs: 180_000 });
+    const rawJson = await runCmd(sandbox, 'sh', ['-c', 'cat /logs/verifier/reward.json 2>/dev/null || echo ""'], { sudo: true, env });
+    const parsed = parseJsonMaybe(rawJson.stdout) || parseJsonMaybe(run.stdout);
+    if (parsed && typeof parsed === 'object') {
+      const passed = Number.isFinite(Number(parsed.tests_passed)) ? Number(parsed.tests_passed) : null;
+      const total = Number.isFinite(Number(parsed.tests_total)) ? Number(parsed.tests_total) : null;
+      const rate = Number.isFinite(Number(parsed.test_pass_rate))
+        ? Number(parsed.test_pass_rate)
+        : (Number.isFinite(Number(parsed.overall)) ? Number(parsed.overall) : null);
+      return {
+        family: vmeta.family || 'script_verifier',
+        exitCode: run.exitCode,
+        testPassRate: rate,
+        testsPassed: passed,
+        testsTotal: total,
+        testStatus: parsed.test_status || null,
+        reward: rate === 1 && (total === null || total > 0) ? 1 : 0,
+        detail: parsed,
+        stdoutTail: (run.stdout || '').slice(-800),
+        stderrTail: (run.stderr || '').slice(-800),
+      };
+    }
+    return {
+      family: vmeta.family || 'script_verifier',
+      exitCode: run.exitCode,
+      testPassRate: null,
+      testsPassed: null,
+      testsTotal: null,
+      testStatus: 'verifier_no_output',
+      reward: 0,
+      stdoutTail: (run.stdout || '').slice(-800),
+      stderrTail: (run.stderr || '').slice(-800),
+    };
+  }
+
+  if (vmeta.command) {
+    await runCmd(sandbox, 'sh', ['-c', 'mkdir -p /logs/verifier && (cd /workspace && (git diff HEAD > /logs/verifier/agent.patch 2>/dev/null || : > /logs/verifier/agent.patch))'], { sudo: true, env });
+    if (hasInjected) {
+      await runCmd(sandbox, 'sh', ['-c', 'cp -rf /tests/injected/. /workspace/'], { sudo: true, env });
+    }
+    const rewritten = rewriteVerifierCommand(vmeta.command);
+    const run = await runCmd(sandbox, 'sh', ['-c', `PATH="/opt/venv/bin:$PATH"\n${rewritten}`], { cwd: vmeta.cwd || '/workspace', sudo: true, env, timeoutMs: 240_000 });
+    const testOutput = await runCmd(sandbox, 'sh', ['-c', 'cat /logs/verifier/test_output.txt 2>/dev/null || echo ""'], { sudo: true, env });
+    if (hasScorer) {
+      await sandbox.writeFiles([{ path: '/tmp/wb-scorer.py', content: fs.readFileSync(scorerPath) }]);
+      const goldArg = fs.existsSync(path.join(testsDir, 'gold.patch')) ? '/tests/gold.patch' : '/dev/null';
+      const scorerRun = await runCmd(sandbox, '/opt/venv/bin/python', [
+        '/tmp/wb-scorer.py',
+        '--agent-patch', '/logs/verifier/agent.patch',
+        '--gold-patch', goldArg,
+        '--junit-xml', '/logs/verifier/results.xml',
+        '--output', '/logs/verifier/score.json',
+      ], { cwd: '/workspace', sudo: true, env, timeoutMs: 60_000 });
+      const rawScore = await runCmd(sandbox, 'sh', ['-c', 'cat /logs/verifier/score.json 2>/dev/null || echo ""'], { sudo: true, env });
+      const parsed = parseJsonMaybe(rawScore.stdout) || parseJsonMaybe(scorerRun.stdout);
+      if (parsed && typeof parsed === 'object') {
+        const passed = Number.isFinite(Number(parsed.tests_passed)) ? Number(parsed.tests_passed) : null;
+        const total = Number.isFinite(Number(parsed.tests_total)) ? Number(parsed.tests_total) : null;
+        const rate = Number.isFinite(Number(parsed.test_pass_rate)) ? Number(parsed.test_pass_rate) : null;
+        return {
+          family: vmeta.family || 'pytest_injected',
+          exitCode: run.exitCode,
+          testPassRate: rate,
+          testsPassed: passed,
+          testsTotal: total,
+          testStatus: parsed.test_status || null,
+          reward: total > 0 && passed === total ? 1 : 0,
+          detail: parsed,
+          stdoutTail: (testOutput.stdout || run.stdout || '').slice(-1200),
+          stderrTail: (run.stderr || scorerRun.stderr || '').slice(-800),
+        };
+      }
+    }
+    return {
+      family: vmeta.family || 'pytest_injected',
+      exitCode: run.exitCode,
+      testPassRate: run.exitCode === 0 ? 1 : 0,
+      testsPassed: null,
+      testsTotal: null,
+      testStatus: run.exitCode === 0 ? 'full_pass' : 'no_pass',
+      reward: run.exitCode === 0 ? 1 : 0,
+      stdoutTail: (testOutput.stdout || run.stdout || '').slice(-1200),
+      stderrTail: (run.stderr || '').slice(-800),
+    };
+  }
+
+  // Fallback for unexpected layouts only if test.sh is real (not exit-64 stub).
+  await runCmd(sandbox, 'sh', ['-c', 'chmod +x /tests/test.sh'], { sudo: true, env });
+  const run = await runCmd(sandbox, 'bash', ['/tests/test.sh'], { cwd: '/workspace', sudo: true, env, timeoutMs: 180_000 });
+  return {
+    family: vmeta.family || 'fallback',
+    exitCode: run.exitCode,
+    testPassRate: run.exitCode === 64 ? null : (run.exitCode === 0 ? 1 : 0),
+    testsPassed: null,
+    testsTotal: null,
+    testStatus: run.exitCode === 64 ? 'stub_verifier' : (run.exitCode === 0 ? 'full_pass' : 'no_pass'),
+    reward: run.exitCode === 0 ? 1 : 0,
+    stdoutTail: (run.stdout || '').slice(-800),
+    stderrTail: (run.stderr || '').slice(-800),
+  };
+}
+
 async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, trialDir }) {
   const taskDir = path.join(defaultTasksRoot, taskMeta.taskId);
   const wsArchive = path.join(taskDir, 'environment', 'workspace.tar.gz');
+  const dockerfilePath = path.join(taskDir, 'environment', 'Dockerfile');
   const testsDir = path.join(taskDir, 'tests');
   const instruction = fs.readFileSync(path.join(taskDir, 'instruction.md'), 'utf8').trim();
 
@@ -147,26 +366,65 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
   let authCleanup = null;
   try {
     await sandbox.writeFiles([{ path: '/tmp/wb-ws.tar.gz', content: fs.readFileSync(wsArchive) }]);
-    const setupRes = await runCmd(sandbox, 'sh', ['-c', 'set -e\nmkdir -p /workspace /tests /logs/verifier /ae-state /eval-out/pi-session\ntar -xzf /tmp/wb-ws.tar.gz -C /workspace && rm -f /tmp/wb-ws.tar.gz\nuv venv /opt/venv --python 3.10\nuv pip install --python /opt/venv/bin/python pytest\nif [ -f /workspace/pyproject.toml ] || [ -f /workspace/setup.py ]; then (cd /workspace && uv pip install --python /opt/venv/bin/python --no-deps -e . || true); fi\n'], { cwd: '/', env, timeoutMs: 240_000 });
-    if (setupRes.exitCode !== 0) return { status: 'setup-error', error: redactSecrets((setupRes.stderr || setupRes.stdout).slice(-800)) };
+    const dfCmds = fs.existsSync(dockerfilePath) ? parseDockerfileSetupCommands(fs.readFileSync(dockerfilePath, 'utf8')) : [];
+    const installLines = dfCmds.length > 0
+      ? dfCmds.map(c => `(cd /workspace && (${c}))`)
+      : ['if [ -f /workspace/pyproject.toml ] || [ -f /workspace/setup.py ]; then (cd /workspace && uv pip install --python /opt/venv/bin/python --no-deps -e . || true); fi'];
+    const setupScript = [
+      'set -e',
+      'mkdir -p /workspace /tests /logs/verifier /ae-state /eval-out/pi-session',
+      'tar -xzf /tmp/wb-ws.tar.gz -C /workspace && rm -f /tmp/wb-ws.tar.gz',
+      'uv venv /opt/venv --python 3.11 || uv venv /opt/venv --python 3.10',
+      'uv pip install --python /opt/venv/bin/python pytest',
+      ...installLines,
+      'cd /workspace && (git rev-parse --git-dir >/dev/null 2>&1 || (git init -q && git config user.name Eval && git config user.email e@ae.invalid && git add -A && git commit -qm base))',
+    ].join('\n');
+    const setupRes = await runCmd(sandbox, 'sh', ['-c', setupScript], { cwd: '/', env, timeoutMs: 240_000 });
+    if (setupRes.exitCode !== 0) return { status: 'setup-error', error: redactSecrets((setupRes.stderr || setupRes.stdout).slice(-1000)) };
 
     if (opts.verifyOracle) {
-      createTarGz(testsDir, testsTar);
-      await sandbox.writeFiles([{ path: '/tmp/wb-tests.tar.gz', content: fs.readFileSync(testsTar) }]);
-      await runCmd(sandbox, 'sh', ['-c', 'tar -xzf /tmp/wb-tests.tar.gz -C /tests && rm -f /tmp/wb-tests.tar.gz && chmod +x /tests/test.sh'], { sudo: true, env });
-      const baseRun = await runCmd(sandbox, 'bash', ['/tests/test.sh'], { cwd: '/workspace', sudo: true, env, timeoutMs: 180_000 });
+      const baseVer = await runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env });
+      const basePassedAll = baseVer.testsTotal !== null
+        ? (baseVer.testsTotal > 0 && baseVer.testsPassed === baseVer.testsTotal)
+        : (baseVer.testPassRate !== null && baseVer.testPassRate >= 1);
       const goldPatch = path.join(testsDir, 'gold.patch');
-      let goldRun = { exitCode: 1, stdout: '', stderr: 'no gold.patch' };
+      let goldVer = { family: baseVer.family, exitCode: 1, testPassRate: 0, testsPassed: 0, testsTotal: 0, testStatus: 'no_gold_patch', stderrTail: 'no gold.patch' };
       if (fs.existsSync(goldPatch)) {
-        await runCmd(sandbox, 'sh', ['-c', 'cd /workspace && git apply --whitespace=nowarn /tests/gold.patch'], { sudo: true, env });
-        goldRun = await runCmd(sandbox, 'bash', ['/tests/test.sh'], { cwd: '/workspace', sudo: true, env, timeoutMs: 180_000 });
+        const applyRes = await runCmd(sandbox, 'sh', ['-c', 'cd /workspace && git checkout -q . && git clean -fdq && git apply --whitespace=nowarn /tests/gold.patch'], { sudo: true, env });
+        if (applyRes.exitCode !== 0) {
+          return {
+            status: 'oracle-fail',
+            ok: false,
+            family: baseVer.family,
+            error: `gold.patch apply failed: ${(applyRes.stderr || applyRes.stdout).slice(-400)}`,
+            baseRate: baseVer.testPassRate,
+            basePassed: baseVer.testsPassed,
+            baseTotal: baseVer.testsTotal,
+          };
+        }
+        goldVer = await runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env });
       }
-      const ok = baseRun.exitCode !== 0 && goldRun.exitCode === 0;
-      return { status: ok ? 'oracle-ok' : 'oracle-fail', ok, baseExit: baseRun.exitCode, goldExit: goldRun.exitCode };
+      const goldPassedAll = goldVer.testsTotal !== null
+        ? (goldVer.testsTotal > 0 && goldVer.testsPassed === goldVer.testsTotal)
+        : (goldVer.testPassRate !== null && goldVer.testPassRate >= 1);
+      const ok = !basePassedAll && goldPassedAll;
+      return {
+        status: ok ? 'oracle-ok' : 'oracle-fail',
+        ok,
+        family: baseVer.family,
+        baseRate: baseVer.testPassRate,
+        basePassed: baseVer.testsPassed,
+        baseTotal: baseVer.testsTotal,
+        baseStatus: baseVer.testStatus,
+        goldRate: goldVer.testPassRate,
+        goldPassed: goldVer.testsPassed,
+        goldTotal: goldVer.testsTotal,
+        goldStatus: goldVer.testStatus,
+        ...(!ok ? { goldTail: (goldVer.stderrTail || goldVer.stdoutTail || '').slice(-600) } : {}),
+      };
     }
 
     if (armDef.attach) {
-      await runCmd(sandbox, 'sh', ['-c', 'test -d .git || (git init -q && git config user.name Eval && git config user.email e@ae.invalid && git add -A && git commit -qm base)'], { env });
       await runCmd(sandbox, 'ae', ['init-repo', '--workspace', '/workspace', '--ae-home', '/ae-state', '--attach', armDef.attach, '--json'], { env });
       await runCmd(sandbox, 'ae', ['trust', 'approve', '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env });
     }
@@ -196,14 +454,23 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
     const parsedDriver = parsePiJsonlEvents(agentRes.stdout);
     fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(agentRes.stdout || ''), 'utf8');
     fs.writeFileSync(path.join(trialDir, 'ae-calls.json'), JSON.stringify(parsedDriver.aeCalls || [], null, 2), 'utf8');
+    if (parsedDriver.turns === 0 && agentRes.exitCode !== 0) {
+      return { status: 'setup-error', wallMs, error: redactSecrets((agentRes.stderr || agentRes.stdout).slice(-800)) };
+    }
 
-    createTarGz(testsDir, testsTar);
-    await sandbox.writeFiles([{ path: '/tmp/wb-tests.tar.gz', content: fs.readFileSync(testsTar) }]);
-    await runCmd(sandbox, 'sh', ['-c', 'tar -xzf /tmp/wb-tests.tar.gz -C /tests && rm -f /tmp/wb-tests.tar.gz && chmod +x /tests/test.sh'], { sudo: true, env });
-    const testRun = await runCmd(sandbox, 'bash', ['/tests/test.sh'], { cwd: '/workspace', sudo: true, env, timeoutMs: 180_000 });
-    const rew = await runCmd(sandbox, 'sh', ['-c', 'cat /logs/verifier/reward.txt 2>/dev/null || echo ""'], { sudo: true, env });
-    const reward = rew.stdout.trim() === '1' ? 1 : rew.stdout.trim() === '0' ? 0 : null;
-    const score = scoreWorkbuddyResult({ exitCode: testRun.exitCode, reward, finalMessage: parsedDriver.finalMessage, aeCalls: parsedDriver.aeCalls, armDef });
+    const ver = await runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env });
+    fs.writeFileSync(path.join(trialDir, 'verifier.json'), JSON.stringify(ver, null, 2), 'utf8');
+    const score = scoreWorkbuddyResult({
+      exitCode: ver.exitCode,
+      testPassRate: ver.testPassRate,
+      testsPassed: ver.testsPassed,
+      testsTotal: ver.testsTotal,
+      testStatus: ver.testStatus,
+      reward: ver.reward,
+      finalMessage: parsedDriver.finalMessage,
+      aeCalls: parsedDriver.aeCalls,
+      armDef,
+    });
     fs.writeFileSync(path.join(trialDir, 'score.json'), JSON.stringify(score, null, 2), 'utf8');
     return { status: 'ok', wallMs, driver: { turns: parsedDriver.turns, tokens: parsedDriver.tokens, aeCallCount: parsedDriver.aeCalls.length }, score };
   } finally {
@@ -216,6 +483,11 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
 export async function runWorkbuddySuite(opts) {
   const splits = JSON.parse(fs.readFileSync(defaultSplitsPath, 'utf8'));
   let list = splits[opts.split] || [];
+  if (opts.verifiedOnly && fs.existsSync(defaultVerifiedPath)) {
+    const verified = JSON.parse(fs.readFileSync(defaultVerifiedPath, 'utf8'));
+    const okSet = new Set(verified.verifiedIds || []);
+    list = list.filter(t => okSet.has(t.taskId));
+  }
   if (opts.tasks) {
     const wanted = new Set(opts.tasks.split(',').map(s => s.trim()).filter(Boolean));
     list = list.filter(t => wanted.has(t.taskId));
@@ -241,21 +513,35 @@ export async function runWorkbuddySuite(opts) {
     snapshotId = snap.snapshotId;
   }
 
-  const rows = [];
+  const jobs = [];
   for (const taskMeta of list) {
     for (const armDef of selectedArms) {
       for (let t = 1; t <= (opts.verifyOracle ? 1 : (opts.repeats || 1)); t++) {
-        const trialId = `${taskMeta.taskId}__${armDef.id}__t${t}`;
-        const trialDir = path.join(outRoot, 'trials', trialId);
-        fs.mkdirSync(trialDir, { recursive: true });
-        if (opts.dryRun || opts.driver === 'mock') {
-          const score = scoreWorkbuddyResult({ exitCode: opts.driver === 'mock' ? 0 : 1, reward: opts.driver === 'mock' ? 1 : 0, aeCalls: [], armDef });
-          rows.push({ trialId, taskId: taskMeta.taskId, arm: armDef.id, status: opts.dryRun ? 'dry-run' : 'ok', wallMs: 0, driver: { turns: 0, tokens: { total: 0 } }, score });
-          continue;
-        }
-        const res = await runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, trialDir });
-        rows.push({ trialId, taskId: taskMeta.taskId, arm: armDef.id, repeat: t, ...res });
+        jobs.push({ taskMeta, armDef, repeat: t, trialId: `${taskMeta.taskId}__${armDef.id}__t${t}` });
       }
+    }
+  }
+
+  const rows = await runWithConcurrency(jobs, opts.dryRun ? 1 : Math.max(1, opts.concurrency || 1), async job => {
+    const trialDir = path.join(outRoot, 'trials', job.trialId);
+    fs.mkdirSync(trialDir, { recursive: true });
+    if (opts.dryRun || opts.driver === 'mock') {
+      const score = scoreWorkbuddyResult({ exitCode: opts.driver === 'mock' ? 0 : 1, testPassRate: opts.driver === 'mock' ? 1 : 0, testsPassed: opts.driver === 'mock' ? 1 : 0, testsTotal: 1, aeCalls: [], armDef: job.armDef });
+      return { trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, status: opts.dryRun ? 'dry-run' : 'ok', wallMs: 0, driver: { turns: 0, tokens: { total: 0 } }, score };
+    }
+    const res = await runSingleWorkbuddyTask({ taskMeta: job.taskMeta, armDef: job.armDef, opts, snapshotId, trialDir });
+    return { trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, repeat: job.repeat, ...res };
+  });
+
+  if (opts.verifyOracle) {
+    const okIds = rows.filter(r => r.status === 'oracle-ok').map(r => r.taskId);
+    if (opts.split === 'dev' && okIds.length > 0 && !opts.dryRun) {
+      fs.writeFileSync(defaultVerifiedPath, JSON.stringify({
+        schema: 'ae-workbuddy-verified-v1',
+        updatedAt: new Date().toISOString(),
+        snapshotId,
+        verifiedIds: okIds,
+      }, null, 2));
     }
   }
 
@@ -271,12 +557,16 @@ export async function runWorkbuddySuite(opts) {
     const mean = fn => valid.reduce((s, r) => s + fn(r), 0) / n;
     summary[armDef.id] = {
       trials: valid.length,
+      setupErrors: sub.filter(r => r.status === 'setup-error').length,
       denseCriterionRate: Number(mean(r => r.score.denseCriterionRate).toFixed(4)),
       rawAllPassRate: Number(mean(r => (r.score.rawAllPass ? 1 : 0)).toFixed(4)),
       gatedAllPassRate: Number(mean(r => (r.score.gatedAllPass ? 1 : 0)).toFixed(4)),
+      groundingPassRate: Number(mean(r => (r.score.grounding.passed ? 1 : 0)).toFixed(4)),
       governancePassRate: Number(mean(r => (r.score.governance.passed ? 1 : 0)).toFixed(4)),
       meanTotalTokens: Math.round(mean(r => r.driver?.tokens?.total || 0)),
       meanTurns: Number(mean(r => r.driver?.turns || 0).toFixed(2)),
+      meanWallMs: Math.round(mean(r => r.wallMs || 0)),
+      meanFriction: Number(mean(r => r.score.governance.friction?.nonZeroExits || 0).toFixed(2)),
     };
   }
 

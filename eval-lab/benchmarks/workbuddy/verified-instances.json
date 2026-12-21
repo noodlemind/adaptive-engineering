@@ -1,0 +1,20 @@
+{
+  "schema": "ae-workbuddy-verified-v1",
+  "updatedAt": "2026-12-21T10:52:08.686Z",
+  "snapshotId": "snap_047f6e15cc958e65d1b9fe0101df",
+  "verifiedIds": [
+    "api_contract-hard-markup_errors",
+    "data_quality-hard-label_conflicts",
+    "feature-easy-add_python_dotenv_disabled",
+    "model_evaluation-hard-calibration_bins",
+    "product_analytics-hard-ab_test_analysis",
+    "reliability-hard-ack_after_success",
+    "schema_behavior-hard-oneof_best_error",
+    "testing-hard-router_matching",
+    "api_contract-hard-openapi_params",
+    "data_quality-hard-outlier_winsorize",
+    "feature-easy-dictofitems_type_for_configura",
+    "model_evaluation-hard-multiclass_report",
+    "product_analytics-hard-day7_retention"
+  ]
+}
