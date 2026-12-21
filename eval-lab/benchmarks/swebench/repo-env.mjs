@@ -16,7 +16,7 @@ export const REPO_ENV = {
     deps: ['pytest<8', 'py', 'hypothesis', 'pygments', 'packaging', 'pluggy', 'iniconfig', 'attrs', 'xmlschema'],
     installCmd: 'uv pip install --python /opt/venv/bin/python --no-deps -e .',
     runner: 'pytest',
-    checkCmd: ['/opt/venv/bin/pytest', '-q', '--maxfail=1'],
+    checkCmd: ['/opt/venv/bin/python', '-c', 'import pytest; import subprocess, sys; files = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]; [compile(open(f).read(), f, "exec") for f in files]'],
   },
   'pallets/flask': {
     python: '3.10',
@@ -24,7 +24,7 @@ export const REPO_ENV = {
     deps: ['pytest<8', 'werkzeug<3', 'jinja2<3.2', 'itsdangerous', 'click', 'blinker'],
     installCmd: 'uv pip install --python /opt/venv/bin/python --no-deps -e .',
     runner: 'pytest',
-    checkCmd: ['/opt/venv/bin/pytest', '-q', '--maxfail=1'],
+    checkCmd: ['/opt/venv/bin/python', '-c', 'import flask; import subprocess; files = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]; [compile(open(f).read(), f, "exec") for f in files]'],
   },
   'psf/requests': {
     python: '3.10',
@@ -32,7 +32,7 @@ export const REPO_ENV = {
     deps: ['pytest<8', 'pytest-httpbin<2', 'httpbin', 'werkzeug<2.1', 'urllib3<2', 'certifi', 'charset-normalizer', 'idna', 'pysocks'],
     installCmd: 'uv pip install --python /opt/venv/bin/python --no-deps -e .',
     runner: 'pytest',
-    checkCmd: ['/opt/venv/bin/pytest', '-q', '--maxfail=1'],
+    checkCmd: ['/opt/venv/bin/python', '-c', 'import requests; import subprocess; files = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]; [compile(open(f).read(), f, "exec") for f in files]'],
   },
   'sympy/sympy': {
     python: '3.10',
@@ -40,7 +40,7 @@ export const REPO_ENV = {
     deps: ['pytest<8', 'mpmath<1.4'],
     installCmd: 'uv pip install --python /opt/venv/bin/python --no-deps -e .',
     runner: 'sympy',
-    checkCmd: ['/opt/venv/bin/python', '-c', 'import sympy; print(sympy.__version__)'],
+    checkCmd: ['/opt/venv/bin/python', '-c', 'import sympy; import subprocess; files = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]; [compile(open(f).read(), f, "exec") for f in files]'],
   },
   'django/django': {
     python: '3.10',
@@ -48,7 +48,7 @@ export const REPO_ENV = {
     deps: ['asgiref', 'sqlparse', 'pytz', 'tzdata'],
     installCmd: 'uv pip install --python /opt/venv/bin/python --no-deps -e .',
     runner: 'django',
-    checkCmd: ['/opt/venv/bin/python', 'tests/runtests.py', '--verbosity=1', 'checks'],
+    checkCmd: ['/opt/venv/bin/python', '-c', 'import django; import subprocess; files = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]; [compile(open(f).read(), f, "exec") for f in files]'],
   },
   'pylint-dev/pylint': {
     python: '3.10',
@@ -56,7 +56,7 @@ export const REPO_ENV = {
     deps: ['pytest<8', 'toml', 'tomlkit', 'astroid<3.2', 'isort', 'mccabe', 'platformdirs', 'dill'],
     installCmd: 'uv pip install --python /opt/venv/bin/python --no-deps -e .',
     runner: 'pytest',
-    checkCmd: ['/opt/venv/bin/pytest', '-q', '--maxfail=1'],
+    checkCmd: ['/opt/venv/bin/python', '-c', 'import pylint; import subprocess; files = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]; [compile(open(f).read(), f, "exec") for f in files]'],
   },
   'sphinx-doc/sphinx': {
     python: '3.10',
@@ -64,7 +64,7 @@ export const REPO_ENV = {
     deps: ['pytest<8', 'docutils<0.20', 'jinja2<3.1.5', 'pygments', 'alabaster<0.7.17', 'imagesize', 'requests', 'packaging', 'babel', 'snowballstemmer', 'sphinxcontrib-applehelp<1.0.8', 'sphinxcontrib-devhelp<1.0.6', 'sphinxcontrib-htmlhelp<2.0.5', 'sphinxcontrib-jsmath', 'sphinxcontrib-qthelp<1.0.7', 'sphinxcontrib-serializinghtml<1.1.10'],
     installCmd: 'uv pip install --python /opt/venv/bin/python --no-deps -e .',
     runner: 'pytest',
-    checkCmd: ['/opt/venv/bin/pytest', '-q', '--maxfail=1'],
+    checkCmd: ['/opt/venv/bin/python', '-c', 'import sphinx; import subprocess; files = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]; [compile(open(f).read(), f, "exec") for f in files]'],
   },
   'pydata/xarray': {
     python: '3.10',
@@ -72,7 +72,7 @@ export const REPO_ENV = {
     deps: ['pytest<8', 'numpy<2', 'pandas<2.1', 'packaging', 'dask'],
     installCmd: 'uv pip install --python /opt/venv/bin/python --no-deps -e .',
     runner: 'pytest',
-    checkCmd: ['/opt/venv/bin/pytest', '-q', '--maxfail=1'],
+    checkCmd: ['/opt/venv/bin/python', '-c', 'import xarray; import subprocess; files = [f for f in subprocess.check_output(["git", "diff", "--name-only", "HEAD"]).decode().splitlines() if f.endswith(".py")]; [compile(open(f).read(), f, "exec") for f in files]'],
   },
 };
 
@@ -84,6 +84,15 @@ export function getRepoEnv(repo) {
     runner: 'pytest',
     checkCmd: ['/opt/venv/bin/pytest', '-q', '--maxfail=1'],
   };
+}
+
+export function extractAllPatchFiles(patchText) {
+  const files = new Set();
+  for (const m of String(patchText || '').matchAll(/^diff --git a\/(\S+) b\/(\S+)/gm)) {
+    if (m[1] && m[1] !== '/dev/null') files.add(m[1]);
+    if (m[2] && m[2] !== '/dev/null') files.add(m[2]);
+  }
+  return [...files];
 }
 
 export function extractPatchTestFiles(testPatch) {

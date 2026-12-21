@@ -53,7 +53,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
     lines.push(
       '### Workspace-bound AE MCP tools (preferred)',
       'Use the `ae` server configured in `.mcp.json` (`ae mcp serve --workspace .`):',
-      '- `ae_orient` (`deliver: true` before editing), `ae_status` (`trustOnly: true`; CLI uses `ae status --trust --json`, not `--trust-only`), `ae_checks_list`, `ae_checks_configure`',
+      '- `ae_orient` (`deliver: true` before editing), `ae_status` (`trustOnly: true`; CLI uses `ae trust status --json`, not `ae status --trust`), `ae_checks_list`, `ae_checks_configure`',
       '- `ae_plan_new`, `ae_plan_update`, `ae_gate`, `ae_review_prepare`, `ae_review_assemble`, `ae_verify`, `ae_compound`, `ae_get_reference`',
       '',
     );

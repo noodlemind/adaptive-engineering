@@ -13,7 +13,7 @@ import {
 import { preparePerTrialAuthCopy, redactSecrets } from '../../docker/run-container.mjs';
 import { parsePiJsonlEvents } from '../../drivers/pi.mjs';
 import { evaluateGrounding } from '../../deliver/scorer.mjs';
-import { buildTestCommand, getRepoEnv, parseTestResults } from './repo-env.mjs';
+import { buildTestCommand, extractAllPatchFiles, getRepoEnv, parseTestResults } from './repo-env.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
@@ -364,9 +364,14 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
       return { status: 'setup-error', error: redactSecrets((agentRes.stderr || agentRes.stdout).slice(-1200)), driver: parsedDriver, wallMs };
     }
 
-    // 6. Apply hidden test_patch AFTER agent finishes and run FAIL_TO_PASS + PASS_TO_PASS.
+    // 6. Reset test_patch target files (official SWE-bench protocol), then apply hidden test_patch.
+    const testPatchFiles = extractAllPatchFiles(instance.test_patch);
+    if (testPatchFiles.length > 0) {
+      const quoted = testPatchFiles.map(f => `'${f.replace(/'/g, `'\\''`)}'`).join(' ');
+      await runCmd(sandbox, 'sh', ['-c', `for f in ${quoted}; do git checkout HEAD -- "$f" 2>/dev/null || rm -f "$f"; done`], { env });
+    }
     await sandbox.writeFiles([{ path: '/tmp/test.patch', content: Buffer.from(instance.test_patch, 'utf8') }]);
-    const applyTest = await runCmd(sandbox, 'sh', ['-c', 'git apply --whitespace=nowarn /tmp/test.patch || patch -p1 < /tmp/test.patch'], { env });
+    const applyTest = await runCmd(sandbox, 'sh', ['-c', 'git apply --whitespace=nowarn /tmp/test.patch || (command -v patch >/dev/null && patch -p1 < /tmp/test.patch)'], { env });
     const testRun = applyTest.exitCode === 0
       ? await runCmd(sandbox, testCmd.cmd, testCmd.args, { env, timeoutMs: 180_000 })
       : { exitCode: 1, stdout: '', stderr: `test_patch apply failed: ${applyTest.stderr}` };

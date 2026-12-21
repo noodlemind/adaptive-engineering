@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildBalancedSplits, normalizeInstanceRow } from '../benchmarks/swebench/fetch.mjs';
-import { parseDjangoOutput, parsePytestOutput } from '../benchmarks/swebench/repo-env.mjs';
+import { extractAllPatchFiles, parseDjangoOutput, parsePytestOutput } from '../benchmarks/swebench/repo-env.mjs';
 import { scoreSweBenchResult } from '../benchmarks/swebench/run.mjs';
 
 test('buildBalancedSplits creates deterministic disjoint dev and held-out splits', () => {
@@ -70,4 +70,15 @@ test('scoreSweBenchResult computes failToPassRate, passToPassRate, and gatedAllP
   assert.equal(res.rawAllPass, true);
   assert.equal(res.governance.passed, true);
   assert.equal(res.gatedAllPass, true);
+});
+
+test('extractAllPatchFiles returns unique target paths from unified diff', () => {
+  const diff = [
+    'diff --git a/tests/test_a.py b/tests/test_a.py',
+    '--- a/tests/test_a.py',
+    '+++ b/tests/test_a.py',
+    'diff --git a/tests/test_new.py b/tests/test_new.py',
+    'new file mode 100644',
+  ].join('\n');
+  assert.deepEqual(extractAllPatchFiles(diff), ['tests/test_a.py', 'tests/test_new.py']);
 });
