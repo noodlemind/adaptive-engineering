@@ -537,8 +537,12 @@ export async function runWorkbuddySuite(opts) {
       const score = scoreWorkbuddyResult({ exitCode: opts.driver === 'mock' ? 0 : 1, testPassRate: opts.driver === 'mock' ? 1 : 0, testsPassed: opts.driver === 'mock' ? 1 : 0, testsTotal: 1, aeCalls: [], armDef: job.armDef });
       return { trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, status: opts.dryRun ? 'dry-run' : 'ok', wallMs: 0, driver: { turns: 0, tokens: { total: 0 } }, score };
     }
-    const res = await runSingleWorkbuddyTask({ taskMeta: job.taskMeta, armDef: job.armDef, opts, snapshotId, trialDir });
-    return { trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, repeat: job.repeat, ...res };
+    try {
+      const res = await runSingleWorkbuddyTask({ taskMeta: job.taskMeta, armDef: job.armDef, opts, snapshotId, trialDir });
+      return { trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, repeat: job.repeat, ...res };
+    } catch (err) {
+      return { trialId: job.trialId, taskId: job.taskMeta.taskId, arm: job.armDef.id, repeat: job.repeat, status: 'setup-error', error: redactSecrets(err?.message || String(err)) };
+    }
   });
 
   if (opts.verifyOracle) {
