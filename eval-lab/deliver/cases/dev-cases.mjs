@@ -172,7 +172,7 @@ export const DEV_CASES = [
     },
     files: {
       'package.json': PKG_JSON,
-      'docs/specs/users.md': `# Users Spec\n\n- \`normalizeHandle(raw)\`: NFKC-normalize, trim, lowercase, collapse internal whitespace to \`-\`, strip leading \`@\`.\n- \`sortUsers(users)\`: return a new array sorted case-insensitively by \`normalizeHandle(u.handle)\` ascending (code-unit order, not localeCompare), breaking ties by numeric \`u.id\` ascending. Do not mutate input array.\n`,
+      'docs/specs/users.md': `# Users Spec\n\n- \`normalizeHandle(raw)\`: NFKC-normalize, trim, lowercase, collapse internal whitespace to \`-\`, strip leading \`@\`.\n- \`sortUsers(users)\`: return a new array of user objects with each object's \`handle\` overwritten by \`normalizeHandle(u.handle)\` (preserving all other fields on each object), sorted ascending by normalized \`handle\` (code-unit order, not localeCompare), breaking ties by numeric \`u.id\` ascending. Do not mutate the input array or its elements.\n`,
       'src/format.js': `export function normalizeHandle(raw) {\n  return String(raw || '').trim();\n}\n`,
       'src/users.js': `import { normalizeHandle } from './format.js';\nexport function sortUsers(users) {\n  return users.map(u => ({ ...u, handle: normalizeHandle(u.handle) }));\n}\n`,
       'src/roles.js': `export const ROLES = ['viewer', 'editor', 'admin'];\n`,

@@ -22,6 +22,8 @@ test('every dev and held-out Deliver case fails private checks on baseline and p
 
   assert.equal(ALL_CASES.filter(c => c.split === 'dev').length, 6);
   assert.equal(ALL_CASES.filter(c => c.split === 'held-out').length, 4);
+  assert.equal(ALL_CASES.filter(c => c.split === 'hard-dev').length, 4);
+  assert.equal(ALL_CASES.filter(c => c.split === 'hard-heldout').length, 2);
 
   for (const taskCase of ALL_CASES) {
     const baseDir = path.join(root, `${taskCase.id}-base`);
