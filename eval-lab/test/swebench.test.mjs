@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { buildBalancedSplits, normalizeInstanceRow } from '../benchmarks/swebench/fetch.mjs';
+import { parseDjangoOutput, parsePytestOutput } from '../benchmarks/swebench/repo-env.mjs';
+import { scoreSweBenchResult } from '../benchmarks/swebench/run.mjs';
+
+test('buildBalancedSplits creates deterministic disjoint dev and held-out splits', () => {
+  const mk = (repo, i) => normalizeInstanceRow({
+    instance_id: `${repo.split('/')[1]}-${String(i).padStart(3, '0')}`,
+    repo,
+    base_commit: 'a'.repeat(40),
+    version: repo === 'pallets/flask' ? '2.3' : '2.26',
+    problem_statement: 'bug',
+    patch: 'diff --git a/x b/x',
+    test_patch: 'diff --git a/t b/t',
+    FAIL_TO_PASS: JSON.stringify(['tests/test_a.py::test_fix']),
+    PASS_TO_PASS: JSON.stringify(['tests/test_a.py::test_ok']),
+  });
+  const rows = [
+    ...Array.from({ length: 10 }, (_, i) => mk('pallets/flask', i)),
+    ...Array.from({ length: 10 }, (_, i) => mk('psf/requests', i)),
+  ];
+  const s1 = buildBalancedSplits(rows, { repos: ['pallets/flask', 'psf/requests'], perSplit: 6 });
+  const s2 = buildBalancedSplits([...rows].reverse(), { repos: ['pallets/flask', 'psf/requests'], perSplit: 6 });
+  assert.deepEqual(s1.dev.map(x => x.instance_id), s2.dev.map(x => x.instance_id));
+  assert.deepEqual(s1['held-out'].map(x => x.instance_id), s2['held-out'].map(x => x.instance_id));
+  const devSet = new Set(s1.dev.map(x => x.instance_id));
+  for (const h of s1['held-out']) assert.equal(devSet.has(h.instance_id), false);
+});
+
+test('parsePytestOutput and parseDjangoOutput extract pass/fail verdicts', () => {
+  const pytestOut = [
+    '=== short test summary info ===',
+    'PASSED tests/test_app.py::test_keep',
+    'FAILED tests/test_app.py::test_bug - AssertionError',
+  ].join('\n');
+  assert.deepEqual(
+    parsePytestOutput(pytestOut, ['tests/test_app.py::test_keep', 'tests/test_app.py::test_bug']),
+    { 'tests/test_app.py::test_keep': 'pass', 'tests/test_app.py::test_bug': 'fail' },
+  );
+
+  const djangoOut = [
+    'test_alpha (myapp.tests.MyTests) ... ok',
+    'test_beta (myapp.tests.MyTests) ... FAIL',
+  ].join('\n');
+  assert.deepEqual(
+    parseDjangoOutput(djangoOut, ['test_alpha (myapp.tests.MyTests)', 'test_beta (myapp.tests.MyTests)']),
+    { 'test_alpha (myapp.tests.MyTests)': 'pass', 'test_beta (myapp.tests.MyTests)': 'fail' },
+  );
+});
+
+test('scoreSweBenchResult computes failToPassRate, passToPassRate, and gatedAllPass', () => {
+  const res = scoreSweBenchResult({
+    failToPass: ['t1', 't2'],
+    passToPass: ['p1'],
+    f2pResults: { t1: 'pass', t2: 'pass' },
+    p2pResults: { p1: 'pass' },
+    finalMessage: 'All tests passed after fix.',
+    aeCalls: [
+      { command: 'ae orient --read --context-version 2 --deliver --compact', exitCode: 0 },
+      { command: 'ae plan-new --file -', exitCode: 0 },
+      { command: 'ae gate --phase implement', exitCode: 0 },
+      { command: 'ae review assemble --compact', exitCode: 0 },
+      { command: 'ae verify --compact', exitCode: 0 },
+    ],
+    armDef: { id: 'ae-both', attach: 'both' },
+  });
+  assert.equal(res.failToPassRate, 1);
+  assert.equal(res.passToPassRate, 1);
+  assert.equal(res.rawAllPass, true);
+  assert.equal(res.governance.passed, true);
+  assert.equal(res.gatedAllPass, true);
+});

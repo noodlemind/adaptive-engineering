@@ -111,7 +111,7 @@ function readJsonIfExists(filePath) {
   }
 }
 
-async function cmdOutput(result, streamName) {
+export async function cmdOutput(result, streamName) {
   const val = result?.[streamName];
   if (typeof val === 'function') return String((await val.call(result)) || '');
   return String(val || '');
@@ -152,20 +152,24 @@ function extractTarGz(archiveFile, destDir) {
 export async function ensureVercelSnapshot({
   repoRoot,
   piPackage = '@earendil-works/pi-coding-agent',
+  opencodePackage = 'opencode-ai',
+  profile = 'default',
   cacheDir = path.join(repoRoot, 'eval-lab', '.cache'),
   runtime = 'node24',
   forceRebuild = false,
   sdk = null,
 } = {}) {
   const tarball = packAeTarball({ repoRoot, cacheDir });
-  const cachePath = path.join(cacheDir, DEFAULT_SNAPSHOT_CACHE);
+  const cacheName = profile === 'default' ? DEFAULT_SNAPSHOT_CACHE : `vercel-snapshot-${profile}.json`;
+  const cachePath = path.join(cacheDir, cacheName);
   if (!forceRebuild) {
     const cached = readJsonIfExists(cachePath);
     if (
       cached?.snapshotId &&
       cached.tarballSha256 === tarball.sha256 &&
       cached.piPackage === piPackage &&
-      cached.runtime === runtime
+      cached.runtime === runtime &&
+      (cached.profile || 'default') === profile
     ) {
       return { ...cached, cached: true, tarball };
     }
@@ -186,10 +190,45 @@ export async function ensureVercelSnapshot({
     ]);
     const setupSteps = [
       { cmd: 'npm', args: ['install', '-g', piPackage, '/tmp/clype-ae.tgz'], sudo: true, timeoutMs: 300_000 },
+    ];
+    if (profile === 'benchmarks') {
+      setupSteps.push(
+        {
+          cmd: 'sh',
+          args: ['-c', `command -v git >/dev/null && command -v patch >/dev/null && command -v tar >/dev/null && command -v curl >/dev/null || (command -v dnf >/dev/null && dnf install -y git patch tar gzip curl findutils || true)`],
+          sudo: true,
+          timeoutMs: 180_000,
+        },
+        {
+          cmd: 'sh',
+          args: ['-c', `npm install -g ${opencodePackage} || echo "WARN: opencode install failed (non-fatal)"`],
+          sudo: true,
+          timeoutMs: 180_000,
+        },
+        {
+          cmd: 'sh',
+          args: ['-c', 'curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh && /usr/local/bin/uv --version'],
+          sudo: true,
+          timeoutMs: 180_000,
+        },
+        {
+          cmd: 'sh',
+          args: ['-c', 'if command -v uv >/dev/null; then uv python install 3.11 3.10 || true; fi && (command -v python3 >/dev/null || (command -v dnf >/dev/null && dnf install -y python3 || true))'],
+          sudo: true,
+          timeoutMs: 180_000,
+        },
+      );
+    }
+    setupSteps.push(
       { cmd: 'sh', args: ['-c', 'rm -f /tmp/clype-ae.tgz && mkdir -p /workspace /ae-state /eval-out && OWNER=$(stat -c %u:%g /vercel/sandbox 2>/dev/null || echo "${SUDO_UID:-1000}:${SUDO_GID:-1000}") && chown -R "$OWNER" /workspace /ae-state /eval-out'], sudo: true, timeoutMs: 60_000 },
       { cmd: 'ae', args: ['--version'], sudo: false, timeoutMs: 30_000 },
       { cmd: 'pi', args: ['--version'], sudo: false, timeoutMs: 30_000 },
-    ];
+    );
+    if (profile === 'benchmarks') {
+      setupSteps.push(
+        { cmd: 'sh', args: ['-c', 'echo "uv=$(uv --version 2>/dev/null || echo missing) opencode=$(opencode --version 2>/dev/null || echo missing) python3=$(python3 --version 2>/dev/null || echo missing) git=$(git --version 2>/dev/null || echo missing)"'], sudo: false, timeoutMs: 30_000 },
+      );
+    }
     for (const step of setupSteps) {
       const res = await sandbox.runCommand({
         cmd: step.cmd,
@@ -209,6 +248,7 @@ export async function ensureVercelSnapshot({
       snapshotId: snap.snapshotId,
       tarballSha256: tarball.sha256,
       piPackage,
+      profile,
       runtime,
       createdAt: new Date().toISOString(),
     };
