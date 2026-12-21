@@ -13,6 +13,7 @@ import { inspectCheckReadiness } from './check-readiness.mjs';
 import { resolveProjectAuthority, promoteProjectAuthority, PROJECT_AUTHORITY_FILES, SHARED_AUTHORITY_REL, assertExternalStateHome } from './project-authority.mjs';
 import { readFileNoFollow, writeFileContained } from './fs-safe.mjs';
 import { approveProject, trustStatus } from './trust.mjs';
+import { attachWorkspace } from './workspace-attachment.mjs';
 
 const AGENT_CONTEXT_STUB = `# Agent Context
 
@@ -190,6 +191,23 @@ export function runInitRepo({ workspace, flags, log, copilotHome }) {
     log(message);
   }
   stats.checkReadiness = inspectCheckReadiness({ workspace, copilotHome, home: flags.home });
+  if (flags.attach) {
+    const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    stats.attachment = attachWorkspace({
+      workspace,
+      home: stateHome,
+      mode: flags.attach,
+      dryRun: Boolean(flags.dryRun),
+      packageRoot,
+    });
+    for (const item of stats.attachment.actions) {
+      if (item.action === 'created' || item.action === 'updated') {
+        stats.created.push(item.path);
+        log(`${item.action} ${item.path} (AE ${flags.attach} attachment)`);
+      }
+    }
+    log(`external attachment plugin: ${stats.attachment.externalPluginDir}`);
+  }
   if (flags.trust && !flags.dryRun) {
     stats.trust = approveProject({ workspace, copilotHome, home: stateHome });
     log(`trusted project policy and checks (${stats.trust.digest.slice(0, 12)})`);

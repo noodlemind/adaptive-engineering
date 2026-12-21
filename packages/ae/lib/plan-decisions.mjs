@@ -109,7 +109,7 @@ export function scopePaths(values) {
 
 export function validatePlanDecision(input) {
   fields(input, ['version', 'id', 'action', 'expect', 'rationale', 'authority', 'changes', 'intentSources', 'intentSelection', 'finding', 'gap', 'migrateIntent', 'progress', 'observedIntent'], 'operation');
-  if (input.version !== 1 || typeof input.id !== 'string' || !ID.test(input.id) || !PLAN_ACTIONS.includes(input.action) || !HASH.test(input.expect || '')) fail('operation requires version 1, id, action and observed plan sha256 in expect');
+  if (input.version !== 1 || typeof input.id !== 'string' || !ID.test(input.id) || !PLAN_ACTIONS.includes(input.action) || !HASH.test(input.expect || '')) fail('operation requires version 1, id, action and observed plan sha256 in expect — example: {"version":1,"id":"op-1","action":"progress","expect":"<64-hex-revision>","progress":{"criteria":["AC1"],"tasks":["P1T1"],"phase":1}} (omit observedIntent unless workflow.observedIntent.state is pending)');
   if (input.migrateIntent !== undefined && typeof input.migrateIntent !== 'boolean') fail('migrateIntent must be boolean');
   if (['amend', 'gap'].includes(input.action)) text(input.rationale, 'rationale');
   const allowed = { start: ['migrateIntent'], amend: ['changes', 'intentSources', 'intentSelection', 'migrateIntent'], progress: ['progress'], finding: ['finding'], gap: ['gap'], complete: [] }[input.action];

@@ -1,0 +1,250 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { runDeliverSuite } from '../deliver/run.mjs';
+import { DEV_CASES } from '../deliver/cases/dev-cases.mjs';
+import { HELDOUT_CASES } from '../deliver/cases/heldout-cases.mjs';
+import { DEFAULT_WEIGHTS, computeBlendedScore, evaluatePromotion } from './scoring.mjs';
+import { auditLeakage } from './leakage.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '../..');
+
+function parseArgs(argv) {
+  const command = argv[0];
+  const opts = {
+    command,
+    study: null,
+    pending: null,
+    driver: 'mock',
+    provider: 'github-copilot',
+    model: null,
+    arm: 'ae-both',
+    arms: 'bare,ae-cli,ae-mcp,ae-both',
+    repeats: 3,
+    isolation: 'local',
+    snapshotId: null,
+    buildSnapshot: false,
+    dryRun: false,
+    skipSmoke: false,
+    minDelta: 0.01,
+  };
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--dry-run') { opts.dryRun = true; continue; }
+    if (a === '--skip-smoke') { opts.skipSmoke = true; continue; }
+    if (a === '--build-snapshot') { opts.buildSnapshot = true; continue; }
+    if (a === '--study') opts.study = path.resolve(argv[++i]);
+    else if (a === '--pending') opts.pending = path.resolve(argv[++i]);
+    else if (a === '--driver') opts.driver = argv[++i];
+    else if (a === '--provider') opts.provider = argv[++i];
+    else if (a === '--model') opts.model = argv[++i];
+    else if (a === '--arm') opts.arm = argv[++i];
+    else if (a === '--arms') opts.arms = argv[++i];
+    else if (a === '--repeats') opts.repeats = Number(argv[++i]);
+    else if (a === '--isolation') opts.isolation = argv[++i];
+    else if (a === '--snapshot-id') opts.snapshotId = argv[++i];
+    else if (a === '--min-delta') opts.minDelta = Number(argv[++i]);
+    else throw new Error(`Unknown option: ${a}`);
+  }
+  if (!opts.study) throw new Error('--study <study-dir> is required');
+  return opts;
+}
+
+function runSmokeGate() {
+  const env = { ...process.env };
+  const checks = [
+    ['npm', ['--prefix', path.join(repoRoot, 'packages', 'ae'), 'run', 'check:engineer']],
+    ['npm', ['--prefix', path.join(repoRoot, 'packages', 'ae'), 'run', 'check:release']],
+    [process.execPath, ['--test', path.join(repoRoot, 'packages', 'ae', 'test', 'workspace-attachment.test.mjs')]],
+  ];
+  for (const [bin, args] of checks) {
+    const res = spawnSync(bin, args, { cwd: repoRoot, env, encoding: 'utf8', timeout: 120_000 });
+    if (res.status !== 0) {
+      return { passed: false, command: `${bin} ${args.join(' ')}`, output: (res.stderr || res.stdout || '').slice(0, 2000) };
+    }
+  }
+  return { passed: true };
+}
+
+function readGitDiff() {
+  const res = spawnSync('git', ['-C', repoRoot, 'diff', 'HEAD', '--', 'packages/ae'], { encoding: 'utf8' });
+  return res.stdout || '';
+}
+
+function writeHistoryDigest(studyDir, frontier) {
+  const lines = [
+    '# Meta-Harness History Digest',
+    '',
+    `- Current frontier: \`${frontier.current || 'none'}\``,
+    `- Weights: \`${JSON.stringify(frontier.weights)}\``,
+    `- Min delta: \`${frontier.minDelta}\``,
+    '',
+    '| Iteration | Name | Promoted | Score | Dense | Gated All-Pass | Tokens | Hypothesis |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
+  for (const item of frontier.history || []) {
+    const m = item.rawMetrics || {};
+    lines.push(
+      `| ${item.id} | ${item.name} | ${item.promoted ? 'YES' : 'no'} | ${item.score?.toFixed(4) ?? 'n/a'} | ${m.denseCriterionRate ?? 'n/a'} | ${m.gatedAllPassRate ?? 'n/a'} | ${m.meanTotalTokens ?? 'n/a'} | ${String(item.hypothesis || '').replace(/\|/g, '/').slice(0, 80)} |`,
+    );
+  }
+  fs.writeFileSync(path.join(studyDir, 'history-digest.md'), `${lines.join('\n')}\n`, 'utf8');
+}
+
+function validatePendingEval(pending) {
+  if (!pending || typeof pending !== 'object') throw new Error('pending_eval.json must be a JSON object');
+  for (const field of ['name', 'hypothesis', 'changes']) {
+    if (typeof pending[field] !== 'string' || !pending[field].trim()) {
+      throw new Error(`pending_eval.json missing required string field: ${field}`);
+    }
+  }
+  if (!/^[a-z0-9][a-z0-9_-]{1,48}$/.test(pending.name)) {
+    throw new Error(`pending_eval.json invalid candidate name: ${pending.name}`);
+  }
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const itersDir = path.join(opts.study, 'iterations');
+  const frontierPath = path.join(opts.study, 'frontier.json');
+
+  if (opts.command === 'init') {
+    fs.mkdirSync(itersDir, { recursive: true });
+    const iterId = 'iter-000-baseline';
+    const iterDir = path.join(itersDir, iterId);
+    const evalOut = path.join(iterDir, 'eval');
+    const results = await runDeliverSuite({
+      out: evalOut,
+      split: 'dev',
+      arms: opts.arms,
+      driver: opts.driver,
+      provider: opts.provider,
+      model: opts.model,
+      repeats: opts.repeats,
+      isolation: opts.isolation,
+      snapshotId: opts.snapshotId,
+      buildSnapshot: opts.buildSnapshot,
+      dryRun: opts.dryRun,
+      mockMode: 'reference-with-ae',
+    });
+    const rawMetrics = results.summary[opts.arm] || results.summary[Object.keys(results.summary)[0]];
+    const score = computeBlendedScore(rawMetrics, DEFAULT_WEIGHTS);
+    fs.writeFileSync(path.join(iterDir, 'candidate.diff'), readGitDiff(), 'utf8');
+    fs.writeFileSync(path.join(iterDir, 'meta.json'), JSON.stringify({
+      id: iterId,
+      name: 'baseline',
+      parent: null,
+      promoted: true,
+      hypothesis: 'Initial AE baseline before optimization',
+      targetArm: opts.arm,
+      score,
+      rawMetrics,
+    }, null, 2), 'utf8');
+    const frontier = {
+      schema: 'meta-harness-frontier-v1',
+      targetArm: opts.arm,
+      weights: DEFAULT_WEIGHTS,
+      minDelta: opts.minDelta,
+      current: iterId,
+      currentRawMetrics: rawMetrics,
+      history: [{ id: iterId, name: 'baseline', promoted: true, score, rawMetrics, hypothesis: 'Initial baseline' }],
+    };
+    fs.writeFileSync(frontierPath, JSON.stringify(frontier, null, 2), 'utf8');
+    writeHistoryDigest(opts.study, frontier);
+    console.log(JSON.stringify({ status: 'initialized', frontier: iterId, score, rawMetrics }, null, 2));
+    return;
+  }
+
+  if (opts.command === 'evaluate') {
+    if (!opts.pending) throw new Error('--pending <pending_eval.json> is required');
+    const frontier = JSON.parse(fs.readFileSync(frontierPath, 'utf8'));
+    const pending = JSON.parse(fs.readFileSync(opts.pending, 'utf8'));
+    validatePendingEval(pending);
+
+    const diffText = readGitDiff();
+    const leakage = auditLeakage({
+      diffText,
+      proposerTranscript: pending.observed || '',
+      heldoutCaseIds: HELDOUT_CASES.map(c => c.id),
+      devCaseIds: DEV_CASES.map(c => c.id),
+    });
+    if (!leakage.passed) {
+      throw new Error(`Leakage audit failed: ${JSON.stringify(leakage.findings)}`);
+    }
+
+    if (!opts.skipSmoke) {
+      const smoke = runSmokeGate();
+      if (!smoke.passed) {
+        throw new Error(`Smoke gate failed (${smoke.command}): ${smoke.output}`);
+      }
+    }
+
+    const nextNum = frontier.history.length;
+    const iterId = `iter-${String(nextNum).padStart(3, '0')}-${pending.name}`;
+    const iterDir = path.join(itersDir, iterId);
+    fs.mkdirSync(iterDir, { recursive: true });
+    fs.writeFileSync(path.join(iterDir, 'pending_eval.json'), JSON.stringify(pending, null, 2), 'utf8');
+    fs.writeFileSync(path.join(iterDir, 'candidate.diff'), diffText, 'utf8');
+
+    const results = await runDeliverSuite({
+      out: path.join(iterDir, 'eval'),
+      split: 'dev',
+      arms: opts.arms,
+      driver: opts.driver,
+      provider: opts.provider,
+      model: opts.model,
+      repeats: opts.repeats,
+      isolation: opts.isolation,
+      snapshotId: opts.snapshotId,
+      buildSnapshot: opts.buildSnapshot,
+      dryRun: opts.dryRun,
+      mockMode: 'reference-with-ae',
+    });
+
+    const targetArm = frontier.targetArm || opts.arm;
+    const rawMetrics = results.summary[targetArm] || results.summary[Object.keys(results.summary)[0]];
+    const decision = evaluatePromotion({
+      incumbentRawMetrics: frontier.currentRawMetrics,
+      challengerRawMetrics: rawMetrics,
+      weights: frontier.weights || DEFAULT_WEIGHTS,
+      minDelta: frontier.minDelta ?? opts.minDelta,
+    });
+
+    fs.writeFileSync(path.join(iterDir, 'meta.json'), JSON.stringify({
+      id: iterId,
+      name: pending.name,
+      parent: frontier.current,
+      promoted: decision.promoted,
+      hypothesis: pending.hypothesis,
+      changes: pending.changes,
+      decision,
+      rawMetrics,
+    }, null, 2), 'utf8');
+
+    if (decision.promoted) {
+      frontier.current = iterId;
+      frontier.currentRawMetrics = rawMetrics;
+    }
+    frontier.history.push({
+      id: iterId,
+      name: pending.name,
+      promoted: decision.promoted,
+      score: decision.challengerScore,
+      rawMetrics,
+      hypothesis: pending.hypothesis,
+    });
+    fs.writeFileSync(frontierPath, JSON.stringify(frontier, null, 2), 'utf8');
+    writeHistoryDigest(opts.study, frontier);
+    console.log(JSON.stringify({ status: 'evaluated', id: iterId, decision }, null, 2));
+    return;
+  }
+
+  throw new Error(`Unknown loop subcommand: ${opts.command} (use init|evaluate)`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main();
+}

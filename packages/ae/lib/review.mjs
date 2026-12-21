@@ -132,7 +132,7 @@ export function assembleReview({ workspace, plan, packetId, input, copilotHome, 
   if (packet.version !== 2) throw usage('Review packet version requires current preparation; version 1 records remain readable');
   const scope = packetScopeNow(workspace, plan, packet, copilotHome);
   if (packet.plan !== (plan?.path || null) || JSON.stringify(scope) !== JSON.stringify(packet.scope) || (packet.version === 2 && !preparationIsCurrent(workspace, packet.preparation, { plan, home, copilotHome }))) throw usage('Review packet is stale; prepare and review the current scope');
-  if (input?.packet !== packetId || !Array.isArray(input.results)) throw usage('Results must reference the packet and contain a results array');
+  if (input?.packet !== packetId || !Array.isArray(input.results)) throw usage('Results must reference the packet and contain a results array — example: {"packet":"<packet-id>","results":[{"reviewer":"<name>","findings":[]}]}');
   const synthesis = synthesizeReview(workspace, packet.required, input, packet.preparation?.failures || [], packet.kind === 'document' ? packet.preparation.refs : [], scope.mode === 'selected-document-v1', {
     requireIndependent: Boolean(packet.adaptive?.independentReview), providers: packet.preparation?.providers || [],
     // A diff of only prose or media files needs no flow ledger; one that is supplied is still checked.

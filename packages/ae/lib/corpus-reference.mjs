@@ -32,6 +32,10 @@ export function normalizeReferenceSpec(spec) {
 export function referenceCandidates(spec) {
   const text = normalizeReferenceSpec(spec);
   if (!text) return [];
+  const agentMatch = /^agents\/([a-z0-9-]+)(?:\.agent)?\.md$/.exec(text);
+  if (agentMatch) {
+    return [text, `skills/engineer/references/specialists/${agentMatch[1]}.md`];
+  }
   if (text === 'copilot-instructions.md' || REFERENCE_ROOTS.some((root) => text === root || text.startsWith(`${root}/`))) {
     return [text];
   }

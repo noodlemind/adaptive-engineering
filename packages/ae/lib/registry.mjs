@@ -879,6 +879,7 @@ registerCommand({
     surfaces: ['cli', 'tui'],
   args: { positionals: [], flags: [
     { name: '--shared', type: 'boolean', description: 'create reviewable .ae-project project configuration instead of private configuration' },
+    { name: '--attach', type: 'string', valueName: 'cli|mcp|both', description: 'attach harness-agnostic workspace discovery (AGENTS.md CLI guide, .mcp.json, or both) with external corpus staging' },
     { name: '--trust', type: 'boolean', description: 'approve project trust for the initialized policy and checks in the same step' },
   ] },
   handler: cmdInitRepo,

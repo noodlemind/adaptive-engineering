@@ -335,8 +335,30 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
     session: readSession(workspace, { home: flags.harnessHome || flags.home }),
     delivered: readProductDiff(workspace, { base: flags.base || 'HEAD', planPath: partial.plan, timeout: 30000 }) || '',
   }) : [];
+  const outcome = typeCheckOnly ? 'type-check-only' : repeatEvidence.length ? 'repeated-mistake' : resolved;
+  const failedChecks = checks
+    .filter(c => c.status === 'failed' && c.severity !== 'advisory')
+    .map(c => ({ id: c.id, message: c.message }));
+  const failedIds = new Set(failedChecks.map(c => c.id));
+  const planRef = partial.plan || '<plan>';
+  let nextAction = null;
+  if (outcome !== 'passed') {
+    if (failedIds.has('required-reviews')) {
+      nextAction = `Run ae review prepare --plan ${planRef} --base HEAD --json and ae review assemble for missing reviewers, then rerun ae verify.`;
+    } else if (failedIds.has('intent-sources')) {
+      nextAction = `Submit an amend decision via ae plan-update --plan ${planRef} --file - --json, rerun ae gate --phase implement, then rerun ae verify.`;
+    } else if (failedIds.has('plan-scope')) {
+      nextAction = 'Amend plan scope via ae plan-update or revert out-of-scope files, then rerun ae verify.';
+    } else if (failedIds.has('plan-state')) {
+      nextAction = 'Lock/start the plan via ae plan-update (action: start) and ae gate --phase implement, then rerun ae verify.';
+    } else if (failedChecks.length > 0) {
+      nextAction = `Fix failing checks (${failedChecks.map(c => c.id).join(', ')}), then rerun ae verify.`;
+    }
+  }
   const result = {
-    outcome: typeCheckOnly ? 'type-check-only' : repeatEvidence.length ? 'repeated-mistake' : resolved,
+    outcome,
+    failedChecks,
+    nextAction,
     repeatEvidence,
     plan: partial.plan || null,
     checks,

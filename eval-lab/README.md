@@ -1,0 +1,95 @@
+# AE Eval Lab (Harness-Agnostic Deliver Suite + Meta-Harness Loop)
+
+Isolated evaluation and optimization lab for **Adaptive Engineering (`@clype/ae`)**.
+Lives outside `packages/ae/` so `@clype/ae` stays deterministic and zero-LLM-dependency.
+
+## Core Design
+- **AE is the treatment, not the host.** Runs controlled A/B comparisons between:
+  - `bare` (neutral harness, no AE)
+  - `ae-cli` (`ae init-repo --attach cli` → `AGENTS.md` + external staged plugin)
+  - `ae-mcp` (`ae init-repo --attach mcp` → `.mcp.json` + external staged plugin)
+  - `ae-both` (`ae init-repo --attach both` → `AGENTS.md` + `.mcp.json` + external staged plugin)
+- **Dual Scoring (Harvey LAB-AA v1.1 inspired)**:
+  - `denseCriterionRate` — fraction of private checks passed (smooth optimization signal).
+  - `gatedAllPassRate` — 100% private + public + scope clean + zero material grounding/hallucination flags + AE governance proof.
+- **2D Transfer Gate**: Changes promoted on `pi` + primary model must also transfer to a second model family and a second harness (`opencode`).
+- **Meta-Harness Outer Loop**: Stores uncompressed `transcript.jsonl`, `ae-calls.json`, `git.diff`, and `score.json` per trial; always recomputes incumbent and challenger scores from raw metrics under current weights.
+
+## Quick Commands
+
+### 1. Run Unit Tests & Offline Dry-Run
+```bash
+export TMPDIR="$(cd "$TMPDIR" && pwd -P)/"
+node --test eval-lab/test/*.test.mjs
+node eval-lab/deliver/run.mjs --dry-run --split all --arms bare,ae-cli,ae-mcp,ae-both --isolation local --out /tmp/ae-deliver-dryrun
+```
+
+### 2. Build Isolated Docker Image
+```bash
+node -e "import('./eval-lab/docker/run-container.mjs').then(m => console.log(m.ensureEvalImage({ repoRoot: process.cwd() })))"
+```
+
+### 2b. Vercel Sandbox (Cloud MicroVM — No Docker Desktop Required)
+Install the optional lab SDK (strictly inside `eval-lab/node_modules`, never inside `packages/ae`):
+```bash
+npm --prefix eval-lab install
+vercel link && vercel env pull eval-lab/.env.local   # auto-loaded (VERCEL_OIDC_TOKEN)
+```
+Pre-warm a cached snapshot containing `@clype/ae` + Pi (reused automatically while tarball/package match):
+```bash
+node -e "import('./eval-lab/sandbox/vercel-sandbox.mjs').then(m => console.log(m.ensureVercelSnapshot({ repoRoot: process.cwd() })))"
+```
+Then run any Deliver suite command below with `--isolation vercel-sandbox` (plus optional `--strict-network`, `--snapshot-id <id>`, `--build-snapshot`, or `--no-broker-credentials`).
+- **OpenRouter (zero-credential in sandbox by default):** `OPENROUTER_API_KEY` stays outside the microVM — Vercel's firewall injects `Authorization: Bearer <key>` on outbound requests to `openrouter.ai`, while the sandbox only sees `OPENROUTER_API_KEY=brokered-by-vercel-firewall`.
+- **GitHub Copilot subscription:** uploads an ephemeral per-trial copy of `~/.pi/agent/auth.json` (`chmod 600`, destroyed on `sandbox.stop()`) or passes `COPILOT_GITHUB_TOKEN` strictly via `runCommand({ env })` (never in command arguments).
+- **Docker Copilot token refresh:** `--isolation docker` mounts a disposable per-trial writable copy of `~/.pi/agent/auth.json` (mode `0600`, deleted on container exit) so short-lived tokens refresh without touching your host file.
+- Sandboxes are always stopped in `finally`, and `eval-lab/.env.local` / `.vercel/` are gitignored.
+
+### 3. Run Live Baseline (GitHub Copilot Subscription — Primary)
+Mount your existing Pi OAuth auth (`~/.pi/agent/auth.json`, created via `pi` `/login` with GitHub Copilot) or export `COPILOT_GITHUB_TOKEN`:
+```bash
+node eval-lab/deliver/run.mjs \
+  --split dev \
+  --arms bare,ae-cli,ae-mcp,ae-both \
+  --driver pi \
+  --provider github-copilot \
+  --model <exact-model-id> \
+  --repeats 3 \
+  --isolation docker \
+  --out eval-lab/runs/baseline-copilot
+```
+
+### 4. Run Cross-Model Check (OpenRouter API Key — Secondary)
+```bash
+export OPENROUTER_API_KEY="sk-or-..."
+node eval-lab/deliver/run.mjs \
+  --split dev \
+  --arms bare,ae-both \
+  --driver pi \
+  --provider openrouter \
+  --model <provider/model-id> \
+  --repeats 3 \
+  --isolation docker \
+  --out eval-lab/runs/baseline-openrouter
+```
+
+### 5. Run Cross-Harness Transfer Check (OpenCode)
+```bash
+node eval-lab/deliver/run.mjs \
+  --split held-out \
+  --arms bare,ae-both \
+  --driver opencode \
+  --provider openrouter \
+  --model <provider/model-id> \
+  --repeats 3 \
+  --isolation local \
+  --out eval-lab/runs/transfer-opencode
+```
+
+### 6. Meta-Harness Optimization Loop
+```bash
+node eval-lab/meta-harness/loop.mjs init --study eval-lab/runs/opt-study --driver pi --provider github-copilot --model <model>
+node eval-lab/meta-harness/query.mjs failures --study eval-lab/runs/opt-study --iter iter-000-baseline
+# Proposer reads eval-lab/meta-harness/PROPOSER_SKILL.md, makes 1 change, writes pending_eval.json
+node eval-lab/meta-harness/loop.mjs evaluate --study eval-lab/runs/opt-study --pending /path/to/pending_eval.json
+```

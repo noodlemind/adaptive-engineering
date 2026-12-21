@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { windowsTaskkillExecutable } from '../../corpus/hooks/lib/git-executable.mjs';
 import { validatePlanDecision } from '../plan-decisions.mjs';
 import { planCreationDecisionSchema, planUpdateDecisionSchema } from './plan-decision-schemas.mjs';
-import { canonicalizeStateHome } from '../paths.mjs';
+import { canonicalizeStateHome, harnessGlobalHome } from '../paths.mjs';
+import { resolveWorkspaceAttachmentPlugin } from '../workspace-attachment.mjs';
 
 // Explicit legacy stdio compatibility. No claim of the 2026 per-request protocol.
 export const MCP_PROTOCOL_VERSIONS = Object.freeze(['2025-11-25', '2025-03-26', '2024-11-05']);
@@ -101,6 +102,13 @@ export function startMcpServer({ workspace = process.cwd(), home, corpusHome, sk
   }
   workspace = fs.realpathSync(path.resolve(workspace));
   if (!fs.statSync(workspace).isDirectory()) throw new Error('MCP workspace must be a directory');
+  if (!corpusHome && !skillsHome) {
+    const attached = resolveWorkspaceAttachmentPlugin({ workspace, home: home || harnessGlobalHome() });
+    if (attached) {
+      corpusHome = attached.pluginRoot;
+      skillsHome = attached.skillsRoot;
+    }
+  }
   const bin = path.join(path.resolve(packageRoot), 'bin/ae.mjs');
   const version = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
   if (!fs.statSync(bin).isFile()) throw new Error('MCP requires the installed AE executable');

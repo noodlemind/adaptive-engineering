@@ -351,7 +351,7 @@ export async function cmdPlanNew(argv) {
     let input;
     try { input = JSON.parse(raw); } catch { throw new Error('plan-new: decision file must contain valid JSON'); }
     const keys = ['version', 'format', 'slug', 'type', 'title', 'goal', 'acceptance', 'constraints', 'scope', 'check', 'intentSources', 'risk', 'status', 'notes', 'phases', 'outputs', 'skillsUsed', 'verificationRecipe', 'playbook'];
-    if (!input || input.version !== 1 || !['full', 'short'].includes(input.format) || Object.keys(input).some(key => !keys.includes(key))) throw new Error('plan-new: unsupported creation decision schema');
+    if (!input || input.version !== 1 || !['full', 'short'].includes(input.format) || Object.keys(input).some(key => !keys.includes(key))) throw new Error('plan-new: unsupported creation decision schema. Example: {"version":1,"format":"short","slug":"fix-slug","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["src/a.js"],"check":"public-checks"}');
     scalar(input.goal, 'goal', { required: true });
     if (!Array.isArray(input.acceptance) || input.acceptance.length === 0) throw new Error('plan-new: authored acceptance criteria are required');
     if (input.outputs !== undefined && (!Array.isArray(input.outputs) || input.outputs.length === 0)) throw new Error('plan-new: outputs must be a non-empty list');
@@ -377,7 +377,7 @@ export async function cmdPlanNew(argv) {
   assertNoPersonalWrite([...(opts.impacted || []), opts.gap?.primitive]);
   if (opts.goal !== undefined) {
     if (opts.type || opts.risk || opts.status && !opts.structured) {
-      throw new Error('plan-new: --goal does not take --type, --risk, or legacy --status');
+      throw new Error('plan-new: --goal does not take --type, --risk, or legacy --status — use --file - with JSON {"version":1,"format":"short","goal":"...","acceptance":["..."],"constraints":["..."],"scope":[...],"check":"<name>"} or omit --goal when using --type/--intent');
     }
     const acceptance = opts.acceptance.filter((value) => typeof value === 'string' && value.trim());
     const constraints = opts.constraints.filter((value) => typeof value === 'string' && value.trim());
