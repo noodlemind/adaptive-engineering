@@ -53,3 +53,37 @@ export function evaluatePromotion({
     reason,
   };
 }
+
+function objectiveVector(rawMetrics) {
+  return [
+    Number(rawMetrics?.gatedAllPassRate ?? 0),
+    Number(rawMetrics?.denseCriterionRate ?? 0),
+    -Number(rawMetrics?.meanTotalTokens ?? 0),
+  ];
+}
+
+export function dominates(aRawMetrics, bRawMetrics) {
+  const a = objectiveVector(aRawMetrics);
+  const b = objectiveVector(bRawMetrics);
+  const geAll = a.every((v, i) => v >= b[i] - 1e-12);
+  const gtAny = a.some((v, i) => v > b[i] + 1e-12);
+  return geAll && gtAny;
+}
+
+/**
+ * Returns true if candidateRawMetrics is not strictly dominated by any entry in othersRawMetrics
+ * over (gatedAllPassRate ↑, denseCriterionRate ↑, meanTotalTokens ↓).
+ */
+export function isParetoOptimal(candidateRawMetrics, othersRawMetrics = []) {
+  return !othersRawMetrics.some(other => dominates(other, candidateRawMetrics));
+}
+
+/** Returns IDs of history items sitting on the non-dominated Pareto frontier. */
+export function computeParetoFrontier(history = []) {
+  return history
+    .filter((item, idx) => {
+      const others = history.filter((_, j) => j !== idx).map(x => x.rawMetrics || {});
+      return isParetoOptimal(item.rawMetrics || {}, others);
+    })
+    .map(item => item.id);
+}

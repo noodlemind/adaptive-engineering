@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { computeBlendedScore, evaluatePromotion } from '../meta-harness/scoring.mjs';
+import { computeBlendedScore, computeParetoFrontier, evaluatePromotion, isParetoOptimal } from '../meta-harness/scoring.mjs';
 import { auditLeakage } from '../meta-harness/leakage.mjs';
 import { runQuery } from '../meta-harness/query.mjs';
 import { redactSecrets } from '../docker/run-container.mjs';
@@ -124,4 +124,14 @@ test('query.mjs returns frontier, top, failures, and diff views from study direc
   const diff = runQuery({ command: 'diff', study, arm: 'ae-both', a: 'iter-000-baseline', b: 'iter-001-better-orient' });
   assert.ok(diff.scoreDelta > 0);
   assert.equal(diff.perCase[0].denseDelta, 0.3);
+});
+
+test('computeParetoFrontier keeps non-dominated quality vs token trade-offs', () => {
+  const history = [
+    { id: 'cheap', rawMetrics: { gatedAllPassRate: 0.4, denseCriterionRate: 0.7, meanTotalTokens: 100_000 } },
+    { id: 'balanced', rawMetrics: { gatedAllPassRate: 0.6, denseCriterionRate: 0.85, meanTotalTokens: 300_000 } },
+    { id: 'dominated', rawMetrics: { gatedAllPassRate: 0.5, denseCriterionRate: 0.8, meanTotalTokens: 400_000 } },
+  ];
+  assert.equal(isParetoOptimal(history[2].rawMetrics, [history[1].rawMetrics]), false);
+  assert.deepEqual(computeParetoFrontier(history), ['cheap', 'balanced']);
 });

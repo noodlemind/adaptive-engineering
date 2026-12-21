@@ -4,13 +4,19 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runDeliverSuite } from '../deliver/run.mjs';
+import { runSweBenchSuite } from '../benchmarks/swebench/run.mjs';
+import { runTbenchSuite } from '../benchmarks/tbench/run.mjs';
+import { runHarveyLabSuite } from '../benchmarks/harvey-lab/run.mjs';
+import { runWorkbuddySuite } from '../benchmarks/workbuddy/run.mjs';
 import { DEV_CASES } from '../deliver/cases/dev-cases.mjs';
 import { HELDOUT_CASES } from '../deliver/cases/heldout-cases.mjs';
-import { DEFAULT_WEIGHTS, computeBlendedScore, evaluatePromotion } from './scoring.mjs';
+import { DEFAULT_WEIGHTS, computeBlendedScore, computeParetoFrontier, evaluatePromotion } from './scoring.mjs';
 import { auditLeakage } from './leakage.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
+
+const SUPPORTED_SUITES = new Set(['deliver', 'swebench', 'tbench', 'harvey-lab', 'workbuddy']);
 
 function parseArgs(argv) {
   const command = argv[0];
@@ -18,6 +24,10 @@ function parseArgs(argv) {
     command,
     study: null,
     pending: null,
+    suite: 'deliver',
+    split: 'dev',
+    limit: null,
+    concurrency: 2,
     driver: 'mock',
     provider: 'github-copilot',
     model: null,
@@ -38,6 +48,10 @@ function parseArgs(argv) {
     if (a === '--build-snapshot') { opts.buildSnapshot = true; continue; }
     if (a === '--study') opts.study = path.resolve(argv[++i]);
     else if (a === '--pending') opts.pending = path.resolve(argv[++i]);
+    else if (a === '--suite') opts.suite = argv[++i];
+    else if (a === '--split') opts.split = argv[++i];
+    else if (a === '--limit') opts.limit = Number(argv[++i]);
+    else if (a === '--concurrency') opts.concurrency = Number(argv[++i]);
     else if (a === '--driver') opts.driver = argv[++i];
     else if (a === '--provider') opts.provider = argv[++i];
     else if (a === '--model') opts.model = argv[++i];
@@ -50,7 +64,39 @@ function parseArgs(argv) {
     else throw new Error(`Unknown option: ${a}`);
   }
   if (!opts.study) throw new Error('--study <study-dir> is required');
+  if (!SUPPORTED_SUITES.has(opts.suite)) {
+    throw new Error(`Unsupported --suite ${opts.suite} (expected ${[...SUPPORTED_SUITES].join('|')})`);
+  }
   return opts;
+}
+
+export async function dispatchEvalSuite(opts, evalOut) {
+  const common = {
+    out: evalOut,
+    split: opts.split || 'dev',
+    arms: opts.arms,
+    driver: opts.driver,
+    provider: opts.provider,
+    model: opts.model,
+    repeats: opts.repeats,
+    concurrency: opts.concurrency || 2,
+    isolation: opts.isolation,
+    snapshotId: opts.snapshotId,
+    buildSnapshot: opts.buildSnapshot,
+    dryRun: opts.dryRun,
+    limit: opts.limit ?? null,
+    brokerCredentials: true,
+    maxSeconds: 480,
+    maxTurns: 40,
+    maxPassToPass: 20,
+    verifiedOnly: true,
+  };
+  if (opts.suite === 'deliver') return runDeliverSuite({ ...common, mockMode: 'reference-with-ae' });
+  if (opts.suite === 'swebench') return runSweBenchSuite(common);
+  if (opts.suite === 'tbench') return runTbenchSuite(common);
+  if (opts.suite === 'harvey-lab') return runHarveyLabSuite(common);
+  if (opts.suite === 'workbuddy') return runWorkbuddySuite(common);
+  throw new Error(`Unsupported suite: ${opts.suite}`);
 }
 
 function runSmokeGate() {
@@ -75,20 +121,23 @@ function readGitDiff() {
 }
 
 function writeHistoryDigest(studyDir, frontier) {
+  const paretoSet = new Set(frontier.paretoFrontier || []);
   const lines = [
     '# Meta-Harness History Digest',
     '',
+    `- Suite: \`${frontier.suite || 'deliver'}\``,
     `- Current frontier: \`${frontier.current || 'none'}\``,
+    `- Pareto frontier: \`${[...paretoSet].join(', ') || 'none'}\``,
     `- Weights: \`${JSON.stringify(frontier.weights)}\``,
     `- Min delta: \`${frontier.minDelta}\``,
     '',
-    '| Iteration | Name | Promoted | Score | Dense | Gated All-Pass | Tokens | Hypothesis |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| Iteration | Name | Promoted | Pareto | Score | Dense | Gated All-Pass | Tokens | Hypothesis |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const item of frontier.history || []) {
     const m = item.rawMetrics || {};
     lines.push(
-      `| ${item.id} | ${item.name} | ${item.promoted ? 'YES' : 'no'} | ${item.score?.toFixed(4) ?? 'n/a'} | ${m.denseCriterionRate ?? 'n/a'} | ${m.gatedAllPassRate ?? 'n/a'} | ${m.meanTotalTokens ?? 'n/a'} | ${String(item.hypothesis || '').replace(/\|/g, '/').slice(0, 80)} |`,
+      `| ${item.id} | ${item.name} | ${item.promoted ? 'YES' : 'no'} | ${paretoSet.has(item.id) ? '*' : ''} | ${item.score?.toFixed(4) ?? 'n/a'} | ${m.denseCriterionRate ?? 'n/a'} | ${m.gatedAllPassRate ?? 'n/a'} | ${m.meanTotalTokens ?? 'n/a'} | ${String(item.hypothesis || '').replace(/\|/g, '/').slice(0, 80)} |`,
     );
   }
   fs.writeFileSync(path.join(studyDir, 'history-digest.md'), `${lines.join('\n')}\n`, 'utf8');
@@ -116,20 +165,7 @@ async function main() {
     const iterId = 'iter-000-baseline';
     const iterDir = path.join(itersDir, iterId);
     const evalOut = path.join(iterDir, 'eval');
-    const results = await runDeliverSuite({
-      out: evalOut,
-      split: 'dev',
-      arms: opts.arms,
-      driver: opts.driver,
-      provider: opts.provider,
-      model: opts.model,
-      repeats: opts.repeats,
-      isolation: opts.isolation,
-      snapshotId: opts.snapshotId,
-      buildSnapshot: opts.buildSnapshot,
-      dryRun: opts.dryRun,
-      mockMode: 'reference-with-ae',
-    });
+    const results = await dispatchEvalSuite(opts, evalOut);
     const rawMetrics = results.summary[opts.arm] || results.summary[Object.keys(results.summary)[0]];
     const score = computeBlendedScore(rawMetrics, DEFAULT_WEIGHTS);
     fs.writeFileSync(path.join(iterDir, 'candidate.diff'), readGitDiff(), 'utf8');
@@ -138,19 +174,23 @@ async function main() {
       name: 'baseline',
       parent: null,
       promoted: true,
+      suite: opts.suite,
       hypothesis: 'Initial AE baseline before optimization',
       targetArm: opts.arm,
       score,
       rawMetrics,
     }, null, 2), 'utf8');
+    const history = [{ id: iterId, name: 'baseline', promoted: true, score, rawMetrics, hypothesis: 'Initial baseline' }];
     const frontier = {
       schema: 'meta-harness-frontier-v1',
+      suite: opts.suite,
       targetArm: opts.arm,
       weights: DEFAULT_WEIGHTS,
       minDelta: opts.minDelta,
       current: iterId,
       currentRawMetrics: rawMetrics,
-      history: [{ id: iterId, name: 'baseline', promoted: true, score, rawMetrics, hypothesis: 'Initial baseline' }],
+      paretoFrontier: computeParetoFrontier(history),
+      history,
     };
     fs.writeFileSync(frontierPath, JSON.stringify(frontier, null, 2), 'utf8');
     writeHistoryDigest(opts.study, frontier);
@@ -189,20 +229,7 @@ async function main() {
     fs.writeFileSync(path.join(iterDir, 'pending_eval.json'), JSON.stringify(pending, null, 2), 'utf8');
     fs.writeFileSync(path.join(iterDir, 'candidate.diff'), diffText, 'utf8');
 
-    const results = await runDeliverSuite({
-      out: path.join(iterDir, 'eval'),
-      split: 'dev',
-      arms: opts.arms,
-      driver: opts.driver,
-      provider: opts.provider,
-      model: opts.model,
-      repeats: opts.repeats,
-      isolation: opts.isolation,
-      snapshotId: opts.snapshotId,
-      buildSnapshot: opts.buildSnapshot,
-      dryRun: opts.dryRun,
-      mockMode: 'reference-with-ae',
-    });
+    const results = await dispatchEvalSuite({ ...opts, suite: frontier.suite || opts.suite }, path.join(iterDir, 'eval'));
 
     const targetArm = frontier.targetArm || opts.arm;
     const rawMetrics = results.summary[targetArm] || results.summary[Object.keys(results.summary)[0]];
@@ -236,6 +263,7 @@ async function main() {
       rawMetrics,
       hypothesis: pending.hypothesis,
     });
+    frontier.paretoFrontier = computeParetoFrontier(frontier.history);
     fs.writeFileSync(frontierPath, JSON.stringify(frontier, null, 2), 'utf8');
     writeHistoryDigest(opts.study, frontier);
     console.log(JSON.stringify({ status: 'evaluated', id: iterId, decision }, null, 2));
