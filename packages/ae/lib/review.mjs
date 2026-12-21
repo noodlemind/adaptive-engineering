@@ -125,20 +125,35 @@ const touchesSource = files => (Array.isArray(files) ? files : []).some(file => 
 
 function buildAssembleTemplate(packet) {
   const needsFlowLedger = packet.kind !== 'document' && packet.required.includes(FLOW_REVIEWER) && touchesSource(packet.scope?.changedFiles);
+  const sampleFile = (packet.scope?.changedFiles || []).find(f => !PROSE_OR_MEDIA.test(String(f))) || '<file>';
   const results = packet.required.map(reviewer => {
     const entry = { reviewer, status: 'completed', findings: [], residual_risks: [], testing_gaps: [] };
     if (reviewer === FLOW_REVIEWER && needsFlowLedger) {
-      entry.flow_ledger = FLOW_CLASSES.map(flow_class => ({
-        flow_class,
-        entry: '<fn>',
-        input: '<case>',
-        path: ['<file>:<line>'],
-        expected: '<expected>',
-        observed: '<observed>',
-        verdict: flow_class === 'positive' ? 'pass' : 'not-applicable',
-        test: flow_class === 'positive' ? '<test-file>: <case>' : null,
-        finding: null,
-      }));
+      entry.flow_ledger = FLOW_CLASSES.map(flow_class => (
+        flow_class === 'positive'
+          ? {
+              flow_class,
+              entry: '<entry>',
+              input: '<case>',
+              path: [`${sampleFile}:1`],
+              expected: '<expected>',
+              observed: '<observed>',
+              verdict: 'gap',
+              test: null,
+              finding: null,
+            }
+          : {
+              flow_class,
+              entry: '<entry>',
+              input: 'n/a',
+              path: [],
+              expected: 'n/a',
+              observed: 'n/a',
+              verdict: 'not-applicable',
+              test: null,
+              finding: null,
+            }
+      ));
     }
     return entry;
   });
@@ -262,7 +277,7 @@ export async function reviewResultOf(argv) {
         failures: packet.preparation?.failures || [],
         flowLedgerRequired: needsFlowLedger,
         ...(needsFlowLedger ? {
-          flowLedgerRules: 'All 8 flow_classes required per traced entry; path hops must be existing <file>:<line> lines; verdict "pass" requires an existing test file path in test (use "gap" with test:null if untested; "not-applicable" allowed for non-positive classes with path:[]).',
+          flowLedgerRules: 'Keep the exact same entry string across all 8 flow_classes (each distinct entry requires all 8). For traced rows, path hops must be existing <file>:<line> lines. Use verdict:"pass" with test:"<existing-test-file>: <case>" ONLY if a real test file already exists in the repo; otherwise use verdict:"gap" with test:null (do NOT create out-of-scope test files). For "not-applicable", use path:[] and test:null. Always set finding:null unless verdict is "defect".',
         } : {}),
         assembleTemplate: template,
       };

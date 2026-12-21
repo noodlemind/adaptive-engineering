@@ -101,6 +101,17 @@ test('review prepare --compact emits valid assembleTemplate with 8 flow classes 
   assert.ok(flowEntry, 'expected spec-flow-analyzer in assembleTemplate');
   assert.equal(flowEntry.status, 'completed');
   assert.deepEqual(flowEntry.flow_ledger.map(r => r.flow_class), [...FLOW_CLASSES]);
+  const posRow = flowEntry.flow_ledger.find(r => r.flow_class === 'positive');
+  assert.equal(posRow.verdict, 'gap');
+  assert.equal(posRow.test, null);
+  assert.equal(posRow.finding, null);
+  assert.deepEqual(posRow.path, ['src/math.js:1']);
+  for (const row of flowEntry.flow_ledger.filter(r => r.flow_class !== 'positive')) {
+    assert.deepEqual(row.path, []);
+    assert.equal(row.verdict, 'not-applicable');
+    assert.equal(row.test, null);
+    assert.equal(row.finding, null);
+  }
 
   // Submitting incomplete results returns exit 1 with top-level missingRequirements and nextAction.
   const badInput = JSON.stringify({ packet: prep.id, results: [] });
@@ -111,26 +122,8 @@ test('review prepare --compact emits valid assembleTemplate with 8 flow classes 
   assert.ok(Array.isArray(badData.missingRequirements) && badData.missingRequirements.length > 0);
   assert.ok(typeof badData.nextAction === 'string' && badData.nextAction.includes('spec-flow-analyzer'));
 
-  // Filling the emitted template succeeds with exit 0.
-  const filled = structuredClone(prep.assembleTemplate);
-  const filledFlow = filled.results.find(r => r.reviewer === 'spec-flow-analyzer');
-  for (const row of filledFlow.flow_ledger) {
-    row.entry = 'add';
-    row.input = row.flow_class === 'positive' ? 'add(1, 2)' : 'n/a';
-    row.expected = row.flow_class === 'positive' ? '3' : 'n/a';
-    row.observed = row.flow_class === 'positive' ? '3' : 'n/a';
-    if (row.flow_class === 'positive') {
-      row.path = ['src/math.js:2'];
-      row.verdict = 'pass';
-      row.test = 'test/math.test.js: add';
-    } else {
-      row.path = [];
-      row.verdict = 'not-applicable';
-      row.test = null;
-    }
-    row.finding = null;
-  }
-  const okRes = f.runAe(['review', 'assemble', '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(filled));
+  // Submitting the emitted template directly passes with exit 0.
+  const okRes = f.runAe(['review', 'assemble', '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
   assert.equal(okRes.status, 0, `${okRes.stderr}\n${okRes.stdout}`);
   const okData = JSON.parse(okRes.stdout);
   assert.equal(okData.status, 'ok');
@@ -180,6 +173,33 @@ test('plan-update op-id collision error preserves prefix and includes unique-id 
   const errText = `${collideRes.stderr}\n${collideRes.stdout}`;
   assert.match(errText, /operation identity has different or corrupt payload/);
   assert.match(errText, /fresh unique id/);
+
+  // source amendment without plan-intent authority preserves prefix + includes example JSON.
+  const amendRes = f.runAe(['plan-update', '--plan', planPath, '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    id: 'op-amend-missing-auth',
+    action: 'amend',
+    expect: rev2,
+    rationale: 'spec updated',
+    intentSources: [{ path: 'README.md' }],
+  }));
+  assert.equal(amendRes.status, 2);
+  const amendErrText = `${amendRes.stderr}\n${amendRes.stdout}`;
+  assert.match(amendErrText, /source amendments require entries and explicit plan-intent authority scope/);
+  assert.match(JSON.parse(amendRes.stderr).error.message, /"intentSources"/);
+
+  // unsupported fields include allowed list.
+  const badFieldRes = f.runAe(['plan-update', '--plan', planPath, '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    id: 'op-bad-field',
+    action: 'amend',
+    expect: rev2,
+    rationale: 'spec updated',
+    authorityScope: 'plan-intent',
+  }));
+  assert.equal(badFieldRes.status, 2);
+  const badFieldErr = `${badFieldRes.stderr}\n${badFieldRes.stdout}`;
+  assert.match(badFieldErr, /unsupported operation fields: authorityScope \(allowed:/);
 
   // verify --compact emits compact shape with failedChecks and nextAction.
   const verifyRes = f.runAe(['verify', '--plan', planPath, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);

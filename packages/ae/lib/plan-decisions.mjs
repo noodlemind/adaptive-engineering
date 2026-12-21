@@ -22,7 +22,7 @@ const fail = message => { throw Object.assign(new Error(`plan-update: ${message}
 function fields(value, allowed, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} must be an object`);
   const unknown = Object.keys(value).filter(key => !allowed.includes(key));
-  if (unknown.length) fail(`unsupported ${label} fields: ${unknown.join(', ')}`);
+  if (unknown.length) fail(`unsupported ${label} fields: ${unknown.join(', ')} (allowed: ${allowed.join(', ')})`);
 }
 function text(value, label) {
   if (typeof value !== 'string' || !value.trim() || /[\0\r\n]/.test(value)) fail(`${label} must be a nonempty line`);
@@ -171,7 +171,7 @@ export function applyPlanDecision(workspace, plan, input, { applyUpdate, recorde
     fm.intent_sources = bindings;
   }
   if (input.intentSources !== undefined) {
-    if (!Array.isArray(input.intentSources) || !input.intentSources.length || input.authority?.scope !== 'plan-intent') fail('source amendments require entries and explicit plan-intent authority scope');
+    if (!Array.isArray(input.intentSources) || !input.intentSources.length || input.authority?.scope !== 'plan-intent') fail('source amendments require entries and explicit plan-intent authority scope — example: {"version":1,"id":"op-amend-1","action":"amend","expect":"<rev>","rationale":"spec updated","authority":{"scope":"plan-intent","basis":"user updated spec"},"intentSources":[{"path":"<spec-path>"}]}');
     if (fm.intent_source_policy !== 'content-v1') fail('explicitly migrate legacy intent policy before amending bytes');
     for (const source of input.intentSources) {
       fields(source, ['path', 'oldHash', 'newHash'], 'source amendment');

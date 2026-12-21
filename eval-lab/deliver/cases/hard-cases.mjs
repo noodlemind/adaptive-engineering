@@ -20,7 +20,7 @@ Three cooperating modules:
 - \`src/ledger.js\`:
   - \`applyBatch(initialBalances, transfers)\`: applies transfers sequentially and returns \`{ balances, receipts, audit }\`.
     - Each transfer is \`{ id, from, to, amountCents }\`.
-    - Validate \`id\` is a non-empty string (else throw \`Error('invalid-id')\`).
+    - Validate \`id\` is a non-empty string after trimming (\`typeof id === 'string' && id.trim().length > 0\`, else throw \`Error('invalid-id')\`).
     - Reject self-transfers (\`from === to\`) by throwing \`Error('self-transfer')\`.
     - Validate \`amountCents\` via \`assertValidAmount\`.
     - Unknown \`from\` or \`to\` account throws \`Error('unknown-account')\`.
@@ -839,7 +839,7 @@ Three cooperating modules:
 - \`src/validator.js\`:
   - \`validateConfig(cfg)\`: allowed keys are ONLY \`['host', 'maxRetries', 'port', 'timeoutMs']\`.
     - Reject any unknown key by throwing \`Error('unknown-key:' + key)\`.
-    - \`host\`: non-empty trimmed string (else throw \`Error('invalid-host')\`).
+    - \`host\`: string trimmed via \`.trim()\` and non-empty (store the trimmed value in the returned object; else throw \`Error('invalid-host')\`).
     - \`port\`: integer in \`1..65535\` (else throw \`Error('invalid-port')\`).
     - \`maxRetries\`: integer in \`0..10\` (default \`3\` if omitted; else throw \`Error('invalid-retries')\`).
     - \`timeoutMs\`: integer in \`100..60000\` (default \`5000\` if omitted; else throw \`Error('invalid-timeout')\`).
