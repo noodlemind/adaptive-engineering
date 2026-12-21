@@ -71,6 +71,7 @@ import { collectHostUsage, mergeHostUsage } from './host-telemetry/index.mjs';
 import * as store from './telemetry-store.mjs';
 import { runValidatePlan } from './validate-plan.mjs';
 import { runCompound, runEvidenceMatch, compoundStrayArgumentsError } from './compound.mjs';
+import { updatePlanDecision } from './plan-update.mjs';
 import { CONSOLIDATION_THRESHOLD, consolidateStatus } from './knowledge/consolidate.mjs';
 import { runCorrect, runRemember } from './knowledge/remember.mjs';
 import { setLearningStatus } from './knowledge/lifecycle.mjs';
@@ -895,12 +896,17 @@ function compactOrientResult(result) {
         : [],
     } : null,
     trust: trustSrc ? { state: trustSrc.state, trusted: trustSrc.trusted, cause: trustSrc.cause || null } : null,
-    checkReadiness: readinessSrc ? {
-      status: readinessSrc.status,
-      ready: readinessSrc.ready,
-      ...(Array.isArray(readinessSrc.checks) ? { checks: readinessSrc.checks.map(c => (typeof c === 'string' ? c : c.id || c.name)).filter(Boolean) } : {}),
-      message: readinessSrc.message || null,
-    } : null,
+    checkReadiness: readinessSrc ? (() => {
+      const rawChecks = Array.isArray(readinessSrc.behavioralChecks) && readinessSrc.behavioralChecks.length
+        ? readinessSrc.behavioralChecks
+        : Array.isArray(readinessSrc.checks) ? readinessSrc.checks : null;
+      return {
+        status: readinessSrc.status,
+        ready: readinessSrc.ready,
+        ...(rawChecks ? { checks: rawChecks.map(c => (typeof c === 'string' ? c : c.id || c.name)).filter(Boolean) } : {}),
+        message: readinessSrc.message || null,
+      };
+    })() : null,
     plans: plansSrc.map(p => ({ path: p.path, status: p.status, phase: p.phase ?? null })),
     recalledLearnings: learningsSrc.slice(0, 8).map(l => ({ id: l.id, title: l.title || l.claim || null })),
     intentSources: slice?.intentSources || result.intentSources || [],
@@ -1397,12 +1403,48 @@ export async function cmdCompound(argv, ctx = {}) {
     return match.exitCode;
   }
   const result = await runCompound({ workspace, copilotHome, flags, log: logger });
+  let finalExit = result.exitCode;
+  if (flags.complete && result.exitCode === 0 && result.pass) {
+    const planPath = result.plan || flags.plan;
+    const home = flags.harnessHome || harnessGlobalHome();
+    if (!planPath) {
+      result.completed = { ok: false, status: 'blocked', revision: null, error: 'no plan associated with compound result' };
+      finalExit = 1;
+    } else {
+      try {
+        const plan = loadPlan(workspace, planPath, { home });
+        if (!plan) throw new Error('plan is unreadable');
+        const expect = planRevision(plan.text);
+        const compRes = updatePlanDecision({
+          workspace,
+          home,
+          planPath: plan.path,
+          input: { version: 1, id: 'op-compound-complete', action: 'complete', expect },
+          copilotHome,
+          dryRun: flags.dryRun,
+          flags,
+        });
+        const ok = compRes.status === 'ok';
+        result.completed = {
+          ok,
+          status: compRes.status,
+          revision: compRes.revision || expect,
+          completion: compRes.completion || null,
+          error: ok ? null : ((compRes.missing || []).join('; ') || 'completion blocked'),
+        };
+        if (!ok) finalExit = 1;
+      } catch (err) {
+        result.completed = { ok: false, status: 'blocked', revision: null, error: err?.message || String(err) };
+        finalExit = 1;
+      }
+    }
+  }
   writeEvent(workspace, flags, {
     type: 'compound',
     command: 'compound',
-    exitCode: result.exitCode,
-    result: result.pass ? (result.exitCode === 2 ? 'warn' : 'pass') : 'fail',
-    blockedReason: result.blockedReason,
+    exitCode: finalExit,
+    result: result.pass ? (finalExit === 2 ? 'warn' : (finalExit === 0 ? 'pass' : 'fail')) : 'fail',
+    blockedReason: result.blockedReason || result.completed?.error || null,
     // Growth-loop fields (additive): session-end report reads these.
     compoundStatus: result.pass ? 'completed' : 'skipped',
     plan: result.plan || null,
@@ -1426,17 +1468,19 @@ export async function cmdCompound(argv, ctx = {}) {
     } else if (result.pass) {
       console.log(
         ui.line({
-          state: result.exitCode === 2 ? 'warn' : 'ok',
+          state: finalExit === 2 ? 'warn' : (finalExit === 0 ? 'ok' : 'error'),
           key: 'compound',
           value: `indexed ${result.indexed?.entries ?? 0} entries`,
-          note: result.exitCode === 2 ? 'verify gate warned — review Activity' : undefined,
+          note: result.completed
+            ? (result.completed.ok ? 'plan completed' : `complete blocked: ${result.completed.error}`)
+            : (finalExit === 2 ? 'verify gate warned — review Activity' : undefined),
         })
       );
     } else {
       console.log(ui.line({ state: 'error', key: 'compound', value: `blocked · ${result.blockedReason}` }));
     }
   }
-  return result.exitCode;
+  return finalExit;
 }
 
 export async function cmdConsolidate(argv) {

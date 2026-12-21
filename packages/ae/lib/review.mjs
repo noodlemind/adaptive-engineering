@@ -271,6 +271,35 @@ export function reviewReadinessEvidence({ workspace, home, copilotHome, planPath
   } catch (error) { return { ready: false, binding: { plan: plan.path }, failures: [...new Set([...failures, error.message])] }; }
 }
 
+function compactImpactAndProbes(packet) {
+  const changed = new Set(Array.isArray(packet.scope?.changedFiles) ? packet.scope.changedFiles : []);
+  const depSet = new Set();
+  for (const seed of Array.isArray(packet.preparation?.impact?.seeds) ? packet.preparation.impact.seeds : []) {
+    for (const dep of Array.isArray(seed?.dependents) ? seed.dependents : []) {
+      if (dep?.file && !changed.has(dep.file)) depSet.add(dep.file);
+    }
+  }
+  const impactFiles = [...depSet].sort(compareText).slice(0, 8);
+  const diff = String(packet.preparation?.diff || '');
+  const hints = [];
+  if (impactFiles.length) {
+    hints.push(`Check reverse dependent(s) for contract/signature drift: ${impactFiles.slice(0, 3).join(', ')}.`.slice(0, 140));
+  }
+  if (/\b(auth|token|secret|password|exec|spawn|eval|unlink|rmSync|rmtree|sql|SELECT|DELETE|DROP|path\.join)\b/i.test(diff)) {
+    hints.push('Check injection, path-traversal, and cleanup/permission boundaries.');
+  }
+  if (/\b(catch|throw|raise|except|finally|ValueError|KeyError|TypeError|IndexError|AttributeError)\b/.test(diff)) {
+    hints.push('Exercise error/exception paths and verify exact message and exception type.');
+  }
+  if (hints.length < 3 && /\b(null|undefined|None|strip|trim|len\(|length|slice|split)\b/.test(diff)) {
+    hints.push('Check empty, null/None, zero, and whitespace boundary inputs.');
+  }
+  if (hints.length < 3 && /\b(async|await|Promise|lock|mutex|thread|retry|timeout)\b/.test(diff)) {
+    hints.push('Check rejection/cancellation, retry idempotency, and ordering.');
+  }
+  return { impactFiles, probeHints: hints.slice(0, 3) };
+}
+
 export async function reviewResultOf(argv) {
   const flags = parseFlags(argv);
   const positionals = positionalsOf(argv);
@@ -290,6 +319,7 @@ export async function reviewResultOf(argv) {
     if (flags.compact) {
       const { needsFlowLedger, template } = buildAssembleTemplate(packet);
       const existingTestFiles = discoverExistingTestFiles(workspace);
+      const { impactFiles, probeHints } = compactImpactAndProbes(packet);
       const testPrefix = existingTestFiles.length === 0
         ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap" and test:null for positive flows (never put a shell command or non-existent path in test, and never create out-of-scope test files). '
         : `Existing test files you may cite in test: ${existingTestFiles.join(', ')}. `;
@@ -301,6 +331,8 @@ export async function reviewResultOf(argv) {
         kind: packet.kind,
         required: packet.required,
         changedFiles: packet.scope?.changedFiles || [],
+        impactFiles,
+        probeHints,
         existingTestFiles,
         failures: packet.preparation?.failures || [],
         flowLedgerRequired: needsFlowLedger,

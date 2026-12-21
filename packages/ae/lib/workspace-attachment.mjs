@@ -62,15 +62,14 @@ export function renderAgentsAttachmentBlock({ mode }) {
   if (useCli) {
     lines.push(
       '### AE CLI lifecycle (use `--compact` and `--file -` / `--learning-decision -` with exact JSON)',
-      'Order: `orient -> plan-new -> plan-update(start) -> gate -> edit -> review prepare --compact -> review assemble --compact -> verify --compact -> compound -> plan-update(complete)`',
-      '- Orient: `ae orient --read --context-version 2 --deliver --compact --query "<task>" --json`',
-      '- Plan create: `ae plan-new --file - --json` with `{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"<check-id from \'ae checks list --json\'>"}`',
-      '- Plan update (use a FRESH unique `id` for every new payload — e.g. `"op-start"`, `"op-prog-1"`, `"op-amend-1"`, `"op-done"`; never reuse an `id` with a different payload): `ae plan-update --plan <path> --file - --json` with `{"version":1,"id":"op-start","action":"start|progress|amend|complete","expect":"<revision>"}` (omit `observedIntent` unless `workflow.observedIntent.state === "pending"`; after amending a stale spec, re-run `ae gate --phase implement`).',
+      'Order: `orient --compact -> plan-new --start -> edit + targeted tests -> review prepare/assemble --compact -> verify --compact -> compound --complete`',
+      '- Orient: `ae orient --read --context-version 2 --deliver --compact --query "<task>" --json` (read `checkReadiness.checks` directly for valid check IDs)',
+      '- Plan create + start + gate (1 call): `ae plan-new --file - --start --json` with `{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"<check-id from checkReadiness.checks>"}` (check `gate.pass === true` before editing)',
+      '- Plan update (only if amending or recording progress; use a FRESH unique `id` for every new payload — e.g. `"op-prog-1"`, `"op-amend-1"`; never reuse an `id` with a different payload): `ae plan-update --plan <path> --file - --json` with `{"version":1,"id":"op-amend-1","action":"amend|progress","expect":"<revision>"}` (omit `observedIntent` unless `workflow.observedIntent.state === "pending"`; after amending a stale spec, re-run `ae gate --phase implement`).',
       '  - Stale spec amend: `{"version":1,"id":"op-amend-1","action":"amend","expect":"<rev>","rationale":"...","authority":{"scope":"plan-intent","basis":"..."},"intentSources":[{"path":"<spec-path>"}]}`',
-      '- Gate: `ae gate --phase implement --plan <path> --json` (must pass before editing)',
-      '- Review: `ae review prepare --plan <path> --base <ref> --compact --json`, copy and fill its `assembleTemplate` (keep `status:"completed"`, `residual_risks:[]`, `testing_gaps:[]`; use one consistent `entry` name across all 8 `flow_class` rows; use `verdict:"gap"` with `test:null` when no existing test file covers a flow; never create out-of-scope test files; keep `finding:null` unless `verdict:"defect"`), then `ae review assemble --plan <path> --packet <id> --compact --file - --json`',
+      '- Review: `ae review prepare --plan <path> --base <ref> --compact --json` (check `impactFiles` and `probeHints`), copy and fill its `assembleTemplate` (keep `status:"completed"`, `residual_risks:[]`, `testing_gaps:[]`; use one consistent `entry` name across all 8 `flow_class` rows; use `verdict:"gap"` with `test:null` when no existing test file covers a flow; never create out-of-scope test files; keep `finding:null` unless `verdict:"defect"`), then `ae review assemble --plan <path> --packet <id> --compact --file - --json`',
       '- Verify: `ae verify --plan <path> --base <ref> --compact --json` (run AFTER review assemble passes; follow `nextAction` if non-null)',
-      '- Compound: `ae compound --plan <path> --learning-decision - --json` with `{"operation":"op-compound-1","decision":"no-learning","rationale":"..."}`',
+      '- Compound + complete (1 call): `ae compound --plan <path> --learning-decision - --complete --json` with `{"operation":"op-compound-1","decision":"no-learning","rationale":"..."}` (verify `completed.ok === true`)',
       '- Skill/specialist ref: `ae get --reference skills/engineer/SKILL.md --json` (or `agents/<name>.agent.md`)',
       '',
     );

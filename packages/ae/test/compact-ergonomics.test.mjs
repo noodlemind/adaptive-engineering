@@ -234,3 +234,67 @@ test('plan-update op-id collision error preserves prefix and includes unique-id 
   assert.equal(verifyData.binding, undefined);
   assert.equal(verifyData.repeatEvidence, undefined);
 });
+
+test('evo1: orient checkReadiness.checks, plan-new --start, review impactFiles/probeHints, and compound --complete', t => {
+  const f = fixture(t);
+
+  // Add a reverse dependent so review prepare --compact surfaces impactFiles.
+  fs.writeFileSync(path.join(f.workspace, 'src', 'caller.js'), 'import { add } from "./math.js";\nexport const twice = x => add(x, x);\n');
+  f.git(['add', 'src/caller.js']);
+  f.git(['commit', '-qm', 'add caller']);
+
+  // 1) orient --compact exposes checkReadiness.checks directly.
+  const orientRes = f.runAe(['orient', '--read', '--context-version', '2', '--deliver', '--compact', '--query', 'update add', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(orientRes.status, 0, orientRes.stderr);
+  const orientData = JSON.parse(orientRes.stdout);
+  assert.ok(Array.isArray(orientData.checkReadiness?.checks), 'expected checkReadiness.checks array');
+  assert.ok(orientData.checkReadiness.checks.includes('unit-test'), `expected unit-test in ${JSON.stringify(orientData.checkReadiness)}`);
+
+  // 2) plan-new --start creates, starts, and runs implement gate in one call.
+  const planRes = f.runAe(['plan-new', '--file', '-', '--start', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    format: 'short',
+    slug: 'batched-flow',
+    goal: 'Coerce inputs in add and handle bad values',
+    acceptance: ['add handles numeric strings'],
+    constraints: ['Keep API'],
+    scope: ['src/math.js'],
+    check: 'unit-test',
+  }));
+  assert.equal(planRes.status, 0, `${planRes.stderr}\n${planRes.stdout}`);
+  const planData = JSON.parse(planRes.stdout);
+  assert.equal(planData.created, true);
+  assert.equal(planData.started, true);
+  assert.equal(planData.startStatus, 'ok');
+  assert.equal(planData.gate?.pass, true);
+  assert.equal(planData.workflow?.plan?.status ?? fs.readFileSync(planData.path, 'utf8').match(/^status:\s*(.+)$/m)?.[1]?.trim(), 'in-progress');
+  const planPath = planData.path;
+
+  // Edit with boundary/error tokens to trigger probeHints.
+  fs.writeFileSync(path.join(f.workspace, 'src', 'math.js'), 'export function add(a, b) {\n  if (a === null || b === undefined) throw new Error("missing");\n  return Number(a) + Number(b);\n}\n');
+
+  // 3) review prepare --compact surfaces impactFiles and probeHints (<= 3).
+  const prepRes = f.runAe(['review', 'prepare', '--plan', planPath, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(prepRes.status, 0, `${prepRes.stderr}\n${prepRes.stdout}`);
+  const prep = JSON.parse(prepRes.stdout);
+  assert.ok(Array.isArray(prep.impactFiles) && prep.impactFiles.includes('src/caller.js'), `expected src/caller.js in impactFiles: ${JSON.stringify(prep.impactFiles)}`);
+  assert.ok(Array.isArray(prep.probeHints) && prep.probeHints.length >= 1 && prep.probeHints.length <= 3, `unexpected probeHints: ${JSON.stringify(prep.probeHints)}`);
+  assert.ok(prep.probeHints.some(h => h.includes('src/caller.js')), `expected caller hint in ${JSON.stringify(prep.probeHints)}`);
+
+  // Complete review assemble + verify so compound --complete can satisfy completion gates.
+  const revRes = f.runAe(['review', 'assemble', '--plan', planPath, '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  assert.equal(revRes.status, 0, `${revRes.stderr}\n${revRes.stdout}`);
+  const verRes = f.runAe(['verify', '--plan', planPath, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(verRes.status, 0, `${verRes.stderr}\n${verRes.stdout}`);
+
+  // 4) compound --complete compounds and completes the plan in one call.
+  const compRes = f.runAe(['compound', '--plan', planPath, '--learning-decision', '-', '--complete', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    operation: 'op-comp-evo1',
+    decision: 'no-learning',
+    rationale: 'Straightforward coercion fix.',
+  }));
+  assert.equal(compRes.status, 0, `${compRes.stderr}\n${compRes.stdout}`);
+  const compData = JSON.parse(compRes.stdout);
+  assert.equal(compData.completed?.ok, true, JSON.stringify(compData));
+  assert.equal(compData.completed?.status, 'ok');
+});
