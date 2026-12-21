@@ -14,6 +14,8 @@ entryPoints:
   - "**/index.*"
   - "scripts/**"
   - "specs/formal/*.view.mjs"
+  - eval-lab/test/**
+  - eval-lab/meta-harness/loop.mjs
 
 rules:
   - id: leaf-command-names
