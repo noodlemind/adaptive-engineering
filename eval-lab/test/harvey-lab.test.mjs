@@ -49,6 +49,16 @@ test('scoreLabVerdicts enforces LAB-AA v1.1 hallucination gate zeroing all-pass'
 
   const parsed = parseJudgeResponse('```json\n{"verdicts":[{"id":"C-001","verdict":"pass"}],"hallucinations":[]}\n```', criteria);
   assert.equal(parsed.parseOk, true);
+
+  const bareParsed = parseJudgeResponse('Here is the result:\n{"verdicts":[{"id":"C-001","verdict":"pass"},{"id":"C-002","verdict":"fail"}],"hallucinations":[]}\nDone.', criteria);
+  assert.equal(bareParsed.parseOk, true);
+  assert.equal(bareParsed.verdicts.length, 2);
+
+  const badParsed = parseJudgeResponse('no json at all', criteria);
+  assert.equal(badParsed.parseOk, false);
+  assert.equal(badParsed.verdicts.length, 2);
+
   const mock = runIndependentJudge({ criteria, deliverables: [{ rel: 'out.md', text: 'C-001 C-002' }], sources: [], driver: 'mock' });
   assert.equal(mock.verdicts.every(v => v.verdict === 'pass'), true);
+  assert.equal(mock.parseOk, true);
 });

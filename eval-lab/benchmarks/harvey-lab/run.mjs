@@ -183,8 +183,16 @@ async function runSingleLabTask({ taskMeta, armDef, opts, snapshotId, trialDir }
 
     if (armDef.attach) {
       await runCmd(sandbox, 'sh', ['-c', 'git init -q && git config user.name Eval && git config user.email e@ae.invalid && git add -A && git commit -qm base'], { env });
-      await runCmd(sandbox, 'ae', ['init-repo', '--workspace', '/workspace', '--ae-home', '/ae-state', '--attach', armDef.attach, '--json'], { env });
+      const initRes = await runCmd(sandbox, 'ae', ['init-repo', '--workspace', '/workspace', '--ae-home', '/ae-state', '--attach', armDef.attach, '--json'], { env });
+      if (initRes.exitCode !== 0) {
+        return { status: 'setup-error', error: `ae init-repo failed: ${redactSecrets((initRes.stderr || initRes.stdout).slice(-600))}` };
+      }
+      const initData = JSON.parse(initRes.stdout);
+      const checkCmd = ['/opt/venv/bin/python', '-c', 'import pathlib, sys; files=[p for p in pathlib.Path("output").rglob("*") if p.is_file() and p.name!=".keep" and p.stat().st_size>0]; sys.exit(0 if files else 1)'];
+      const checksYaml = `version: 1\nchecks:\n  deliverable-check:\n    command: ${JSON.stringify(checkCmd)}\n    timeout_seconds: 60\n    proof: behavior\n`;
+      await sandbox.writeFiles([{ path: path.posix.join(initData.authority.directory, 'checks.yaml'), content: Buffer.from(checksYaml, 'utf8') }]);
       await runCmd(sandbox, 'ae', ['trust', 'approve', '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env });
+      await runCmd(sandbox, 'sh', ['-c', 'git add -A && (git diff --cached --quiet || git commit -qm ae-attach)'], { env });
     }
 
     if (opts.provider === 'github-copilot') {
@@ -231,6 +239,15 @@ async function runSingleLabTask({ taskMeta, armDef, opts, snapshotId, trialDir }
       provider: opts.judgeProvider,
       model: opts.judgeModel,
     });
+    fs.writeFileSync(path.join(trialDir, 'judge-raw.txt'), redactSecrets(`${judged.rawOutput || ''}\n${judged.stderr || ''}`.trim()), 'utf8');
+    if (!judged.parseOk) {
+      return {
+        status: 'judge-error',
+        wallMs,
+        driver: { turns: parsedDriver.turns, tokens: parsedDriver.tokens, aeCallCount: parsedDriver.aeCalls.length },
+        error: `judge parseOk=false exitCode=${judged.exitCode}`,
+      };
+    }
     const score = scoreLabVerdicts({
       criteria: taskJson.criteria,
       verdicts: judged.verdicts,
@@ -238,6 +255,7 @@ async function runSingleLabTask({ taskMeta, armDef, opts, snapshotId, trialDir }
       aeCalls: parsedDriver.aeCalls,
       armDef,
     });
+    score.judgeParseOk = true;
     fs.writeFileSync(path.join(trialDir, 'score.json'), JSON.stringify(score, null, 2), 'utf8');
     return { status: 'ok', wallMs, driver: { turns: parsedDriver.turns, tokens: parsedDriver.tokens, aeCallCount: parsedDriver.aeCalls.length }, score };
   } finally {
@@ -310,11 +328,14 @@ export async function runHarveyLabSuite(opts) {
 
   const summary = {};
   for (const armDef of selectedArms) {
-    const sub = rows.filter(r => r.arm === armDef.id && r.score);
+    const allArm = rows.filter(r => r.arm === armDef.id);
+    const sub = allArm.filter(r => r.score);
     const n = sub.length || 1;
     const mean = fn => sub.reduce((s, r) => s + fn(r), 0) / n;
     summary[armDef.id] = {
       trials: sub.length,
+      setupErrors: allArm.filter(r => r.status === 'setup-error').length,
+      judgeErrors: allArm.filter(r => r.status === 'judge-error').length,
       denseCriterionRate: Number(mean(r => r.score.denseCriterionRate).toFixed(4)),
       rawAllPassRate: Number(mean(r => (r.score.rawAllPass ? 1 : 0)).toFixed(4)),
       gatedAllPassRate: Number(mean(r => (r.score.gatedAllPass ? 1 : 0)).toFixed(4)),
@@ -323,6 +344,8 @@ export async function runHarveyLabSuite(opts) {
       meanMaterialHallucinations: Number(mean(r => r.score.materialHallucinations).toFixed(3)),
       meanTotalTokens: Math.round(mean(r => r.driver?.tokens?.total || 0)),
       meanTurns: Number(mean(r => r.driver?.turns || 0).toFixed(2)),
+      meanWallMs: Math.round(mean(r => r.wallMs || 0)),
+      meanFriction: Number(mean(r => r.score.governance.friction?.nonZeroExits || 0).toFixed(2)),
     };
   }
 

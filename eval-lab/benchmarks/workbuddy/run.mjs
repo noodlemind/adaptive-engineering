@@ -425,8 +425,16 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
     }
 
     if (armDef.attach) {
-      await runCmd(sandbox, 'ae', ['init-repo', '--workspace', '/workspace', '--ae-home', '/ae-state', '--attach', armDef.attach, '--json'], { env });
+      const initRes = await runCmd(sandbox, 'ae', ['init-repo', '--workspace', '/workspace', '--ae-home', '/ae-state', '--attach', armDef.attach, '--json'], { env });
+      if (initRes.exitCode !== 0) {
+        return { status: 'setup-error', error: `ae init-repo failed: ${redactSecrets((initRes.stderr || initRes.stdout).slice(-600))}` };
+      }
+      const initData = JSON.parse(initRes.stdout);
+      const checkCmd = ['/opt/venv/bin/python', '-m', 'compileall', '-q', '.'];
+      const checksYaml = `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(checkCmd)}\n    timeout_seconds: 120\n    proof: behavior\n`;
+      await sandbox.writeFiles([{ path: path.posix.join(initData.authority.directory, 'checks.yaml'), content: Buffer.from(checksYaml, 'utf8') }]);
       await runCmd(sandbox, 'ae', ['trust', 'approve', '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env });
+      await runCmd(sandbox, 'sh', ['-c', 'git add -A && (git diff --cached --quiet || git commit -qm ae-attach)'], { env });
     }
 
     if (opts.provider === 'github-copilot') {

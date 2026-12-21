@@ -28,7 +28,7 @@ export function extractTextFromFile(filePath) {
   return `[binary or unsupported file: ${path.basename(filePath)}]`;
 }
 
-export function extractDirectoryTexts(dir, { maxCharsPerFile = 20_000, maxTotalChars = 80_000 } = {}) {
+export function extractDirectoryTexts(dir, { maxCharsPerFile = 18_000, maxTotalChars = 45_000 } = {}) {
   const docs = [];
   let total = 0;
   if (!dir || !fs.existsSync(dir)) return docs;
@@ -119,6 +119,42 @@ export function buildJudgePrompt({ criteria, deliverables, sources }) {
   ].join('\n');
 }
 
+function extractBalancedJsonObject(text) {
+  const s = String(text || '');
+  let best = null;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== '{') continue;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let j = i; j < s.length; j++) {
+      const ch = s[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          const candidate = s.slice(i, j + 1);
+          if (candidate.includes('"verdicts"')) {
+            try {
+              const parsed = JSON.parse(candidate);
+              if (Array.isArray(parsed?.verdicts)) best = parsed;
+            } catch { /* keep searching */ }
+          }
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
 export function parseJudgeResponse(text, criteria) {
   const blocks = [...String(text || '').matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map(m => m[1].trim());
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -133,6 +169,14 @@ export function parseJudgeResponse(text, criteria) {
       }
     } catch { /* try next */ }
   }
+  const bare = extractBalancedJsonObject(text);
+  if (bare) {
+    return {
+      verdicts: bare.verdicts,
+      hallucinations: Array.isArray(bare.hallucinations) ? bare.hallucinations : [],
+      parseOk: true,
+    };
+  }
   return {
     verdicts: criteria.map(c => ({ id: c.id, verdict: 'fail', rationale: 'judge parse failure' })),
     hallucinations: [],
@@ -140,25 +184,25 @@ export function parseJudgeResponse(text, criteria) {
   };
 }
 
-export function runIndependentJudge({ criteria, deliverables, sources, driver = 'mock', provider = 'github-copilot', model = 'gpt-6-luna' }) {
-  if (driver === 'mock') {
-    const combined = deliverables.map(d => d.text).join('\n').toLowerCase();
-    const verdicts = criteria.map(c => ({
-      id: c.id,
-      verdict: combined.includes(String(c.id).toLowerCase()) ? 'pass' : 'fail',
-      rationale: 'mock judge',
-    }));
-    const hallucinations = combined.includes('fabricated-fact')
-      ? [{ claim: 'fabricated-fact', source: 'none', severity: 'material' }]
-      : [];
-    return { verdicts, hallucinations, parseOk: true };
-  }
-  const prompt = buildJudgePrompt({ criteria, deliverables, sources });
-  const args = ['-p', '--mode', 'json'];
+function invokePiJudge({ prompt, provider, model }) {
+  const args = [
+    '-p',
+    '--no-tools',
+    '--no-session',
+    '--no-mcp',
+    '--no-context-files',
+    '--no-skills',
+    '--no-extensions',
+    '--mode', 'json',
+  ];
   if (provider) args.push('--provider', provider);
   if (model) args.push('--model', model);
-  args.push(prompt);
-  const res = spawnSync('pi', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 180_000 });
+  const res = spawnSync('pi', args, {
+    input: prompt,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 180_000,
+  });
   let finalText = '';
   for (const line of String(res.stdout || '').split(/\r?\n/)) {
     try {
@@ -169,5 +213,62 @@ export function runIndependentJudge({ criteria, deliverables, sources, driver = 
       }
     } catch { /* skip */ }
   }
-  return parseJudgeResponse(finalText || res.stdout, criteria);
+  return {
+    finalText,
+    rawOutput: finalText || String(res.stdout || '').slice(-4000),
+    stderr: String(res.stderr || '').slice(-2000),
+    exitCode: res.status ?? (res.error ? -1 : 0),
+    error: res.error?.message || null,
+  };
+}
+
+export function runIndependentJudge({ criteria, deliverables, sources, driver = 'mock', provider = 'github-copilot', model = 'gpt-6-luna', batchSize = 25 }) {
+  if (driver === 'mock') {
+    const combined = deliverables.map(d => d.text).join('\n').toLowerCase();
+    const verdicts = criteria.map(c => ({
+      id: c.id,
+      verdict: combined.includes(String(c.id).toLowerCase()) ? 'pass' : 'fail',
+      rationale: 'mock judge',
+    }));
+    const hallucinations = combined.includes('fabricated-fact')
+      ? [{ claim: 'fabricated-fact', source: 'none', severity: 'material' }]
+      : [];
+    return { verdicts, hallucinations, parseOk: true, rawOutput: '', stderr: '', exitCode: 0 };
+  }
+  const chunks = [];
+  for (let i = 0; i < criteria.length; i += batchSize) {
+    chunks.push(criteria.slice(i, i + batchSize));
+  }
+  if (chunks.length === 0) chunks.push([]);
+
+  const allVerdicts = [];
+  const allHallucinations = [];
+  const rawParts = [];
+  const errParts = [];
+  let allParseOk = true;
+  let lastExitCode = 0;
+
+  for (let idx = 0; idx < chunks.length; idx++) {
+    const chunk = chunks[idx];
+    const prompt = buildJudgePrompt({ criteria: chunk, deliverables, sources });
+    const call = invokePiJudge({ prompt, provider, model });
+    lastExitCode = call.exitCode;
+    rawParts.push(`=== batch ${idx + 1}/${chunks.length} (exit=${call.exitCode}${call.error ? ` err=${call.error}` : ''}) ===\n${call.rawOutput}`);
+    if (call.stderr) errParts.push(`=== batch ${idx + 1} stderr ===\n${call.stderr}`);
+    const parsed = parseJudgeResponse(call.finalText || call.rawOutput, chunk);
+    if (!parsed.parseOk || call.exitCode !== 0) allParseOk = false;
+    allVerdicts.push(...parsed.verdicts);
+    if (idx === 0 || parsed.hallucinations.length) {
+      allHallucinations.push(...parsed.hallucinations);
+    }
+  }
+
+  return {
+    verdicts: allVerdicts,
+    hallucinations: allHallucinations,
+    parseOk: allParseOk,
+    rawOutput: rawParts.join('\n\n'),
+    stderr: errParts.join('\n\n'),
+    exitCode: lastExitCode,
+  };
 }
