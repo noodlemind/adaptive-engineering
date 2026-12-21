@@ -363,7 +363,7 @@ export async function reviewResultOf(argv) {
         failures: packet.preparation?.failures || [],
         flowLedgerRequired: needsFlowLedger,
         ...(needsFlowLedger ? {
-          flowLedgerRules: `${testPrefix}Same entry across all 8 flow_classes; path hops are <file>:<line>; use verdict:"gap" & test:null if uncovered; not-applicable => path:[], test:null; finding:null unless defect.`,
+          flowLedgerRules: `${testPrefix}verdict must be pass|defect|gap|not-applicable (same entry across all 8 flow_classes; path hops are single <file>:<line>, no ranges; "pass" requires test:"<existing-test-file>: <case>", "gap" uses test:null, "not-applicable" uses path:[] & test:null, finding:null unless "defect").`,
         } : {}),
         assembleTemplate: template,
       };

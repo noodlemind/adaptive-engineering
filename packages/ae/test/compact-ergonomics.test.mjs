@@ -479,4 +479,16 @@ test('evo4: plan-new --start --compact, --packet latest/prefix, review assemble 
   const compData = JSON.parse(compRes.stdout);
   assert.equal(compData.pass, true);
   assert.equal(compData.completed?.ok, true);
+
+  // 5) evo5: flow_ledger invalid verdict lists allowed enum, invalid range hop notes no ranges, and changes.acceptance points to criteria.
+  assert.match(prep.flowLedgerRules, /pass\|defect\|gap\|not-applicable/);
+  const badVerdict = structuredClone(prep.assembleTemplate);
+  const badFlow = badVerdict.results.find(r => r.reviewer === 'spec-flow-analyzer');
+  badFlow.flow_ledger[0].verdict = 'verified';
+  badFlow.flow_ledger[0].path = ['src/math.js:1-2'];
+  const badVerdictRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'latest', '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(badVerdict));
+  assert.equal(badVerdictRes.status, 1);
+  const badVerdictText = JSON.stringify(JSON.parse(badVerdictRes.stdout).missingRequirements);
+  assert.match(badVerdictText, /allowed: pass, defect, gap, not-applicable/);
+  assert.match(badVerdictText, /no line ranges/);
 });

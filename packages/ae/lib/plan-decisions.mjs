@@ -25,7 +25,9 @@ function fields(value, allowed, label) {
   if (unknown.length) {
     const scopeHint = label === 'operation' && unknown.includes('scope')
       ? ' Put scope inside changes: {"version":1,"id":"op-amend-scope","action":"amend","expect":"<rev>","rationale":"...","changes":{"scope":["path/to/file.py","tests/test_file.py"]}}'
-      : '';
+      : label === 'changes' && unknown.includes('acceptance')
+        ? ' Use "criteria" instead of "acceptance" inside changes.'
+        : '';
     fail(`unsupported ${label} fields: ${unknown.join(', ')} (allowed: ${allowed.join(', ')})${scopeHint}`);
   }
 }
