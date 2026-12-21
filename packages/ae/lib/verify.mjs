@@ -343,14 +343,14 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
   const planRef = partial.plan || '<plan>';
   let nextAction = null;
   if (outcome !== 'passed') {
-    if (failedIds.has('required-reviews')) {
-      nextAction = `Run ae review prepare --plan ${planRef} --base HEAD --json and ae review assemble for missing reviewers, then rerun ae verify.`;
+    if (failedIds.has('plan-state')) {
+      nextAction = 'Lock/start the plan via ae plan-update (action: start) and ae gate --phase implement, then rerun ae verify.';
     } else if (failedIds.has('intent-sources')) {
       nextAction = `Submit an amend decision via ae plan-update --plan ${planRef} --file - --json, rerun ae gate --phase implement, then rerun ae verify.`;
-    } else if (failedIds.has('plan-scope')) {
-      nextAction = 'Amend plan scope via ae plan-update or revert out-of-scope files, then rerun ae verify.';
-    } else if (failedIds.has('plan-state')) {
-      nextAction = 'Lock/start the plan via ae plan-update (action: start) and ae gate --phase implement, then rerun ae verify.';
+    } else if (failedIds.has('scope') || failedIds.has('plan-scope')) {
+      nextAction = `Amend plan scope via ae plan-update --plan ${planRef} --file - --json with {"version":1,"id":"op-amend-scope","action":"amend","expect":"<rev>","rationale":"Expand scope","changes":{"scope":["<file>"]}} (or revert out-of-scope files), re-run ae review prepare/assemble if amended, then rerun ae verify.`;
+    } else if (failedIds.has('required-reviews')) {
+      nextAction = `Run ae review prepare --plan ${planRef} --base HEAD --json and ae review assemble for missing reviewers, then rerun ae verify.`;
     } else if (failedChecks.length > 0) {
       nextAction = `Fix failing checks (${failedChecks.map(c => c.id).join(', ')}), then rerun ae verify.`;
     }

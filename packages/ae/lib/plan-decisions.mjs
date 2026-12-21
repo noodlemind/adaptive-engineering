@@ -22,7 +22,12 @@ const fail = message => { throw Object.assign(new Error(`plan-update: ${message}
 function fields(value, allowed, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} must be an object`);
   const unknown = Object.keys(value).filter(key => !allowed.includes(key));
-  if (unknown.length) fail(`unsupported ${label} fields: ${unknown.join(', ')} (allowed: ${allowed.join(', ')})`);
+  if (unknown.length) {
+    const scopeHint = label === 'operation' && unknown.includes('scope')
+      ? ' Put scope inside changes: {"version":1,"id":"op-amend-scope","action":"amend","expect":"<rev>","rationale":"...","changes":{"scope":["path/to/file.py","tests/test_file.py"]}}'
+      : '';
+    fail(`unsupported ${label} fields: ${unknown.join(', ')} (allowed: ${allowed.join(', ')})${scopeHint}`);
+  }
 }
 function text(value, label) {
   if (typeof value !== 'string' || !value.trim() || /[\0\r\n]/.test(value)) fail(`${label} must be a nonempty line`);

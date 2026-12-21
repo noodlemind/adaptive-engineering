@@ -298,3 +298,60 @@ test('evo1: orient checkReadiness.checks, plan-new --start, review impactFiles/p
   assert.equal(compData.completed?.ok, true, JSON.stringify(compData));
   assert.equal(compData.completed?.status, 'ok');
 });
+
+test('evo2: checks configureTemplate, configure error example, top-level scope hint, and verify scope nextAction', t => {
+  const f = fixture(t);
+
+  // 1) checks list emits configureTemplate when no checks exist.
+  const emptyWs = path.join(f.root, 'empty-repo');
+  const emptyHome = path.join(f.root, 'empty-ae-home');
+  fs.mkdirSync(emptyWs, { recursive: true });
+  const initEmpty = spawnSync('git', ['init', '-q'], { cwd: emptyWs, encoding: 'utf8' });
+  assert.equal(initEmpty.status, 0);
+  const initAe = f.runAe(['init-repo', '--workspace', emptyWs, '--ae-home', emptyHome, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(initAe.status, 0, initAe.stderr);
+  const listRes = f.runAe(['checks', 'list', '--workspace', emptyWs, '--ae-home', emptyHome, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(listRes.status, 0, listRes.stderr);
+  const listData = JSON.parse(listRes.stdout);
+  assert.equal(listData.configureTemplate?.schema, 1);
+  assert.equal(listData.configureTemplate?.expectedDigest, listData.sourceDigest);
+  assert.ok(listData.configureTemplate?.checks?.['unit-test']?.command);
+
+  // 2) invalid checks configure payload includes copy-pasteable JSON example.
+  const badCfg = f.runAe(['checks', 'configure', '--file', '-', '--workspace', emptyWs, '--ae-home', emptyHome, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({ version: 1 }));
+  assert.equal(badCfg.status, 2);
+  assert.match(JSON.parse(badCfg.stderr).error.message, /"expectedDigest"/);
+
+  // 3) plan-update top-level scope field includes changes.scope example.
+  const planRes = f.runAe(['plan-new', '--file', '-', '--start', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    format: 'short',
+    slug: 'scope-hints',
+    goal: 'Adjust add',
+    acceptance: ['add works'],
+    constraints: ['Keep API'],
+    scope: ['src/math.js'],
+    check: 'unit-test',
+  }));
+  assert.equal(planRes.status, 0, `${planRes.stderr}\n${planRes.stdout}`);
+  const planData = JSON.parse(planRes.stdout);
+  const badScopeOp = f.runAe(['plan-update', '--plan', planData.path, '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({
+    version: 1,
+    id: 'op-top-scope',
+    action: 'amend',
+    expect: planData.revision,
+    rationale: 'need test file',
+    scope: ['src/math.js', 'test/math.test.js'],
+  }));
+  assert.equal(badScopeOp.status, 2);
+  assert.match(JSON.parse(badScopeOp.stderr).error.message, /"changes":\{"scope"/);
+
+  // 4) verify --compact scope failure guides plan-update amendment + review re-run.
+  fs.writeFileSync(path.join(f.workspace, 'src', 'extra.js'), 'export const x = 1;\n');
+  const verRes = f.runAe(['verify', '--plan', planData.path, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
+  assert.equal(verRes.status, 1);
+  const verData = JSON.parse(verRes.stdout);
+  assert.ok(verData.failedChecks.some(c => c.id === 'scope' || c.id === 'plan-scope'), JSON.stringify(verData));
+  assert.match(String(verData.nextAction || ''), /plan-update/);
+  assert.match(String(verData.nextAction || ''), /review prepare/);
+});

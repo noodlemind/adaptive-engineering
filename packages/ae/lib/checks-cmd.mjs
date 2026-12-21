@@ -96,6 +96,18 @@ export async function checksResultOf(argv, ctx = {}) {
       sourceDigest: listed.sourceDigest,
       missing: listed.missing,
       checks: names.map((n) => describeCheck(n, checks[n])),
+      ...(names.length === 0 ? {
+        configureTemplate: {
+          schema: 1,
+          expectedDigest: listed.sourceDigest,
+          rationale: 'Configure project behavioral check',
+          checks: {
+            'unit-test': {
+              command: ['<executable>', '<arg>'],
+            },
+          },
+        },
+      } : {}),
     };
   }
 

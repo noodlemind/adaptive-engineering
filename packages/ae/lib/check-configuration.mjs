@@ -11,7 +11,8 @@ import { trustStatus, formatTrustRecovery } from './trust.mjs';
 const MAX_BYTES = 1024 * 1024;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const fail = message => Object.assign(new Error(message), { code: 'E_CHECK_CONFIGURATION', exit: 2, hint: 'Inspect ae checks list --json and retry with its current sourceDigest; a person approves execution trust after reviewing the prepared commands.' });
+const CONFIGURE_EXAMPLE = 'Example: {"schema":1,"expectedDigest":"<sourceDigest from ae checks list --json, or null>","rationale":"...","checks":{"unit-test":{"command":["python3","-m","unittest"]}}}';
+const fail = message => Object.assign(new Error(message), { code: 'E_CHECK_CONFIGURATION', exit: 2, hint: `Inspect ae checks list --json and retry with its current sourceDigest; a person approves execution trust after reviewing the prepared commands. ${CONFIGURE_EXAMPLE}` });
 const identity = stat => stat && `${stat.dev}:${stat.ino}`;
 const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 function canonical(value) {
@@ -46,7 +47,7 @@ function validateInput(input) {
   if (!object(input) || input.schema !== 1 || Object.keys(input).some(key => !['schema', 'expectedDigest', 'checks', 'rationale'].includes(key))
     || !Object.hasOwn(input, 'expectedDigest') || input.expectedDigest !== null && !/^[a-f0-9]{64}$/.test(input.expectedDigest)
     || typeof input.rationale !== 'string' || !input.rationale.trim() || input.rationale.length > 4000
-    || !object(input.checks) || !Object.keys(input.checks).length || Object.keys(input.checks).length > 100) throw fail('Configuration requires schema 1, expectedDigest (hex SHA-256 or null for absence), a nonempty checks mapping and rationale');
+    || !object(input.checks) || !Object.keys(input.checks).length || Object.keys(input.checks).length > 100) throw fail(`Configuration requires schema 1, expectedDigest (hex SHA-256 or null for absence), a nonempty checks mapping and rationale — ${CONFIGURE_EXAMPLE}`);
   for (const [name, entry] of Object.entries(input.checks)) {
     if (name.length > 80 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || ['constructor', 'prototype'].includes(name)
       || !object(entry) || Object.keys(entry).some(key => !['command', 'timeout_seconds', 'proof', 'artifacts', 'formal'].includes(key))) throw fail(`Unsupported check name or configuration fields: ${name}`);
