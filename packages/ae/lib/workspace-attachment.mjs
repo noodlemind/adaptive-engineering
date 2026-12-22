@@ -62,6 +62,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
   if (useCli) {
     lines.push(
       '### AE CLI lifecycle (mandatory for all Deliver tasks — 4 calls, always pass `--compact` and `--base HEAD`)',
+      'Run each `ae` command standalone (do NOT chain with `&&`/`;` or pipe `ae` output to `head`/`tail`).',
       'Order: `orient --compact -> inspect code/docs/tests -> plan-new --start --compact -> edit + deep tests -> review prepare --compact -> review assemble --packet latest --base HEAD --verify --complete --compact`',
       '- 1) Orient: `ae orient --read --context-version 2 --deliver --compact --query "<task>" --json` — immediately inspect `workspaceIntel` (`candidateFiles`, `specFiles`, `documentFiles`, `testFiles`, `runtimes`) and `checkReadiness.checks` (do NOT call `ae checks list` when non-empty). Read every relevant spec/doc/source file listed; if `docxHint` is present, inspect `.docx` raw XML (`<w:ins>`/`<w:del>`/`word/comments.xml`) via `zipfile`+`xml.etree`, not only `paragraph.text`.',
       '- Inspect BEFORE planning: read target files, repo docs/specs, and existing tests (and reproduce the failing case when fixing a bug) so your plan matches exact public names, signatures, and invariants.',

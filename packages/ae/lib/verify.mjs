@@ -486,6 +486,8 @@ export async function runVerify({ workspace, flags, signal, onEvent, events = nu
       events,
       recordRoot,
       home: planHome(workspace, plan, flags.harnessHome),
+      base: flags.base || 'HEAD',
+      changedFiles: preScope.changedFiles,
     });
     streamer?.flush();
     onEvent?.('row', { check: name, status: outcome.status, unifiedStatus: unifiedStatusForCheck(outcome), message: outcome.message });

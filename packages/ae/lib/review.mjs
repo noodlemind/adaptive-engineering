@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import { planRecordRoot, planHome } from './plan-authority.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import { parseFlags } from './flags.mjs';
 import { positionalsOf } from './positionals.mjs';
 import { loadPlan } from './plan-parse.mjs';
@@ -15,6 +14,7 @@ import { resolveCopilotHome } from './paths.mjs';
 import { redactedJson } from './redact.mjs';
 import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources, reviewHash, stableJson, compareText, DOCUMENT_REVIEW_DEFINITIONS, FLOW_REVIEWER } from './review-preparation.mjs';
 import { synthesizeReview, renderReview, FLOW_CLASSES, TEST_FILE } from './review-synthesis.mjs';
+import { discoverRelatedTestFiles, buildRecommendedTestCmd } from './related-tests.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import * as nativeSpecialists from './native-specialist-observation.mjs';
 
@@ -294,86 +294,6 @@ export function reviewReadinessEvidence({ workspace, home, copilotHome, planPath
   } catch (error) { return { ready: false, binding: { plan: plan.path }, failures: [...new Set([...failures, error.message])] }; }
 }
 
-const NOISY_TEST_PATH = /(?:^|\/)(?:asv_bench|benchmarks?|bench|rubi_tests|examples)\//i;
-
-function listAllTestFiles(workspace) {
-  try {
-    const res = spawnGitSync(['-C', workspace, 'ls-files', '-z'], {
-      encoding: 'utf8',
-      timeout: 10_000,
-      maxBuffer: 32 * 1024 * 1024,
-    });
-    if (!res.error && res.status === 0 && res.stdout) {
-      const trackedTests = res.stdout.split('\0').filter(f => f && TEST_FILE.test(f) && !NOISY_TEST_PATH.test(f) && fs.lstatSync(path.join(workspace, f), { throwIfNoEntry: false })?.isFile());
-      if (trackedTests.length) return trackedTests.map(f => f.replace(/\\/g, '/'));
-    }
-  } catch {
-    // Fall back to filesystem walk.
-  }
-  return discoverExistingTestFiles(workspace, 500).filter(f => !NOISY_TEST_PATH.test(f));
-}
-
-function buildRecommendedTestCmd(workspace, relatedTests = []) {
-  if (!relatedTests.length) return null;
-  if (relatedTests[0].endsWith('.py')) {
-    const pyFiles = relatedTests.filter(f => f.endsWith('.py')).slice(0, 3);
-    const pytestBin = ['/opt/venv/bin/pytest', path.join(workspace, '.venv', 'bin', 'pytest')].find(p => {
-      try { return fs.existsSync(p) && fs.statSync(p).isFile(); } catch { return false; }
-    }) || 'pytest';
-    return `${pytestBin} ${pyFiles.join(' ')}`;
-  }
-  const jsFiles = relatedTests.filter(f => /\.(?:test|spec)\.[cm]?[jt]s$/i.test(f)).slice(0, 3);
-  if (jsFiles.length) return `node --test ${jsFiles.join(' ')}`;
-  return null;
-}
-
-function fileStemLower(rel) {
-  const base = path.posix.basename(String(rel || '').replace(/\\/g, '/'));
-  const ext = path.posix.extname(base);
-  return (ext ? base.slice(0, -ext.length) : base).toLowerCase();
-}
-
-function topTwoDirPrefix(rel) {
-  const parts = String(rel || '').replace(/\\/g, '/').split('/').slice(0, -1);
-  return parts.slice(0, 2).join('/');
-}
-
-function discoverRelatedTestFiles(workspace, changedFiles = [], impactFiles = [], maxFiles = 8) {
-  const allTests = listAllTestFiles(workspace);
-  if (!allTests.length) return [];
-  const impactSet = new Set((impactFiles || []).map(f => String(f).replace(/\\/g, '/')));
-  const changedSet = new Set((changedFiles || []).map(f => String(f).replace(/\\/g, '/')));
-  const changedNonTests = [...changedSet].filter(f => !TEST_FILE.test(f) && !PROSE_OR_MEDIA.test(f));
-  const changedStems = new Set(
-    changedNonTests
-      .map(fileStemLower)
-      .filter(s => s && s.length >= 3 && s !== 'index' && s !== '__init__' && s !== 'main' && s !== 'app'),
-  );
-  const changedDirs = new Set(
-    changedNonTests.map(topTwoDirPrefix).filter(Boolean),
-  );
-  const scored = allTests.map(file => {
-    let score = 0;
-    if (impactSet.has(file)) score += 20;
-    const base = path.posix.basename(file).toLowerCase();
-    for (const stem of changedStems) {
-      if (base.includes(stem)) {
-        score += 12;
-        break;
-      }
-    }
-    const dir = topTwoDirPrefix(file);
-    if (dir && changedDirs.has(dir)) score += 6;
-    if (changedSet.has(file)) score += 3;
-    return { file, score };
-  });
-  return scored
-    .filter(item => item.score > 0)
-    .sort((a, b) => b.score - a.score || compareText(a.file, b.file))
-    .slice(0, maxFiles)
-    .map(item => item.file);
-}
-
 function compactImpactAndProbes(packet, relatedTests = [], recommendedTestCmd = null) {
   const changedList = Array.isArray(packet.scope?.changedFiles) ? packet.scope.changedFiles : [];
   const changed = new Set(changedList);
@@ -545,11 +465,18 @@ export async function reviewResultOf(argv) {
       false,
       { home: sessionHome },
     );
+    const checkById = new Map((verifyRes.checks || []).map(c => [c.id, c]));
+    const enrichedFailedChecks = (verifyRes.failedChecks || []).map(fc => {
+      const full = checkById.get(fc.id);
+      const combined = `${full?.stdout || ''}\n${full?.stderr || ''}`.trim();
+      if (!combined) return fc;
+      return { ...fc, outputTail: combined.slice(-1000) };
+    });
     verifySummary = {
       outcome: verifyRes.outcome,
       evidencePath: verifyRes.evidencePath || null,
       checksPassed: (verifyRes.checks || []).filter(c => c.status === 'passed').length,
-      failedChecks: verifyRes.failedChecks || [],
+      failedChecks: enrichedFailedChecks,
       nextAction: verifyRes.nextAction ?? null,
       scopeViolations: verifyRes.scopeViolations || [],
     };

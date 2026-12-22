@@ -296,7 +296,12 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
         return { status: 'setup-error', error: `ae init-repo failed: ${initRes.stderr || initRes.stdout}`, wallMs: Date.now() - startedAt };
       }
       const initData = JSON.parse(initRes.stdout);
-      const checksYaml = `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(repoEnv.checkCmd)}\n    timeout_seconds: 120\n    proof: behavior\n`;
+      const isDjango = repoEnv.runner === 'django';
+      const baseCmd = isDjango
+        ? ['/opt/venv/bin/python', 'tests/runtests.py', '--parallel=1']
+        : ['/opt/venv/bin/pytest', '-q', '--maxfail=5'];
+      const relMode = isDjango ? 'django' : 'py';
+      const checksYaml = `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(baseCmd)}\n    related_tests: ${relMode}\n    max_related_tests: 2\n    fallback_command: ${JSON.stringify(repoEnv.checkCmd)}\n    timeout_seconds: 120\n    proof: behavior\n`;
       await sandbox.writeFiles([{ path: path.posix.join(initData.authority.directory, 'checks.yaml'), content: Buffer.from(checksYaml, 'utf8') }]);
       await runCmd(sandbox, 'ae', ['trust', 'approve', '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env });
       await runCmd(sandbox, 'sh', ['-c', 'git add -A && (git diff --cached --quiet || git commit -qm ae-attach)'], { env });

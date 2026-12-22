@@ -16,6 +16,8 @@ import { checkoutRuntimeDir } from './project-layout.mjs';
 
 import { projectAuthorityFile } from './project-authority.mjs';
 import { scanFormalAntiCheat, validateFormalConfig } from './formal/anti-cheat.mjs';
+import { collectChangedFiles } from './plan-scope.mjs';
+import { RELATED_TEST_MODES, resolveRelatedTestArgs } from './related-tests.mjs';
 
 export const CHECKS_REL = '.ae-project/checks.yaml';
 
@@ -73,6 +75,17 @@ export function validateCommand(name, config) {
   if (config.proof !== undefined && config.proof !== 'type-check' && config.proof !== 'behavior' && config.proof !== 'formal') {
     return `${name}.proof must be type-check, behavior, or formal`;
   }
+  if (config.related_tests !== undefined && typeof config.related_tests !== 'boolean' && !RELATED_TEST_MODES.includes(config.related_tests)) {
+    return `${name}.related_tests must be a boolean or one of ${RELATED_TEST_MODES.join(', ')}`;
+  }
+  if (config.max_related_tests !== undefined && (!Number.isInteger(config.max_related_tests) || config.max_related_tests < 1 || config.max_related_tests > 10)) {
+    return `${name}.max_related_tests must be an integer from 1 to 10`;
+  }
+  if (config.fallback_command !== undefined) {
+    if (!Array.isArray(config.fallback_command) || config.fallback_command.length === 0 || !config.fallback_command.every((part) => typeof part === 'string' && part.length > 0)) {
+      return `${name}.fallback_command must be a non-empty argv array of non-empty strings`;
+    }
+  }
   const formalError = validateFormalConfig(name, config);
   if (formalError) return formalError;
   const artifactProblem = artifactPathsProblem(config.artifacts);
@@ -124,11 +137,31 @@ function observeCheckOutput(onChunk, redactText, overlap) {
   };
 }
 
-export async function runNamedCheck(workspace, name, config, { signal, onStdout, onStderr, copilotHome = null, events = null, recordRoot = workspace, home: harnessHome } = {}) {
+export async function runNamedCheck(workspace, name, config, { signal, onStdout, onStderr, copilotHome = null, events = null, recordRoot = workspace, home: harnessHome, changedFiles = null, impactFiles = [], base = 'HEAD' } = {}) {
   const proof = declaredProof(config);
   const finish = (result) => (proof == null ? result : { ...result, proof });
   const invalid = validateCommand(name, config);
   if (invalid) return finish(resultCheck(name, 'unavailable', invalid));
+
+  let resolvedArgv = config.command;
+  let relatedTestTargets = null;
+  if (config.related_tests) {
+    const effectiveChanged = Array.isArray(changedFiles) ? changedFiles : (collectChangedFiles(workspace, base).files || []);
+    const targets = resolveRelatedTestArgs(workspace, {
+      mode: config.related_tests,
+      changedFiles: effectiveChanged,
+      impactFiles: Array.isArray(impactFiles) ? impactFiles : [],
+      maxFiles: config.max_related_tests ?? 3,
+    });
+    relatedTestTargets = targets;
+    if (targets.length > 0) {
+      resolvedArgv = [...config.command, ...targets];
+    } else if (Array.isArray(config.fallback_command) && config.fallback_command.length > 0) {
+      resolvedArgv = [...config.fallback_command];
+    } else {
+      return finish(resultCheck(name, 'passed', 'No related test files matched changed scope', { exitCode: 0, skippedRelatedTests: true }));
+    }
+  }
 
   const timeoutSeconds = config.timeout_seconds ?? CHECK_TIMEOUT_DEFAULT_SECONDS;
 
@@ -162,7 +195,7 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
   const checkEnv = { ...(envReport ? envReport.env : process.env), ...(artifactDir ? { HARNESS_CHECK_ARTIFACT_DIR: artifactDir } : {}) };
   delete checkEnv.NODE_TEST_CONTEXT;
   const execution = await runProcess({
-    argv: [...networkWrapper, ...config.command],
+    argv: [...networkWrapper, ...resolvedArgv],
     cwd: workspace,
     env: checkEnv,
     timeoutMs: timeoutSeconds * 1000,
@@ -183,7 +216,7 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
     exec: {
       shell: false,
       check: name,
-      argv: config.command,
+      argv: resolvedArgv,
             cwd: canonicalPath(workspace),
       timeoutSeconds,
       env: envReport
@@ -202,6 +235,7 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
     truncated: execution.truncated,
     outputTruncation: execution.outputTruncation,
     durationMs: execution.durationMs,
+    ...(relatedTestTargets ? { relatedTests: relatedTestTargets } : {}),
     ...(execution.cancellationNotice ? { execution: { status: execution.status, pid: execution.pid, groupId: execution.groupId, groupReaped: execution.groupReaped, provenanceError: execution.provenanceError,
       cancellationNotice: execution.cancellationNotice, treeTermination: execution.treeTermination } } : {}),
     ...(artifactRoot ? { artifactRoot } : {}),
