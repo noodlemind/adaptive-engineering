@@ -413,7 +413,7 @@ function reviewArtifactPresent(recordRoot, rel, home) {
   }
 }
 
-function latestReviewArtifacts(recordRoot, recordHome, plan) {
+export function latestReviewArtifacts(recordRoot, recordHome, plan) {
   const pointerRel = `reviews/latest/${reviewKey(plan)}.json`;
   const pointerPresent = reviewArtifactPresent(recordRoot, pointerRel, recordHome);
   const pointer = pointerPresent ? readReviewRecord(recordRoot, pointerRel, { home: recordHome }) : null;

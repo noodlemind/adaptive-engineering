@@ -41,9 +41,9 @@ Omit `--plan` when the packet already records a plan path. Pass `--plan` only to
 | `schema` | Must be `1` |
 | `packet` | Exact prepared packet id |
 | `purpose`, `before`, `after` | Bounded nonempty text |
-| `context.components` | Unique ids, `changed` or `context` role, at least one changed component |
+| `context.components` | Unique ids, `changed` or `context` role, at least one changed component. Each changed component must cite a changed product file or a selected product document. Use context for supporting sources |
 | `context.edges` | 1–128 entries naming existing component ids, `observed` or `inferred` |
-| `readingOrder` | Covers every changed product file in the packet. Each entry uses `code`, `tests`, or `test` |
+| `readingOrder` | Covers every changed product file still present in the packet, or every selected product document for standalone document reviews. Each entry uses `code`, `tests`, or `test` |
 | `verification` | Each entry needs a claim and one or more source refs |
 | `risks`, `questions` | Required arrays of bounded text; either array may be empty |
 

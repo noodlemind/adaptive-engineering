@@ -82,6 +82,66 @@ function tourInput(packet) {
   };
 }
 
+test('Unicode paths remain bound to tracked and untracked review sources', t => {
+  const f = fixture(t);
+  git(f.workspace, ['config', 'core.quotePath', 'true']);
+  const tracked = 'src/café.js', untracked = 'src/日本語.js';
+  fs.writeFileSync(path.join(f.workspace, tracked), 'original\n');
+  git(f.workspace, ['add', tracked]);
+  git(f.workspace, ['commit', '-qm', 'add source']);
+  for (const rel of [tracked, untracked]) fs.writeFileSync(path.join(f.workspace, rel), 'changed\n');
+  const packet = f.prepare();
+  for (const rel of [tracked, untracked]) {
+    assert.ok(packet.scope.changedFiles.includes(rel), JSON.stringify(packet.scope.changedFiles));
+    assert.equal(packet.preparation.refs.find(ref => ref.path === rel)?.state, 'regular');
+  }
+  const file = path.join(f.dir, 'tour.json');
+  const input = tourInput(packet);
+  input.readingOrder[0].code.push({ path: tracked, line: 1 });
+  fs.writeFileSync(file, JSON.stringify(input));
+  const omitted = f.cli('tour', '--packet', packet.id, '--file', file);
+  assert.match(omitted.stderr + omitted.stdout, /reading order omits/);
+  input.readingOrder[0].code.push({ path: untracked, line: 1 });
+  fs.writeFileSync(file, JSON.stringify(input));
+  assert.equal(f.cli('tour', '--packet', packet.id, '--file', file).status, 0);
+  for (const rel of [tracked, untracked]) {
+    fs.writeFileSync(path.join(f.workspace, rel), 'new revision\n');
+    assert.equal(f.assemble(packet).status, 2);
+    assert.equal(f.cli('tour', '--packet', packet.id, '--file', file).status, 2);
+    fs.writeFileSync(path.join(f.workspace, rel), 'changed\n');
+  }
+});
+
+test('selected document tour must cover every selected product document', t => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.workspace, 'spec.md'), 'Spec\n');
+  const prepared = f.cli('prepare', '--domain', 'document', '--file', 'spec.md');
+  assert.equal(prepared.status, 0, prepared.stderr);
+  const packet = JSON.parse(prepared.stdout);
+  const input = tourInput(packet);
+  const file = path.join(f.dir, 'tour.json');
+  const run = () => {
+    fs.writeFileSync(file, JSON.stringify(input));
+    return f.cli('tour', '--packet', packet.id, '--file', file);
+  };
+  assert.equal(run().status, 2);
+  input.context.components[0].source = { path: 'spec.md', line: 1 };
+  const omitted = run();
+  assert.match(omitted.stderr + omitted.stdout, /reading order omits/);
+  input.readingOrder[0].code.push(input.context.components[0].source);
+  assert.equal(run().status, 0);
+});
+
+test('a changed tour component must refer to a reviewed change', t => {
+  const f = fixture(t);
+  const packet = f.prepare();
+  const input = tourInput(packet);
+  input.context.components[0].source = { path: '.gitignore', line: 1 };
+  const file = path.join(f.dir, 'tour.json');
+  fs.writeFileSync(file, JSON.stringify(input));
+  assert.equal(f.cli('tour', '--packet', packet.id, '--file', file).status, 2);
+});
+
 test('CLI: review tour is a recognized verb and missing --file exits 2', t => {
   const f = fixture(t);
   const bare = f.cli('tour');
@@ -2395,6 +2455,7 @@ test('omitted-base verify rejects a required review whose recorded base covers a
   fs.writeFileSync(resultsFile, JSON.stringify({ packet: packet.id, results: packet.required.map(clean) }));
   assert.equal(cli('assemble', '--plan', planPath, '--packet', packet.id, '--file', resultsFile).status, 0);
   const plan = loadPlan(workspace, planPath, { home });
+  assert.equal(reviewCoverageFacts({ workspace, home, copilotHome, plan }).state, 'current');
   const omitted = runHarness(['verify', '--plan', planPath, '--workspace', workspace, '--copilot-home', copilotHome, '--harness-home', home, '--json'], { env: { HARNESS_NO_EVENTS: '1' } });
   assert.notEqual(omitted.status, 0, omitted.stderr + omitted.stdout);
   const omittedParsed = JSON.parse(omitted.stdout);

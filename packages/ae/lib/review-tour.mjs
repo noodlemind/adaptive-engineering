@@ -81,20 +81,27 @@ function normalizeInput(workspace, packet, input) {
   const refs = new Map();
   const files = new Map();
   const capture = ref => { const value = sourceRef(workspace, ref, files); refs.set(value.path, { path: value.path, sha256: value.sha256 }); return value; };
+  const reviewed = packet.scope.mode === 'selected-document-v1'
+    ? packet.scope.files.filter(ref => ref.origin === 'product').map(ref => ref.path)
+    : packet.scope.changedFiles;
+  const required = new Set(reviewed);
+  for (const ref of packet.preparation.refs) {
+    if (ref.state === 'missing') required.delete(ref.path);
+  }
   const components = list(input.context?.components, 'context.components').map(value => {
     if (typeof value?.id !== 'string' || !componentId.test(value.id) || !['changed', 'context'].includes(value.role)) throw fail('context component needs a unique id and changed/context role');
     return { id: value.id, label: text(value.label, 'component label'), role: value.role, source: capture(value.source) };
   });
   const ids = new Set(components.map(value => value.id));
   if (ids.size !== components.length || !components.some(value => value.role === 'changed')) throw fail('context requires unique components and a changed component');
+  if (components.some(value => value.role === 'changed' && !required.has(value.source.path))) throw fail('changed component must reference a reviewed source');
   const edges = list(input.context?.edges, 'context.edges').map(value => {
     if (!ids.has(value?.from) || !ids.has(value?.to) || !['observed', 'inferred'].includes(value.kind)) throw fail('context edge must name existing components and observed/inferred evidence');
     return { from: value.from, to: value.to, claim: text(value.claim, 'edge claim'), kind: value.kind, evidence: list(value.evidence, 'edge evidence').map(capture) };
   });
   const readingOrder = list(input.readingOrder, 'readingOrder').map((value, index) => readingOrderEntry(value, index, ids, capture));
   const covered = new Set(readingOrder.flatMap(value => [...value.code, ...value.tests].map(ref => ref.path)));
-  const required = (packet.preparation?.refs || []).filter(ref => ref.origin === 'product' && ref.state === 'regular' && packet.scope.changedFiles?.includes(ref.path));
-  if (required.some(ref => !covered.has(ref.path))) throw fail('reading order omits a changed source or test');
+  for (const file of required) if (!covered.has(file)) throw fail('reading order omits a changed source or test');
   const verification = list(input.verification, 'verification').map(value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw fail('verification claim requires bounded nonempty text');
     return { claim: text(value.claim, 'verification claim'), refs: list(value.refs, 'verification refs').map(capture) };
