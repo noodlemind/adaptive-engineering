@@ -2,11 +2,46 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { computeBlendedScore, computeParetoFrontier, evaluatePromotion, isParetoOptimal } from '../meta-harness/scoring.mjs';
 import { auditLeakage } from '../meta-harness/leakage.mjs';
 import { runQuery } from '../meta-harness/query.mjs';
 import { redactSecrets } from '../docker/run-container.mjs';
+
+test('study refuses a missing arm and mismatched candidate settings before evaluation', t => {
+  const study = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'study-'));
+  t.after(() => fs.rmSync(study, { recursive: true, force: true }));
+  const loop = fileURLToPath(new URL('../meta-harness/loop.mjs', import.meta.url));
+  const run = (command, ...args) => spawnSync(process.execPath, [
+    loop, command, '--study', study, '--arms', 'bare', '--repeats', '1', ...args,
+  ], { encoding: 'utf8' });
+  const invalid = run('init', '--arm', 'ae-both');
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /target arm/i);
+  const init = run('init', '--arm', 'bare');
+  assert.equal(init.status, 0, init.stderr);
+  const pending = path.join(study, 'pending.json');
+  fs.writeFileSync(pending, JSON.stringify({ name: 'next', hypothesis: 'faster', changes: 'test' }));
+  const result = run('evaluate', '--arm', 'bare', '--pending', pending, '--skip-smoke', '--model', 'different');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /model/);
+  const frontierPath = path.join(study, 'frontier.json');
+  const frontier = JSON.parse(fs.readFileSync(frontierPath));
+  assert.equal(frontier.history.length, 1);
+  const matched = run('evaluate', '--pending', pending, '--skip-smoke');
+  assert.equal(matched.status, 0, matched.stderr);
+  const updated = JSON.parse(fs.readFileSync(frontierPath));
+  assert.equal(updated.history.length, 2);
+  assert.ok(updated.trialIds.length);
+  updated.trialIds[0] = 'other-case';
+  fs.writeFileSync(frontierPath, JSON.stringify(updated));
+  const mismatch = run('evaluate', '--pending', pending, '--skip-smoke');
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /trial/i);
+  assert.equal(JSON.parse(fs.readFileSync(frontierPath)).history.length, 2);
+});
 
 test('evaluatePromotion recomputes incumbent and challenger from raw metrics (prevents stale-lambda bug)', () => {
   // Reproduces Joel Niklaus's June 15, 2026 stale-weight promotion bug:
@@ -29,6 +64,15 @@ test('evaluatePromotion recomputes incumbent and challenger from raw metrics (pr
   assert.equal(decision.promoted, false);
   assert.ok(decision.challengerScore < decision.incumbentScore);
   assert.ok(decision.delta < 0);
+});
+
+test('a higher blended score cannot buy a drop in completion or governance', () => {
+  const base = { denseCriterionRate: 0.4, gatedAllPassRate: 0.4, rawAllPassRate: 0.5, governancePassRate: 1 };
+  for (const metric of ['rawAllPassRate', 'gatedAllPassRate', 'governancePassRate']) {
+    const decision = evaluatePromotion({ incumbentRawMetrics: base, challengerRawMetrics: { ...base, denseCriterionRate: 0.9, [metric]: 0.3 } });
+    assert.equal(decision.promoted, false, metric);
+    assert.match(decision.reason, new RegExp(metric));
+  }
 });
 
 test('evaluatePromotion rejects grounding regression even when score rises', () => {

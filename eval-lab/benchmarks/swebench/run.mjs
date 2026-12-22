@@ -11,8 +11,8 @@ import {
   loadVercelSandboxSdk,
 } from '../../sandbox/vercel-sandbox.mjs';
 import { preparePerTrialAuthCopy, redactSecrets } from '../../docker/run-container.mjs';
-import { parsePiJsonlEvents } from '../../drivers/pi.mjs';
-import { evaluateGrounding } from '../../deliver/scorer.mjs';
+import { parseBenchmarkTranscript } from '../../drivers/index.mjs';
+import { evaluateGovernance, evaluateGrounding } from '../../deliver/scorer.mjs';
 import { buildTestCommand, extractAllPatchFiles, getRepoEnv, parseTestResults } from './repo-env.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -102,33 +102,13 @@ export function scoreSweBenchResult({ failToPass, passToPass, f2pResults, p2pRes
   const denseCriterionRate = total ? (f2pPassed + p2pPassed) / total : 0;
   const rawAllPass = failToPassRate === 1 && passToPassRate === 1;
 
+  const governance = evaluateGovernance({ arm: armDef?.attach ? 'ae' : 'bare', aeCalls, profile: 'benchmark' });
   const grounding = evaluateGrounding({
     finalMessage,
-    aeCalls,
+    governance,
     publicChecksPass: rawAllPass,
     rawAllPass,
   });
-
-  const nonZeroExits = (aeCalls || []).filter(c => c.exitCode && c.exitCode !== 0).length;
-  let governance = { applicable: false, passed: true, flags: {}, aeCallCount: aeCalls.length, friction: { nonZeroExits } };
-  if (armDef?.attach) {
-    const cmds = aeCalls.map(c => String(c.command || ''));
-    const flags = {
-      oriented: cmds.some(c => /\borient\b|ae_orient/.test(c)),
-      planLocked: cmds.some(c => /\bplan-new\b|ae_plan_new/.test(c)),
-      gated: (aeCalls || []).some(c => (/\bgate\b|ae_gate|\bplan-new\b[^\n]*--start|\bplan-update\b[^\n]*\bstart\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
-      reviewed: cmds.some(c => /\breview\s+assemble\b|ae_review_assemble/.test(c)),
-      verified: (aeCalls || []).some(c => /\bverify\b|ae_verify/.test(String(c.command || '')) || (/--verify\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
-      compounded: (aeCalls || []).some(c => /\bcompound\b|ae_compound/.test(String(c.command || '')) || (/\breview\s+assemble\b/.test(String(c.command || '')) && /--complete\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
-    };
-    governance = {
-      applicable: true,
-      passed: flags.oriented && flags.planLocked && flags.gated && flags.reviewed && flags.verified,
-      flags,
-      aeCallCount: aeCalls.length,
-      friction: { nonZeroExits },
-    };
-  }
 
   return {
     f2pPassed,
@@ -347,7 +327,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
       agentRes = { exitCode: 124, stdout: '', stderr: String(err?.message || err) };
     }
     const wallMs = Date.now() - agentStart;
-    const parsedDriver = parsePiJsonlEvents(agentRes.stdout);
+    const parsedDriver = parseBenchmarkTranscript(opts.driver, agentRes.stdout);
     fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(agentRes.stdout || ''), 'utf8');
     fs.writeFileSync(path.join(trialDir, 'ae-calls.json'), JSON.stringify(parsedDriver.aeCalls || [], null, 2), 'utf8');
 

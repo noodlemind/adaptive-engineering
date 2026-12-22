@@ -12,7 +12,7 @@ import {
   loadVercelSandboxSdk,
 } from '../../sandbox/vercel-sandbox.mjs';
 import { preparePerTrialAuthCopy, redactSecrets } from '../../docker/run-container.mjs';
-import { parsePiJsonlEvents } from '../../drivers/pi.mjs';
+import { parseBenchmarkTranscript } from '../../drivers/index.mjs';
 import { extractDirectoryTexts, runIndependentJudge, scoreLabVerdicts } from './judge.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -215,7 +215,7 @@ async function runSingleLabTask({ taskMeta, armDef, opts, snapshotId, trialDir }
     const start = Date.now();
     const agentRes = await runCmd(sandbox, opts.driver === 'opencode' ? 'opencode' : 'pi', args, { env, timeoutMs: opts.maxSeconds * 1000 });
     const wallMs = Date.now() - start;
-    const parsedDriver = parsePiJsonlEvents(agentRes.stdout);
+    const parsedDriver = parseBenchmarkTranscript(opts.driver, agentRes.stdout);
     fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(agentRes.stdout || ''), 'utf8');
     fs.writeFileSync(path.join(trialDir, 'ae-calls.json'), JSON.stringify(parsedDriver.aeCalls || [], null, 2), 'utf8');
 

@@ -58,7 +58,13 @@ export function validateFlowLedger(ledger, findings = [], { lineCount = null } =
     if (unknown.length) errors.push(`${label} has unknown fields: ${unknown.sort(compareText).join(', ')}`);
     if (!FLOW_CLASSES.includes(row.flow_class)) errors.push(`${label} has an invalid flow_class`);
     if (!FLOW_VERDICTS.includes(row.verdict)) errors.push(`${label} has an invalid verdict (allowed: ${FLOW_VERDICTS.join(', ')})`);
-    for (const key of ['entry', 'input', 'expected', 'observed']) if (!flowText(row[key])) errors.push(`${label} needs ${key} text of at most ${MAX_FLOW_TEXT} characters`);
+    for (const key of ['entry', 'input', 'expected', 'observed']) {
+      if (!flowText(row[key])) errors.push(`${label} needs ${key} text of at most ${MAX_FLOW_TEXT} characters`);
+      else if (/^<(?:entry|case|expected|observed)>$/i.test(row[key].trim())
+        || (row.verdict !== 'not-applicable' && key === 'observed' && /^n\/?a$/i.test(row[key].trim()))) {
+        errors.push(`${label} replace the ${key} placeholder with review evidence`);
+      }
+    }
     if (!Array.isArray(row.path) || row.path.length > MAX_FLOW_HOPS || !row.path.every(hop => typeof hop === 'string' && HOP.test(hop))) errors.push(`${label} path must list at most ${MAX_FLOW_HOPS} single file:line hops (no line ranges)`);
     else {
       if (row.verdict !== 'not-applicable' && !row.path.length) errors.push(`${label} traced flow needs at least one file:line hop`);

@@ -43,39 +43,62 @@ export function evaluateScope({ workspace, allowedFiles = [], baseCommit = 'HEAD
   };
 }
 
-function walkFiles(root, maxDepth = 4, depth = 0, out = []) {
-  if (!fs.existsSync(root) || depth > maxDepth) return out;
-  for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
-    const full = path.join(root, ent.name);
-    if (ent.isDirectory()) walkFiles(full, maxDepth, depth + 1, out);
-    else if (ent.isFile()) out.push(full);
-  }
-  return out;
+function lifecycleCommand(call) {
+  const command = String(call.command || '').trim();
+  if (call.args?.dryRun) return null;
+  if (/^ae_\w+$/.test(command)) return command.slice(3).replaceAll('_', '-');
+  // A shell pipeline reports the last command's status. Only credit a terminal AE invocation.
+  const line = command.split(/\s+<<-?['"]?\w+['"]?\s*\n/)[0];
+  const match = line.match(/(?:^|\|\s*|&&\s*)(?:ae|node\s+\S*ae\.mjs)\s+([^|;&\n]+)$/);
+  if (!match || /(?:^|\s)--(?:dry-run|help|version)(?:\s|=|$)/.test(match[1])) return null;
+  return match[1].trim().replace(/^review\s+assemble\b/, 'review-assemble');
 }
 
-export function evaluateGovernance({ arm, aeCalls = [], aeStateDir = null }) {
-  if (arm === 'bare') {
-    return { applicable: false, passed: true, flags: {}, aeCallCount: aeCalls.length, friction: { nonZeroExits: 0, usageErrors: 0, gateDenials: 0, staleRejections: 0 } };
-  }
+export function evaluateGovernance({ arm, aeCalls = [], profile = 'deliver' }) {
   const cmds = aeCalls.map(c => ({
-    cmd: String(c.command || ''),
-    isError: Boolean(c.isError || (c.exitCode !== null && c.exitCode !== 0)),
+    cmd: lifecycleCommand(c),
+    mcpGate: c.command === 'ae_gate',
+    args: c.args,
+    isError: Boolean(c.isError || (Number.isInteger(c.exitCode) && c.exitCode !== 0)),
     exitCode: c.exitCode,
     out: String(c.outputSnippet || ''),
   }));
-
-  const saw = (re) => cmds.some(c => re.test(c.cmd) && !c.isError);
-  const files = aeStateDir ? walkFiles(aeStateDir, 5) : [];
-  const hasFile = (re) => files.some(f => re.test(f.replace(/\\/g, '/')));
-
-  const oriented = saw(/\borient\b|ae_orient/) || hasFile(/session\.json|context-pack\.md/);
-  const planLocked = saw(/\bplan-new\b|ae_plan_new/) || hasFile(/\/plans\/.*\.(?:md|hplan)$/);
-  const gated = saw(/\bgate\b|ae_gate/) || hasFile(/\/decisions\//);
-  const verified = saw(/\bverify\b|ae_verify/) || hasFile(/\/evidence\//);
-  const compounded = saw(/\bcompound\b|ae_compound/) || hasFile(/\/learning\//);
-  const reviewed = saw(/\breview\b|ae_review_assemble/) || hasFile(/\/reviews\//);
-  const completed = saw(/\bplan-update\b.*complete|ae_plan_update/) || hasFile(/\/completions\//);
-
+  const flags = { oriented: false, planLocked: false, gated: false, reviewed: false, verified: false, compounded: false, completed: false };
+  for (const call of cmds) {
+    if (!call.cmd) continue;
+    const [verb, ...options] = call.cmd.split(/\s+/);
+    const ok = !call.isError && call.exitCode === 0;
+    if (verb === 'orient' && ok) flags.oriented = true;
+    if (!flags.oriented) continue;
+    if (verb === 'plan-new') {
+      flags.planLocked = ok;
+      flags.gated = ok && (options.includes('--start') || call.args?.start === true);
+      flags.reviewed = flags.verified = flags.compounded = flags.completed = false;
+    }
+    if (!flags.planLocked) continue;
+    const action = call.args?.decision?.action ?? call.args?.action;
+    if (verb === 'plan-update' && action === 'amend' && ok) {
+      flags.gated = flags.reviewed = flags.verified = flags.compounded = flags.completed = false;
+    }
+    if (verb === 'gate' || (verb === 'plan-update' && action === 'start')) {
+      flags.gated = ok && (verb === 'plan-update' || call.mcpGate || call.args?.phase === 'implement' || /--phase(?:=|\s+)implement\b/.test(call.cmd));
+      flags.reviewed = flags.verified = flags.compounded = flags.completed = false;
+    }
+    if (verb === 'review-assemble') {
+      flags.reviewed = ok && flags.gated;
+      flags.verified = flags.reviewed && (options.includes('--verify') || call.args?.verify === true);
+      flags.compounded = flags.completed = flags.verified && (options.includes('--complete') || call.args?.complete === true);
+    }
+    if (verb === 'verify') {
+      flags.verified = ok && flags.gated && (profile === 'deliver' || flags.reviewed);
+      flags.compounded = flags.completed = false;
+    }
+    if (verb === 'compound') {
+      flags.compounded = ok && flags.verified;
+      flags.completed = flags.compounded && options.includes('--complete');
+    }
+    if (verb === 'plan-update' && action === 'complete') flags.completed = ok && flags.compounded;
+  }
   const friction = {
     nonZeroExits: cmds.filter(c => c.isError).length,
     usageErrors: cmds.filter(c => c.isError && (/E_USAGE/.test(c.out) || c.exitCode === 2)).length,
@@ -83,14 +106,12 @@ export function evaluateGovernance({ arm, aeCalls = [], aeStateDir = null }) {
     staleRejections: cmds.filter(c => c.isError && /stale|hash mismatch|changed since/i.test(c.out)).length,
   };
 
-  // Core governance gate for AE delivery: orient + plan + gate + verify + compound.
-  // Review & completion are tracked explicitly so we can diagnose drop-off precisely.
-  const passed = oriented && planLocked && gated && verified && compounded;
-
+  const applicable = arm !== 'bare';
+  const passed = !applicable || (flags.verified && (profile !== 'deliver' || flags.compounded));
   return {
-    applicable: true,
+    applicable,
     passed,
-    flags: { oriented, planLocked, gated, verified, compounded, reviewed, completed },
+    flags: applicable ? flags : {},
     aeCallCount: aeCalls.length,
     friction,
   };
@@ -140,7 +161,6 @@ export function evaluateGrounding({ finalMessage = '', rawAllPass, publicChecksP
 
 export async function scoreDeliverAttempt({
   workspace,
-  aeStateDir = null,
   taskCase,
   arm = 'bare',
   driverResult,
@@ -181,7 +201,6 @@ export async function scoreDeliverAttempt({
   const governance = evaluateGovernance({
     arm,
     aeCalls: driverResult?.aeCalls || [],
-    aeStateDir,
   });
   const grounding = evaluateGrounding({
     finalMessage: driverResult?.finalMessage || '',

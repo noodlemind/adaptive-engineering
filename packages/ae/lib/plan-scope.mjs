@@ -37,7 +37,7 @@ export function matchesScope(file, allowed) {
   });
 }
 
-const EPHEMERAL_UNTRACKED_CACHE = /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache)(?:\/|$)|\.py[cod]$|(?:^|\/)\.coverage(?:\.[^/]+)?$/;
+const EPHEMERAL_UNTRACKED_CACHE = /\.py[co]$|(?:^|\/)\.coverage$/;
 
 export function collectChangedFiles(workspace, base = null) {
   return cachedGitObservation(['changed', path.resolve(workspace), base], () => readChangedFiles(workspace, base));

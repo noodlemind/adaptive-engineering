@@ -11,7 +11,7 @@ Lives outside `packages/ae/` so `@clype/ae` stays deterministic and zero-LLM-dep
   - `ae-both` (`ae init-repo --attach both` → `AGENTS.md` + `.mcp.json` + external staged plugin)
 - **Dual Scoring (Harvey LAB-AA v1.1 inspired)**:
   - `denseCriterionRate` — fraction of private checks passed (smooth optimization signal).
-  - `gatedAllPassRate` — 100% private + public + scope clean + zero material grounding/hallucination flags + AE governance proof.
+  - `gatedAllPassRate` — 100% private + public + scope clean + zero material grounding/hallucination flags + successful AE lifecycle calls in the recorded transcript.
 - **2D Transfer Gate**: Changes promoted on `pi` + primary model must also transfer to a second model family and a second harness (`opencode`).
 - **Meta-Harness Outer Loop**: Stores uncompressed `transcript.jsonl`, `ae-calls.json`, `git.diff`, and `score.json` per trial; always recomputes incumbent and challenger scores from raw metrics under current weights.
 
@@ -87,6 +87,11 @@ node eval-lab/deliver/run.mjs \
 ```
 
 ### 6. Meta-Harness Optimization Loop
+
+The external benchmark scorers require successful orientation, plan creation, the implement gate, review assembly and verification in order. A successful combined command can satisfy multiple steps. Deliver requires orientation, planning, gating, verification and compounding. The scorer measures recorded command outcomes. It cannot authenticate independent reviewer work. Missing results, dry-run commands and failed calls do not earn credit.
+
+`evaluate` inherits the settings saved by `init`. A different target arm, model, driver, split, repeat count or runtime configuration requires a new study. Start a fresh baseline for older studies without saved settings and trial IDs. Keep failed setup and provider trials visible in the run output and rerun them before comparing. The loop rejects incomplete or mismatched target trials and blocks promotion when grounding, governance, raw or gated completion, or regression-test pass rates drop. Use matched live runs for performance claims. Mock runs only exercise the evaluation code.
+
 ```bash
 node eval-lab/meta-harness/loop.mjs init --study eval-lab/runs/opt-study --driver pi --provider github-copilot --model <model>
 node eval-lab/meta-harness/query.mjs failures --study eval-lab/runs/opt-study --iter iter-000-baseline

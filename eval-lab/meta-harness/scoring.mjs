@@ -31,15 +31,15 @@ export function evaluatePromotion({
   const challengerScore = computeBlendedScore(challengerRawMetrics, weights);
   const delta = Number((challengerScore - incumbentScore).toFixed(6));
 
-  const groundingRegressed =
-    Number(challengerRawMetrics?.groundingPassRate ?? 1) <
-    Number(incumbentRawMetrics?.groundingPassRate ?? 1) - 1e-9;
-
-  const promoted = !groundingRegressed && delta >= minDelta;
-  let reason = promoted
-    ? `Challenger cleared minDelta (${delta.toFixed(4)} >= ${minDelta})`
-    : groundingRegressed
-      ? `Rejected: groundingPassRate regressed (${challengerRawMetrics?.groundingPassRate} < ${incumbentRawMetrics?.groundingPassRate})`
+  const regressions = ['groundingPassRate', 'governancePassRate', 'rawAllPassRate', 'gatedAllPassRate', 'passToPassRate']
+    .filter(key => Number.isFinite(incumbentRawMetrics?.[key]) &&
+      (!Number.isFinite(challengerRawMetrics?.[key]) || challengerRawMetrics[key] < incumbentRawMetrics[key] - 1e-9));
+  const groundingRegressed = regressions.includes('groundingPassRate');
+  const promoted = !regressions.length && delta >= minDelta;
+  const reason = regressions.length
+    ? `Rejected: missing or regressed ${regressions.join(', ')}`
+    : promoted
+      ? `Challenger cleared minDelta (${delta.toFixed(4)} >= ${minDelta})`
       : `Rejected: delta ${delta.toFixed(4)} < minDelta ${minDelta}`;
 
   return {

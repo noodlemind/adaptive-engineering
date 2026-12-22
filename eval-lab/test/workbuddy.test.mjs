@@ -8,6 +8,29 @@ import {
   scoreWorkbuddyResult,
 } from '../benchmarks/workbuddy/run.mjs';
 
+test('governance needs an implement gate and assembled review even if verify succeeds', () => {
+  for (const steps of [
+    ['ae orient', 'ae plan-new', 'ae verify'],
+    ['ae orient', 'ae plan-new --start', 'ae review prepare', 'ae verify'],
+  ]) {
+    const result = scoreWorkbuddyResult({
+      reward: 1, armDef: { attach: 'both' }, aeCalls: steps.map(command => ({ command, exitCode: 0 })),
+    });
+    assert.equal(result.governance.passed, false);
+  }
+});
+
+
+test('a passing verifier cannot turn failed AE calls into governance credit', () => {
+  const result = scoreWorkbuddyResult({
+    testsPassed: 8, testsTotal: 8, armDef: { attach: 'both' },
+    aeCalls: ['ae orient', 'ae plan-new', 'ae verify'].map(command => ({ command, exitCode: 1 })),
+  });
+  assert.equal(result.rawAllPass, true);
+  assert.equal(result.governance.passed, false);
+  assert.equal(result.gatedAllPass, false);
+  assert.equal(result.governance.friction.nonZeroExits, 3);
+});
 test('parseVerifierToml extracts family, cwd, and multiline command', () => {
   const toml = [
     'schema_version = "workbuddy.code_lite.verifier.v1"',
@@ -57,7 +80,8 @@ test('scoreWorkbuddyResult scores reward and AE governance', () => {
     finalMessage: 'All checks passed.',
     aeCalls: [
       { command: 'ae orient --read --context-version 2 --deliver --compact', exitCode: 0 },
-      { command: 'ae plan-new --file -', exitCode: 0 },
+      { command: 'ae plan-new --file - --start', exitCode: 0 },
+      { command: 'ae review assemble --compact', exitCode: 0 },
       { command: 'ae verify --compact', exitCode: 0 },
     ],
     armDef: { id: 'ae-both', attach: 'both' },

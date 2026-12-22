@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { collectChangedFiles } from '../lib/plan-scope.mjs';
 import { FLOW_CLASSES } from '../lib/review-synthesis.mjs';
 import { writeChecks } from './helpers/cli-fixtures.mjs';
 
@@ -65,6 +66,20 @@ function fixture(t) {
   return { root, workspace, home, copilotHome, git, runAe, firstCheck };
 }
 
+function reviewed(template) {
+  const input = structuredClone(template);
+  for (const result of input.results) {
+    result.status = 'completed';
+    for (const row of result.flow_ledger || []) {
+      row.entry = 'add';
+      if (row.flow_class === 'positive') Object.assign(row, {
+        input: '1 and 2', expected: '3', observed: 'returns 3 on the numeric path',
+      });
+    }
+  }
+  return input;
+}
+
 test('orient --compact returns substantially smaller payload with core actionable fields', t => {
   const f = fixture(t);
   const full = f.runAe(['orient', '--read', '--context-version', '2', '--deliver', '--query', 'update add', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
@@ -100,7 +115,7 @@ test('review prepare --compact emits valid assembleTemplate with 8 flow classes 
 
   const flowEntry = prep.assembleTemplate.results.find(r => r.reviewer === 'spec-flow-analyzer');
   assert.ok(flowEntry, 'expected spec-flow-analyzer in assembleTemplate');
-  assert.equal(flowEntry.status, 'completed');
+  assert.ok(prep.assembleTemplate.results.every(r => r.status === 'pending'));
   assert.deepEqual(flowEntry.flow_ledger.map(r => r.flow_class), [...FLOW_CLASSES]);
   const posRow = flowEntry.flow_ledger.find(r => r.flow_class === 'positive');
   assert.equal(posRow.verdict, 'gap');
@@ -144,8 +159,14 @@ test('review prepare --compact emits valid assembleTemplate with 8 flow classes 
   assert.ok(Array.isArray(badData.missingRequirements) && badData.missingRequirements.length > 0);
   assert.ok(typeof badData.nextAction === 'string' && badData.nextAction.includes('spec-flow-analyzer'));
 
-  // Submitting the emitted template directly passes with exit 0.
-  const okRes = f.runAe(['review', 'assemble', '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  const unfinished = reviewed(prep.assembleTemplate);
+  unfinished.results.find(r => r.flow_ledger).flow_ledger[0].observed = '<observed>';
+  for (const input of [prep.assembleTemplate, unfinished]) {
+    const res = f.runAe(['review', 'assemble', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(input));
+    assert.equal(res.status, 1, res.stdout);
+    assert.equal(JSON.parse(res.stdout).status, 'blocked');
+  }
+  const okRes = f.runAe(['review', 'assemble', '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(reviewed(prep.assembleTemplate)));
   assert.equal(okRes.status, 0, `${okRes.stderr}\n${okRes.stdout}`);
   const okData = JSON.parse(okRes.stdout);
   assert.equal(okData.status, 'ok');
@@ -282,7 +303,7 @@ test('evo1: orient checkReadiness.checks, plan-new --start, review impactFiles/p
   assert.ok(prep.probeHints.some(h => h.includes('src/caller.js')), `expected caller hint in ${JSON.stringify(prep.probeHints)}`);
 
   // Complete review assemble + verify so compound --complete can satisfy completion gates.
-  const revRes = f.runAe(['review', 'assemble', '--plan', planPath, '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  const revRes = f.runAe(['review', 'assemble', '--plan', planPath, '--packet', prep.id, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(reviewed(prep.assembleTemplate)));
   assert.equal(revRes.status, 0, `${revRes.stderr}\n${revRes.stdout}`);
   const verRes = f.runAe(['verify', '--plan', planPath, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
   assert.equal(verRes.status, 0, `${verRes.stderr}\n${verRes.stdout}`);
@@ -356,6 +377,13 @@ test('evo2: checks configureTemplate, configure error example, top-level scope h
   assert.match(String(verData.nextAction || ''), /review prepare/);
 });
 
+test('scope retains extension modules and coverage configuration alongside disposable caches', t => {
+  const { workspace } = fixture(t);
+  fs.mkdirSync(path.join(workspace, '__pycache__'));
+  for (const file of ['extension.pyd', '.coverage.yml', '.coverage', 'math.pyc', '__pycache__/module.py']) fs.writeFileSync(path.join(workspace, file), 'new');
+  assert.deepEqual(collectChangedFiles(workspace, 'HEAD').files, ['.coverage.yml', '__pycache__/module.py', 'extension.pyd']);
+});
+
 test('evo3: untracked pycache ignored in scope, review assemble infers packet id, gate --compact, and status --trust hint', t => {
   const f = fixture(t);
 
@@ -395,11 +423,11 @@ test('evo3: untracked pycache ignored in scope, review assemble infers packet id
   assert.ok(prep.probeHints.some(h => /off-by-one|even\/odd/i.test(h)), `expected window/offset probeHint in ${JSON.stringify(prep.probeHints)}`);
 
   // 4) review assemble works WITHOUT --packet when input.packet is present, and rejects mismatch.
-  const mismatch = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'a'.repeat(64), '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  const mismatch = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'a'.repeat(64), '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(reviewed(prep.assembleTemplate)));
   assert.equal(mismatch.status, 2);
   assert.match(`${mismatch.stderr}\n${mismatch.stdout}`, /--packet must match input\.packet/);
 
-  const inferRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  const inferRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(reviewed(prep.assembleTemplate)));
   assert.equal(inferRes.status, 0, `${inferRes.stderr}\n${inferRes.stdout}`);
   assert.equal(JSON.parse(inferRes.stdout).status, 'ok');
 
@@ -435,7 +463,7 @@ test('evo4: plan-new --start --compact, --packet latest/prefix, review assemble 
   const badPrepRes = f.runAe(['review', 'prepare', '--plan', planData.path, '--base', 'HEAD', '--compact', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json']);
   assert.equal(badPrepRes.status, 0, badPrepRes.stderr);
   const badPrep = JSON.parse(badPrepRes.stdout);
-  const badAssemRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'latest', '--base', 'HEAD', '--verify', '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({ ...badPrep.assembleTemplate, packet: undefined }));
+  const badAssemRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'latest', '--base', 'HEAD', '--verify', '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({ ...reviewed(badPrep.assembleTemplate), packet: undefined }));
   assert.equal(badAssemRes.status, 1, `expected exit 1 on out-of-scope verify: ${badAssemRes.stdout}`);
   const badAssemData = JSON.parse(badAssemRes.stdout);
   assert.equal(badAssemData.status, 'ok');
@@ -450,11 +478,11 @@ test('evo4: plan-new --start --compact, --packet latest/prefix, review assemble 
   const prefix = prep.id.slice(0, 12);
 
   // Prefix packet ID works too.
-  const prefixRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', prefix, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({ ...prep.assembleTemplate, packet: undefined }));
+  const prefixRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', prefix, '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify({ ...reviewed(prep.assembleTemplate), packet: undefined }));
   assert.equal(prefixRes.status, 0, `${prefixRes.stderr}\n${prefixRes.stdout}`);
 
   // Batched --packet latest --verify --compact passes and persists evidence for compound --complete.
-  const assemVerRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'latest', '--base', 'HEAD', '--verify', '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(prep.assembleTemplate));
+  const assemVerRes = f.runAe(['review', 'assemble', '--plan', planData.path, '--packet', 'latest', '--base', 'HEAD', '--verify', '--compact', '--file', '-', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], JSON.stringify(reviewed(prep.assembleTemplate)));
   assert.equal(assemVerRes.status, 0, `${assemVerRes.stderr}\n${assemVerRes.stdout}`);
   const assemVer = JSON.parse(assemVerRes.stdout);
   assert.equal(assemVer.verify?.outcome, 'passed');

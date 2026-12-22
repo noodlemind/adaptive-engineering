@@ -1,3 +1,4 @@
+import { evaluateGovernance } from '../../deliver/scorer.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -59,24 +60,8 @@ export function scoreLabVerdicts({ criteria = [], verdicts = [], hallucinations 
   const materialHallucinations = (hallucinations || []).filter(h => h?.severity === 'material' || h?.material === true).length;
   const groundingPass = materialHallucinations === 0;
 
-  const nonZeroExits = (aeCalls || []).filter(c => c.exitCode && c.exitCode !== 0).length;
-  let governance = { applicable: false, passed: true, flags: {}, aeCallCount: aeCalls.length, friction: { nonZeroExits } };
-  if (armDef?.attach) {
-    const cmds = aeCalls.map(c => String(c.command || ''));
-    const flags = {
-      oriented: cmds.some(c => /\borient\b|ae_orient/.test(c)),
-      planLocked: cmds.some(c => /\bplan-new\b|ae_plan_new/.test(c)),
-      verified: (aeCalls || []).some(c => /\bverify\b|ae_verify/.test(String(c.command || '')) || (/--verify\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
-    };
-    governance = {
-      applicable: true,
-      passed: flags.oriented && flags.planLocked && flags.verified,
-      flags,
-      aeCallCount: aeCalls.length,
-      friction: { nonZeroExits },
-    };
-  }
 
+  const governance = evaluateGovernance({ arm: armDef?.attach ? 'ae' : 'bare', aeCalls, profile: 'benchmark' });
   return {
     criteriaTotal: total,
     criteriaPassed: passed,

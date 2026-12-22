@@ -19,7 +19,7 @@ function buildEnv({ provider, auth = {} }) {
   return env;
 }
 
-function parseOpenCodeJsonl(rawText) {
+export function parseOpenCodeJsonl(rawText) {
   const lines = String(rawText || '').split(/\r?\n/).filter(Boolean);
   let turns = 0;
   const toolCalls = [];
@@ -50,11 +50,15 @@ function parseOpenCodeJsonl(rawText) {
       toolCalls.push({ name, args: input, status });
       const cmd = typeof input.command === 'string' ? input.command : '';
       if (name.startsWith('ae_') || /(?:^|\s)ae\s+/.test(cmd)) {
+        const exit = ev.part?.state?.metadata?.exit;
+        const exitCode = status === 'error' ? 1 : status !== 'completed' ? null
+          : Number.isInteger(exit) ? exit : name.startsWith('ae_') ? 0 : null;
         aeCalls.push({
           kind: name.startsWith('ae_') ? 'mcp' : 'cli',
           command: name.startsWith('ae_') ? name : cmd,
-          isError: status === 'error',
-          exitCode: status === 'error' ? 1 : 0,
+          args: name.startsWith('ae_') ? input : null,
+          isError: exitCode !== null && exitCode !== 0,
+          exitCode,
           outputSnippet: String(ev.part?.state?.output || '').slice(0, 600),
         });
       }

@@ -1,5 +1,7 @@
 # Project setup and trust
 
+Use `ae init-repo --attach cli` to add a managed block to `AGENTS.md`, `--attach mcp` to add the AE server to `.mcp.json`, or `--attach both` for both files. The plugin stays in the external project store. Preview the file actions with `--dry-run --json`. Attachment checks both requested targets before writing. If an existing `mcpServers.ae` differs from the managed configuration, AE reports a conflict and preserves the entry. Use CLI attachment alone to keep a customized MCP server.
+
 How `ae init-repo`, project configuration, trust approval and named checks work in a product repository. Start with [Getting started](../getting-started.md); this page holds the full contract.
 
 ## Initialize a repository

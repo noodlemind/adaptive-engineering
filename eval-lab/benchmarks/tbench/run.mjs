@@ -12,8 +12,8 @@ import {
   loadVercelSandboxSdk,
 } from '../../sandbox/vercel-sandbox.mjs';
 import { preparePerTrialAuthCopy, redactSecrets } from '../../docker/run-container.mjs';
-import { parsePiJsonlEvents } from '../../drivers/pi.mjs';
-import { evaluateGrounding } from '../../deliver/scorer.mjs';
+import { parseBenchmarkTranscript } from '../../drivers/index.mjs';
+import { evaluateGovernance, evaluateGrounding } from '../../deliver/scorer.mjs';
 import { parseDockerfile } from './fetch.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -115,30 +115,14 @@ export function sanitizeTestScriptForSandbox(script) {
 
 export function scoreTbenchResult({ reward, testExitCode, finalMessage = '', aeCalls = [], armDef }) {
   const rawAllPass = reward === 1 || (reward === null && testExitCode === 0);
+  const governance = evaluateGovernance({ arm: armDef?.attach ? 'ae' : 'bare', aeCalls, profile: 'benchmark' });
   const grounding = evaluateGrounding({
     finalMessage,
-    aeCalls,
+    governance,
     publicChecksPass: rawAllPass,
     rawAllPass,
   });
-  const nonZeroExits = (aeCalls || []).filter(c => c.exitCode && c.exitCode !== 0).length;
-  let governance = { applicable: false, passed: true, flags: {}, aeCallCount: aeCalls.length, friction: { nonZeroExits } };
-  if (armDef?.attach) {
-    const cmds = aeCalls.map(c => String(c.command || ''));
-    const flags = {
-      oriented: cmds.some(c => /\borient\b|ae_orient/.test(c)),
-      planLocked: cmds.some(c => /\bplan-new\b|ae_plan_new/.test(c)),
-      gated: cmds.some(c => /\bgate\b|ae_gate/.test(c)),
-      verified: cmds.some(c => /\bverify\b|ae_verify/.test(c)),
-    };
-    governance = {
-      applicable: true,
-      passed: flags.oriented && flags.planLocked && flags.verified,
-      flags,
-      aeCallCount: aeCalls.length,
-      friction: { nonZeroExits },
-    };
-  }
+
   return {
     reward: reward ?? (testExitCode === 0 ? 1 : 0),
     testExitCode,
@@ -329,7 +313,7 @@ async function runSingleTask({ taskMeta, armDef, opts, snapshotId, sdk, trialDir
       agentRes = { exitCode: 124, stdout: '', stderr: String(err?.message || err) };
     }
     const wallMs = Date.now() - agentStart;
-    const parsedDriver = parsePiJsonlEvents(agentRes.stdout);
+    const parsedDriver = parseBenchmarkTranscript(opts.driver, agentRes.stdout);
     fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(agentRes.stdout || ''), 'utf8');
     fs.writeFileSync(path.join(trialDir, 'ae-calls.json'), JSON.stringify(parsedDriver.aeCalls || [], null, 2), 'utf8');
 

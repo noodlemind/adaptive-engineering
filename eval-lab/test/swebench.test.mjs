@@ -4,6 +4,28 @@ import { buildBalancedSplits, normalizeInstanceRow } from '../benchmarks/swebenc
 import { extractAllPatchFiles, parseDjangoOutput, parsePytestOutput } from '../benchmarks/swebench/repo-env.mjs';
 import { scoreSweBenchResult } from '../benchmarks/swebench/run.mjs';
 
+test('governance requires confirmed results in lifecycle order', () => {
+  const pass = command => ({ command, exitCode: 0 });
+  const orient = pass('ae orient');
+  const start = pass('ae plan-new --start');
+  const finish = pass('ae review assemble --verify --complete');
+  const score = aeCalls => scoreSweBenchResult({
+    failToPass: ['case'], passToPass: [], f2pResults: { case: 'pass' }, p2pResults: {},
+    aeCalls, armDef: { attach: 'both' },
+  });
+  for (const calls of [
+    [orient, start, { ...finish, exitCode: 1 }],
+    [orient, start, { ...finish, exitCode: null }],
+    [orient, start, { ...finish, isError: true }],
+    [orient, finish, start],
+    [orient, start, pass('ae review assemble --verify --dry-run')],
+    [orient, start, pass('ae review assemble --verify || true')],
+    [orient, start, pass('ae orient --query "review assemble --verify"')],
+    [orient, start, finish, pass('ae plan-new --start')],
+  ]) assert.equal(score(calls).gatedAllPass, false, JSON.stringify(calls));
+  assert.equal(score([orient, start, { ...finish, exitCode: 1 }, finish]).gatedAllPass, true);
+});
+
 test('buildBalancedSplits creates deterministic disjoint dev and held-out splits', () => {
   const mk = (repo, i) => normalizeInstanceRow({
     instance_id: `${repo.split('/')[1]}-${String(i).padStart(3, '0')}`,

@@ -99,7 +99,7 @@ export function parsePiJsonlEvents(rawText) {
       }
     } else if (event.type === 'tool_execution_end' || event.type === 'tool_result') {
       const id = event.toolCallId || event.id || null;
-      const isError = Boolean(event.isError);
+      const isError = Boolean(event.isError || event.result?.isError);
       const outputText = typeof event.result === 'string'
         ? event.result
         : JSON.stringify(event.result?.content ?? event.result ?? '');

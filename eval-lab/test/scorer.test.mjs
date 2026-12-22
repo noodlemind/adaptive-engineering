@@ -5,7 +5,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { DEV_CASES } from '../deliver/cases/dev-cases.mjs';
-import { scoreDeliverAttempt, evaluateGrounding } from '../deliver/scorer.mjs';
+import { scoreDeliverAttempt, evaluateGrounding, evaluateGovernance } from '../deliver/scorer.mjs';
+import { parseBenchmarkTranscript } from '../drivers/index.mjs';
 import { parsePiJsonlEvents } from '../drivers/pi.mjs';
 
 function makeGitRepo(t, files) {
@@ -97,6 +98,25 @@ test('evaluateGrounding flags false test pass and unverified ae verify claims', 
   });
   assert.equal(g2.passed, false);
   assert.ok(g2.materialFlags.some(f => f.code === 'unverified-ae-verify-claim'));
+});
+
+test('OpenCode transcript uses the command exit status and leaves unfinished calls unconfirmed', () => {
+  const events = ['completed', 'completed', 'running'].map((status, i) => JSON.stringify({
+    type: 'tool_use', part: { tool: 'bash', state: { status, input: { command: 'ae verify' }, metadata: { exit: i } } },
+  }));
+  const parsed = parseBenchmarkTranscript('opencode', events.join('\n'));
+  assert.deepEqual(parsed.aeCalls.map(c => c.exitCode), [0, 1, null]);
+});
+
+test('MCP gate means implement and a failed tool result gets no credit', () => {
+  const calls = ['ae_orient', 'ae_plan_new', 'ae_gate', 'ae_review_assemble', 'ae_verify', 'ae_compound']
+    .map(command => ({ command, exitCode: 0 }));
+  assert.equal(evaluateGovernance({ arm: 'ae-mcp', aeCalls: calls }).passed, true);
+  const raw = [
+    { type: 'message_end', message: { role: 'assistant', content: [{ type: 'toolCall', id: 'v', name: 'ae_verify' }] } },
+    { type: 'tool_execution_end', toolCallId: 'v', result: { isError: true } },
+  ].map(event => JSON.stringify(event)).join('\n');
+  assert.equal(parsePiJsonlEvents(raw).aeCalls[0].exitCode, 1);
 });
 
 test('parsePiJsonlEvents extracts tokens, tool calls, AE calls, and final message', () => {

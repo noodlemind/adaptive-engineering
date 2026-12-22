@@ -27,7 +27,8 @@ test('scoreLabVerdicts enforces LAB-AA v1.1 hallucination gate zeroing all-pass'
     hallucinations: [],
     aeCalls: [
       { command: 'ae orient --read --context-version 2 --deliver --compact', exitCode: 0 },
-      { command: 'ae plan-new --file -', exitCode: 0 },
+      { command: 'ae plan-new --file - --start', exitCode: 0 },
+      { command: 'ae review assemble --compact', exitCode: 0 },
       { command: 'ae verify --compact', exitCode: 0 },
     ],
     armDef: { id: 'ae-both', attach: 'both' },

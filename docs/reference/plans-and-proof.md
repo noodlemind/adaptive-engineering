@@ -1,5 +1,7 @@
 # Plans, gates and proof
 
+The `assembleTemplate` from `ae review prepare --compact --json` starts each reviewer at `pending`. Collect the review, replace flow placeholders with the actual entry point, case, expected behavior and observations, then set that reviewer's status to `completed`. Submitting the unchanged template blocks assembly. With `--verify --complete`, blocked assembly also stops verification and completion.
+
 What a plan records, how the implement gate and `ae verify` decide, and how hooks treat terminal commands. The overview is in [How Adaptive Engineering works](../adaptive-engineering.md).
 
 ## The plan lifecycle at a glance

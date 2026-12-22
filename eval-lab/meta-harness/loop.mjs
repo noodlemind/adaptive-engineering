@@ -18,7 +18,7 @@ const repoRoot = path.resolve(__dirname, '../..');
 
 const SUPPORTED_SUITES = new Set(['deliver', 'swebench', 'tbench', 'harvey-lab', 'workbuddy']);
 
-function parseArgs(argv) {
+function parseArgs(argv, baseline = {}) {
   const command = argv[0];
   const opts = {
     command,
@@ -40,6 +40,7 @@ function parseArgs(argv) {
     dryRun: false,
     skipSmoke: false,
     minDelta: 0.01,
+    ...baseline,
   };
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
@@ -155,18 +156,42 @@ function validatePendingEval(pending) {
   }
 }
 
+const comparisonKeys = [
+  'suite', 'arm', 'arms', 'split', 'limit', 'repeats', 'driver', 'provider', 'model',
+  'isolation', 'snapshotId', 'buildSnapshot', 'concurrency', 'dryRun',
+];
+
+function comparisonSettings(opts) {
+  if (!opts.arms.split(',').includes(opts.arm)) throw new Error(`Missing target arm: ${opts.arm}`);
+  return Object.fromEntries(comparisonKeys.map(key => [key, opts[key]]));
+}
+
+function targetResults(results, arm) {
+  if (!Object.hasOwn(results.summary, arm)) throw new Error(`Missing target arm: ${arm}`);
+  const rawMetrics = results.summary[arm];
+  const rows = results.rows.filter(row => row.arm === arm);
+  const trialIds = rows.map(row => row.trialId).sort();
+  if (!rows.length || new Set(trialIds).size !== rows.length || rows.some(row =>
+    !row.trialId || !row.score || !['ok', 'timeout', 'dry-run'].includes(row.status ?? row.driverStatus)
+  ) || (rawMetrics.validTrials !== undefined && rawMetrics.validTrials !== rows.length)) {
+    throw new Error(`Incomplete or duplicate trials for ${arm}. Rerun before comparing.`);
+  }
+  return { rawMetrics, trialIds };
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const itersDir = path.join(opts.study, 'iterations');
   const frontierPath = path.join(opts.study, 'frontier.json');
 
   if (opts.command === 'init') {
+    const settings = comparisonSettings(opts);
     fs.mkdirSync(itersDir, { recursive: true });
     const iterId = 'iter-000-baseline';
     const iterDir = path.join(itersDir, iterId);
     const evalOut = path.join(iterDir, 'eval');
     const results = await dispatchEvalSuite(opts, evalOut);
-    const rawMetrics = results.summary[opts.arm] || results.summary[Object.keys(results.summary)[0]];
+    const { rawMetrics, trialIds } = targetResults(results, opts.arm);
     const score = computeBlendedScore(rawMetrics, DEFAULT_WEIGHTS);
     fs.writeFileSync(path.join(iterDir, 'candidate.diff'), readGitDiff(), 'utf8');
     fs.writeFileSync(path.join(iterDir, 'meta.json'), JSON.stringify({
@@ -183,6 +208,8 @@ async function main() {
     const history = [{ id: iterId, name: 'baseline', promoted: true, score, rawMetrics, hypothesis: 'Initial baseline' }];
     const frontier = {
       schema: 'meta-harness-frontier-v1',
+      settings,
+      trialIds,
       suite: opts.suite,
       targetArm: opts.arm,
       weights: DEFAULT_WEIGHTS,
@@ -201,6 +228,15 @@ async function main() {
   if (opts.command === 'evaluate') {
     if (!opts.pending) throw new Error('--pending <pending_eval.json> is required');
     const frontier = JSON.parse(fs.readFileSync(frontierPath, 'utf8'));
+    if (!frontier.settings || !Array.isArray(frontier.trialIds)) {
+      throw new Error('Missing baseline settings or trials. Initialize a new study.');
+    }
+    const baseline = Object.fromEntries(comparisonKeys.map(key => [key, frontier.settings[key]]));
+    const candidate = parseArgs(process.argv.slice(2), baseline);
+    const settings = comparisonSettings(candidate);
+    for (const key of comparisonKeys) {
+      if (settings[key] !== baseline[key]) throw new Error(`Candidate ${key} differs from the baseline`);
+    }
     const pending = JSON.parse(fs.readFileSync(opts.pending, 'utf8'));
     validatePendingEval(pending);
 
@@ -229,10 +265,12 @@ async function main() {
     fs.writeFileSync(path.join(iterDir, 'pending_eval.json'), JSON.stringify(pending, null, 2), 'utf8');
     fs.writeFileSync(path.join(iterDir, 'candidate.diff'), diffText, 'utf8');
 
-    const results = await dispatchEvalSuite({ ...opts, suite: frontier.suite || opts.suite }, path.join(iterDir, 'eval'));
+    const results = await dispatchEvalSuite(candidate, path.join(iterDir, 'eval'));
 
-    const targetArm = frontier.targetArm || opts.arm;
-    const rawMetrics = results.summary[targetArm] || results.summary[Object.keys(results.summary)[0]];
+    const { rawMetrics, trialIds } = targetResults(results, candidate.arm);
+    if (JSON.stringify(trialIds) !== JSON.stringify(frontier.trialIds)) {
+      throw new Error('Candidate trial IDs differ from the baseline. Compare matched tasks and repeats.');
+    }
     const decision = evaluatePromotion({
       incumbentRawMetrics: frontier.currentRawMetrics,
       challengerRawMetrics: rawMetrics,

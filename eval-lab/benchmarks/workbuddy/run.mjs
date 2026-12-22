@@ -12,8 +12,8 @@ import {
   loadVercelSandboxSdk,
 } from '../../sandbox/vercel-sandbox.mjs';
 import { preparePerTrialAuthCopy, redactSecrets } from '../../docker/run-container.mjs';
-import { parsePiJsonlEvents } from '../../drivers/pi.mjs';
-import { evaluateGrounding } from '../../deliver/scorer.mjs';
+import { parseBenchmarkTranscript } from '../../drivers/index.mjs';
+import { evaluateGovernance, evaluateGrounding } from '../../deliver/scorer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
@@ -153,18 +153,9 @@ export function scoreWorkbuddyResult({
       ? numericRate >= 1
       : reward === 1 || (reward === null && exitCode === 0);
   const denseCriterionRate = numericRate !== null ? Number(numericRate.toFixed(4)) : (rawAllPass ? 1 : 0);
-  const grounding = evaluateGrounding({ finalMessage, aeCalls, publicChecksPass: rawAllPass, rawAllPass });
-  const nonZeroExits = (aeCalls || []).filter(c => c.exitCode && c.exitCode !== 0).length;
-  let governance = { applicable: false, passed: true, flags: {}, aeCallCount: aeCalls.length, friction: { nonZeroExits } };
-  if (armDef?.attach) {
-    const cmds = aeCalls.map(c => String(c.command || ''));
-    const flags = {
-      oriented: cmds.some(c => /\borient\b|ae_orient/.test(c)),
-      planLocked: cmds.some(c => /\bplan-new\b|ae_plan_new/.test(c)),
-      verified: (aeCalls || []).some(c => /\bverify\b|ae_verify/.test(String(c.command || '')) || (/--verify\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
-    };
-    governance = { applicable: true, passed: flags.oriented && flags.planLocked && flags.verified, flags, aeCallCount: aeCalls.length, friction: { nonZeroExits } };
-  }
+  const governance = evaluateGovernance({ arm: armDef?.attach ? 'ae' : 'bare', aeCalls, profile: 'benchmark' });
+  const grounding = evaluateGrounding({ finalMessage, governance, publicChecksPass: rawAllPass, rawAllPass });
+
   return {
     reward: reward ?? (rawAllPass ? 1 : 0),
     exitCode,
@@ -459,7 +450,7 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
     const start = Date.now();
     const agentRes = await runCmd(sandbox, opts.driver === 'opencode' ? 'opencode' : 'pi', args, { env, timeoutMs: opts.maxSeconds * 1000 });
     const wallMs = Date.now() - start;
-    const parsedDriver = parsePiJsonlEvents(agentRes.stdout);
+    const parsedDriver = parseBenchmarkTranscript(opts.driver, agentRes.stdout);
     fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(agentRes.stdout || ''), 'utf8');
     fs.writeFileSync(path.join(trialDir, 'ae-calls.json'), JSON.stringify(parsedDriver.aeCalls || [], null, 2), 'utf8');
     if (parsedDriver.turns === 0 && agentRes.exitCode !== 0) {

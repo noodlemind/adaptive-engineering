@@ -1,5 +1,5 @@
-import { runPiDriver } from './pi.mjs';
-import { runOpenCodeDriver } from './opencode.mjs';
+import { parsePiJsonlEvents, runPiDriver } from './pi.mjs';
+import { parseOpenCodeJsonl, runOpenCodeDriver } from './opencode.mjs';
 import { runMockDriver } from './mock.mjs';
 
 const DRIVERS = Object.freeze({
@@ -9,6 +9,10 @@ const DRIVERS = Object.freeze({
 });
 
 export const SUPPORTED_DRIVERS = Object.freeze(Object.keys(DRIVERS));
+
+export function parseBenchmarkTranscript(driver, raw) {
+  return driver === 'opencode' ? parseOpenCodeJsonl(raw) : parsePiJsonlEvents(raw);
+}
 
 export function isTransientProviderError(result) {
   if (!result) return false;
