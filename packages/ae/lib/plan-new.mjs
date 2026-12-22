@@ -520,7 +520,7 @@ function compactPlanNewOutput(res) {
     status: res.workflow?.plan?.status || null,
     missing: res.missing || [],
     ...(ready ? {
-      nextAction: `After edits and running related tests, run: ae review prepare --plan ${res.path} --base HEAD --compact --json (do NOT run standalone ae verify before review assemble --verify --complete).`,
+      nextAction: `After tests, run ae review prepare --plan ${res.path} --base HEAD --compact --json. Do not run standalone ae verify before review.`,
     } : {}),
   };
 }

@@ -394,7 +394,8 @@ function compactImpactAndProbes(packet, relatedTests = [], recommendedTestCmd = 
   const uneditedRelated = relatedTests.filter(f => !changed.has(f));
   const checkTargets = [...new Set([...impactFiles, ...uneditedRelated])].slice(0, 4);
   if (recommendedTestCmd) {
-    hints.push(`Run the FULL related test file(s) (not only -k on one new test) to catch sibling regressions: ${recommendedTestCmd}`.slice(0, 200));
+    const callers = impactFiles.length ? `Check callers for contract drift in ${impactFiles.slice(0, 3).join(', ')}. ` : '';
+    hints.push(`${callers}Run the FULL related test file(s) with ${recommendedTestCmd}`.slice(0, 200));
   } else if (checkTargets.length) {
     hints.push(`Run related/dependent test(s) and check callers for contract drift: ${checkTargets.join(', ')}.`.slice(0, 160));
   }
