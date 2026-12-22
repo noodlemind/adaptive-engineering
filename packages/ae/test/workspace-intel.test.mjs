@@ -122,3 +122,18 @@ test('ae orient --compact emits workspaceIntel while non-compact orient remains 
   const fullJson = JSON.parse(full.stdout);
   assert.equal(fullJson.workspaceIntel, undefined, 'non-compact orient must remain unchanged');
 });
+
+test('collectWorkspaceIntel filters noisy benchmark/rubi trees and localizes exact identifier definitions via git grep', t => {
+  const f = makeRepo(t, {
+    'asv_bench/benchmarks/dataset_io.py': 'class ProductSet:\n    pass\n',
+    'sympy/integrals/rubi/rubi_tests/tests/test_1_2.py': 'def test_product_set():\n    assert True\n',
+    'sympy/sets/sets.py': 'class ProductSet:\n    def _eval_is_subset(self, other):\n        return None\n',
+    'sympy/sets/tests/test_sets.py': 'def test_product_set_subset():\n    assert True\n',
+    'sympy/printing/pretty/pretty_symbology.py': 'def split_super_sub(text):\n    return text, [], []\n',
+  });
+  const intel = collectWorkspaceIntel({ workspace: f.workspace, query: 'Fix ProductSet is_subset returning wrong result' });
+  assert.equal(intel.candidateFiles[0].file, 'sympy/sets/sets.py');
+  assert.ok(intel.candidateFiles.every(c => !c.file.startsWith('asv_bench/')));
+  assert.equal(intel.testFiles[0], 'sympy/sets/tests/test_sets.py');
+  assert.ok(intel.testFiles.every(tf => !tf.includes('rubi_tests')));
+});

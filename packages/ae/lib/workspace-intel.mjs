@@ -21,6 +21,17 @@ const DOC_EXT = /\.(?:docx|pdf|csv|tsv|eml|xlsx|xls)$/i;
 const DOC_DIR_PREFIX = /^(?:documents|data)\//i;
 const SPEC_FILE = /^(?:README(?:\.[^/]*)?|Makefile|pyproject\.toml|setup\.cfg|package\.json|pytest\.ini|tox\.ini|scripts\/[^/]+|docs\/[^/]+\.md)$/i;
 const EXCLUDED_META = /^(?:AGENTS\.md|\.mcp\.json|\.ae-project\/|\.harness\/)/i;
+const NOISY_PATH = /(?:^|\/)(?:asv_bench|benchmarks?|bench|rubi_tests|examples|vendor|third_party|node_modules)\//i;
+const MAX_GREP_IDENTS = 6;
+const COMMON_QUERY_WORDS = new Set([
+  'error', 'issue', 'value', 'values', 'return', 'returns', 'should', 'using',
+  'after', 'before', 'where', 'which', 'about', 'check', 'checks', 'tests',
+  'files', 'raises', 'raised', 'wrong', 'fails', 'failed', 'failing', 'unexpected',
+  'following', 'repository', 'fix', 'fixes', 'fixed', 'when', 'with', 'from',
+  'that', 'this', 'have', 'does', 'makes', 'make', 'instead', 'expected',
+  'actual', 'problem', 'statement', 'example', 'output', 'input', 'result',
+  'create', 'created', 'update', 'updated', 'remove', 'removed', 'change', 'changed',
+]);
 
 export const DOCX_HINT = 'Workspace contains .docx files: python-docx paragraph.text omits tracked changes (<w:ins>/<w:del>) and comments; inspect word/document.xml and word/comments.xml via zipfile+xml.etree.';
 
@@ -77,6 +88,48 @@ function fileStem(rel) {
 function rawIdentifiers(query) {
   const matches = String(query || '').match(/[A-Za-z_][A-Za-z0-9_]{2,}/g) || [];
   return [...new Set(matches.map(m => m.toLowerCase()))].slice(0, 24);
+}
+
+function highSignalGrepIdentifiers(query) {
+  const text = String(query || '');
+  const camel = [];
+  const snake = [];
+  const rare = [];
+  const seen = new Set();
+  for (const raw of text.match(/[A-Za-z_][A-Za-z0-9_]{3,}/g) || []) {
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    const lower = raw.toLowerCase();
+    if (COMMON_QUERY_WORDS.has(lower)) continue;
+    if (/^[A-Z][a-z]+[A-Z]\w*$/.test(raw)) camel.push(raw);
+    else if (/[a-z]_[a-z0-9_]+/.test(raw) && raw.length >= 5) snake.push(raw);
+    else if (raw.length >= 5 && !/^[A-Z_]+$/.test(raw)) rare.push(raw);
+  }
+  return [...camel, ...snake, ...rare].slice(0, MAX_GREP_IDENTS);
+}
+
+function grepIdentifierBoosts(workspace, identifiers) {
+  const boosts = new Map();
+  for (const ident of identifiers) {
+    try {
+      const res = spawnGitSync(['-C', workspace, 'grep', '-l', '-F', '--', ident], {
+        encoding: 'utf8',
+        timeout: 5_000,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+      if (res.error || res.status !== 0 || !res.stdout) continue;
+      for (const rawLine of res.stdout.split(/\r?\n/)) {
+        const rel = rawLine.trim().replace(/\\/g, '/');
+        if (!rel || NOISY_PATH.test(rel) || TEST_FILE.test(rel) || EXCLUDED_META.test(rel)) continue;
+        if (!SOURCE_EXTENSIONS.has(path.posix.extname(rel).toLowerCase())) continue;
+        const prev = boosts.get(rel) || 0;
+        if (prev < 24) boosts.set(rel, Math.min(24, prev + 8));
+      }
+    } catch {
+      // Best-effort acceleration; never fail workspace intel.
+    }
+  }
+  return boosts;
 }
 
 function scorePath(rel, queryTokens, identifiers) {
@@ -175,6 +228,7 @@ export function collectWorkspaceIntel({ workspace, query = '' } = {}) {
   for (const rel of files) {
     if (EXCLUDED_META.test(rel)) continue;
     if (SPEC_FILE.test(rel)) specFiles.push(rel);
+    if (NOISY_PATH.test(rel)) continue;
     if (TEST_FILE.test(rel)) {
       allTestFiles.push(rel);
       continue;
@@ -184,13 +238,16 @@ export function collectWorkspaceIntel({ workspace, query = '' } = {}) {
     }
   }
 
-  // Stage 1: rank source paths only (fast on large repos like sympy/django).
+  // Stage 1: rank source paths + exact high-signal identifier git grep hits (fast on large repos).
+  const grepIdents = highSignalGrepIdentifiers(query);
+  const grepBoosts = grepIdents.length ? grepIdentifierBoosts(ws, grepIdents) : new Map();
   const pathRanked = sourceFiles
-    .map(file => ({ file, score: scorePath(file, queryTokens, identifiers) }))
+    .map(file => ({ file, score: scorePath(file, queryTokens, identifiers) + (grepBoosts.get(file) || 0) }))
     .sort((a, b) => b.score - a.score || compareText(a.file, b.file));
 
   // Stage 2: lexically extract symbols on the top 15 candidates only.
   const qTokenSet = new Set(queryTokens);
+  const grepIdentLower = new Set(grepIdents.map(s => s.toLowerCase()));
   const enriched = pathRanked.slice(0, MAX_SYMBOL_READ_CANDIDATES).map(({ file, score }) => {
     let symbols = [];
     let symbolBoost = 0;
@@ -204,10 +261,11 @@ export function collectWorkspaceIntel({ workspace, query = '' } = {}) {
         for (const sym of allSymbols) {
           const symLower = sym.toLowerCase();
           const symTokens = tokenize(sym);
-          const hits = symTokens.some(t => qTokenSet.has(t)) || identifiers.some(id => id.length >= 4 && symLower.includes(id));
+          const exactIdent = grepIdentLower.has(symLower);
+          const hits = exactIdent || symTokens.some(t => qTokenSet.has(t)) || identifiers.some(id => id.length >= 4 && symLower.includes(id));
           if (hits) {
             matched.push(sym);
-            symbolBoost += 2;
+            symbolBoost += exactIdent ? 6 : 2;
           } else {
             rest.push(sym);
           }
@@ -217,7 +275,7 @@ export function collectWorkspaceIntel({ workspace, query = '' } = {}) {
     } catch {
       // Unreadable file stays symbol-free.
     }
-    return { file, symbols, score: score + Math.min(symbolBoost, 10) };
+    return { file, symbols, score: score + Math.min(symbolBoost, 16) };
   });
 
   enriched.sort((a, b) => b.score - a.score || compareText(a.file, b.file));

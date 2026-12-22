@@ -173,7 +173,7 @@ function buildAssembleTemplate(packet) {
   const needsFlowLedger = packet.kind !== 'document' && packet.required.includes(FLOW_REVIEWER) && touchesSource(packet.scope?.changedFiles);
   const sampleFile = (packet.scope?.changedFiles || []).find(f => !PROSE_OR_MEDIA.test(String(f))) || '<file>';
   const results = packet.required.map(reviewer => {
-    const entry = { reviewer, status: 'completed', findings: [], residual_risks: [], testing_gaps: [] };
+    const entry = { reviewer, status: 'pending', findings: [], residual_risks: [], testing_gaps: [] };
     if (reviewer === FLOW_REVIEWER && needsFlowLedger) {
       entry.flow_ledger = FLOW_CLASSES.map(flow_class => (
         flow_class === 'positive'
@@ -294,6 +294,8 @@ export function reviewReadinessEvidence({ workspace, home, copilotHome, planPath
   } catch (error) { return { ready: false, binding: { plan: plan.path }, failures: [...new Set([...failures, error.message])] }; }
 }
 
+const NOISY_TEST_PATH = /(?:^|\/)(?:asv_bench|benchmarks?|bench|rubi_tests|examples)\//i;
+
 function listAllTestFiles(workspace) {
   try {
     const res = spawnGitSync(['-C', workspace, 'ls-files', '-z'], {
@@ -302,13 +304,27 @@ function listAllTestFiles(workspace) {
       maxBuffer: 32 * 1024 * 1024,
     });
     if (!res.error && res.status === 0 && res.stdout) {
-      const trackedTests = res.stdout.split('\0').filter(f => f && TEST_FILE.test(f));
+      const trackedTests = res.stdout.split('\0').filter(f => f && TEST_FILE.test(f) && !NOISY_TEST_PATH.test(f) && fs.lstatSync(path.join(workspace, f), { throwIfNoEntry: false })?.isFile());
       if (trackedTests.length) return trackedTests.map(f => f.replace(/\\/g, '/'));
     }
   } catch {
     // Fall back to filesystem walk.
   }
-  return discoverExistingTestFiles(workspace, 500);
+  return discoverExistingTestFiles(workspace, 500).filter(f => !NOISY_TEST_PATH.test(f));
+}
+
+function buildRecommendedTestCmd(workspace, relatedTests = []) {
+  if (!relatedTests.length) return null;
+  if (relatedTests[0].endsWith('.py')) {
+    const pyFiles = relatedTests.filter(f => f.endsWith('.py')).slice(0, 3);
+    const pytestBin = ['/opt/venv/bin/pytest', path.join(workspace, '.venv', 'bin', 'pytest')].find(p => {
+      try { return fs.existsSync(p) && fs.statSync(p).isFile(); } catch { return false; }
+    }) || 'pytest';
+    return `${pytestBin} ${pyFiles.join(' ')}`;
+  }
+  const jsFiles = relatedTests.filter(f => /\.(?:test|spec)\.[cm]?[jt]s$/i.test(f)).slice(0, 3);
+  if (jsFiles.length) return `node --test ${jsFiles.join(' ')}`;
+  return null;
 }
 
 function fileStemLower(rel) {
@@ -358,7 +374,7 @@ function discoverRelatedTestFiles(workspace, changedFiles = [], impactFiles = []
     .map(item => item.file);
 }
 
-function compactImpactAndProbes(packet, relatedTests = []) {
+function compactImpactAndProbes(packet, relatedTests = [], recommendedTestCmd = null) {
   const changedList = Array.isArray(packet.scope?.changedFiles) ? packet.scope.changedFiles : [];
   const changed = new Set(changedList);
   const depSet = new Set();
@@ -377,17 +393,24 @@ function compactImpactAndProbes(packet, relatedTests = []) {
   const hints = [];
   const uneditedRelated = relatedTests.filter(f => !changed.has(f));
   const checkTargets = [...new Set([...impactFiles, ...uneditedRelated])].slice(0, 4);
-  if (checkTargets.length) {
+  if (recommendedTestCmd) {
+    hints.push(`Run the FULL related test file(s) (not only -k on one new test) to catch sibling regressions: ${recommendedTestCmd}`.slice(0, 200));
+  } else if (checkTargets.length) {
     hints.push(`Run related/dependent test(s) and check callers for contract drift: ${checkTargets.join(', ')}.`.slice(0, 160));
   }
-  if (/(?:\breturn\s+None\b|\bexcept\b[\s\S]{0,60}?\b(?:pass|return\s+None)\b|\.has\(|def\s+__len__\b|\bisinstance\()/.test(addedLines)) {
-    hints.push('Root-cause check: verify this fixes the underlying invariant/exception origin rather than masking a symptom in one caller; test direct invocation of the failing primitive.');
+  const symptomGuardAdded = /(?:\breturn\s+None\b|\bexcept\b[\s\S]{0,60}?\b(?:pass|return\s+None)\b|\.has\(|\bisinstance\(|sum\(\s*1\s+for\b|workaround|recognizes)/i.test(addedLines);
+  const symptomContext = addedLines.trim().length > 0 && /\bdef\s+(?:__len__|pretty_symbol)\b/.test(diff);
+  if (symptomGuardAdded || symptomContext) {
+    hints.push('Root-cause challenge: verify you fixed the origin helper/invariant/exception-raising function rather than patching a caller, getter, or symptom; test direct invocation of the underlying primitive and every example from the request.');
   }
   if (/(?:os\.environ|getenv|process\.env|_DISABLED|_ENABLED|truthy|bool)/i.test(diff)) {
     hints.push('Flag-parsing check: verify case-insensitive truthy/falsy variants (1/true/yes/t/y vs 0/false/no/empty) and exact return/logging contract.');
   }
   if (/(?:\bretry\b|\battempts?\b|\bmax_|\bdead_letter\b|\bexhaust|\bcredit\b|\brefund\b|\bnegative\b|>=|<=)/i.test(diff)) {
     hints.push('Boundary check: explicitly test exact threshold/off-by-one (== max), zero, and negative/credit/exhaustion transitions.');
+  }
+  if (hints.length < 4 && /\b(?:offset|window|center|slice|step|position|index)\b|\/\/\s*2/.test(diff)) {
+    hints.push('Check even/odd sizes and off-by-one boundaries for non-default offsets.');
   }
   if (hints.length < 4 && /(?:^|\n)\s*(?:class\s+\w+|def\s+[a-zA-Z]\w*|export\s+(?:function|class|const)\s+\w+|__all__\s*=)/.test(addedLines)) {
     hints.push('API contract check: verify every public class, function, field, and error code matches README/spec and callers.');
@@ -431,9 +454,10 @@ export async function reviewResultOf(argv) {
       const changedFiles = packet.scope?.changedFiles || [];
       const initialImpact = compactImpactAndProbes(packet);
       const relatedTests = discoverRelatedTestFiles(workspace, changedFiles, initialImpact.impactFiles);
+      const recommendedTestCmd = buildRecommendedTestCmd(workspace, relatedTests);
       const discoveredTests = discoverExistingTestFiles(workspace);
       const existingTestFiles = [...new Set([...relatedTests, ...discoveredTests])].slice(0, 10);
-      const { impactFiles, probeHints } = compactImpactAndProbes(packet, relatedTests);
+      const { impactFiles, probeHints } = compactImpactAndProbes(packet, relatedTests, recommendedTestCmd);
       const testPrefix = existingTestFiles.length === 0
         ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap", test:null. '
         : `Existing test files: ${existingTestFiles.join(', ')}. `;
@@ -445,6 +469,7 @@ export async function reviewResultOf(argv) {
         changedFiles,
         impactFiles,
         relatedTests,
+        ...(recommendedTestCmd ? { recommendedTestCmd } : {}),
         probeHints,
         existingTestFiles,
         failures: packet.preparation?.failures || [],
@@ -452,6 +477,7 @@ export async function reviewResultOf(argv) {
         ...(needsFlowLedger ? {
           flowLedgerRules: `${testPrefix}verdict must be pass|defect|gap|not-applicable (same entry across all 8 flow_classes; path hops are single <file>:<line>, no ranges; "pass" requires test:"<existing-test-file>: <case>", "gap" uses test:null, "not-applicable" uses path:[] & test:null, finding:null unless "defect").`,
         } : {}),
+        assembleInstructions: 'Replace placeholders with observed flows and set each reviewer status to completed only after review.',
         assembleTemplate: template,
       };
     }

@@ -48,6 +48,26 @@ function runAe(args, env = {}) {
   });
 }
 
+test('both validates every target before publishing and preserves customized AE servers', t => {
+  const f = fixture(t);
+  const agents = path.join(f.workspace, 'AGENTS.md');
+  const mcp = path.join(f.workspace, '.mcp.json');
+  fs.writeFileSync(agents, 'original', { mode: 0o600 });
+  for (const config of ['invalid', JSON.stringify({ mcpServers: { ae: {
+    command: 'ae', args: ['mcp', 'serve', '--workspace', 'sub'], env: { CUSTOM: 'keep' },
+  } } })]) {
+    fs.writeFileSync(mcp, config);
+    assert.throws(() => attachWorkspace({ ...f, mode: 'both' }), { code: 'E_ATTACHMENT_CONFLICT' });
+    assert.equal(fs.readFileSync(agents, 'utf8'), 'original');
+    assert.equal(fs.readFileSync(mcp, 'utf8'), config);
+  }
+  fs.rmSync(mcp);
+  assert.throws(() => attachWorkspace({ ...f, mode: 'both', packageRoot: path.join(f.root, 'missing') }));
+  assert.equal(fs.readFileSync(agents, 'utf8'), 'original');
+  assert.equal(fs.existsSync(mcp), false);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(agents).mode & 0o777, 0o600);
+});
+
 test('plain init-repo creates no AGENTS.md or .mcp.json and leaves repo clean', t => {
   const f = fixture(t);
   const res = runAe(['init-repo', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.emptyCopilot, '--json']);
@@ -73,6 +93,9 @@ test('init-repo --attach cli writes AGENTS.md, stages external plugin, and is id
   assert.match(agents, /Deliver \(default\)/);
   assert.match(agents, /unimplemented stubs/);
   assert.match(agents, /--verify --complete --compact/);
+  assert.match(agents, /FULL related test files/);
+  assert.match(agents, /root cause\/origin/);
+  assert.doesNotMatch(agents, /ae status --trust/);
   assert.doesNotMatch(agents, /ae_orient/);
 
   // Corpus staged externally, never inside product repo.
@@ -179,12 +202,14 @@ test('attach refuses malformed markers, non-AE mcpServers.ae, and symlinked targ
 test('ae get --reference and MCP ae_get_reference resolve staged external attachment when COPILOT_HOME is empty', async t => {
   const f = fixture(t);
   const res = runAe(['init-repo', '--workspace', f.workspace, '--ae-home', f.home, '--attach', 'both', '--json'], {
+    AE_INTELLIJ_HOME: f.emptyCopilot,
     COPILOT_HOME: f.emptyCopilot,
     AE_SKILLS_HOME: '',
   });
   assert.equal(res.status, 0, res.stderr);
 
   const env = {
+    AE_INTELLIJ_HOME: f.emptyCopilot,
     COPILOT_HOME: f.emptyCopilot,
     AE_SKILLS_HOME: '',
     AE_HOME: f.home,

@@ -73,6 +73,7 @@ function createStartedPlan(f) {
 function fillTemplate(template, existingTest) {
   const out = structuredClone(template);
   for (const r of out.results) {
+    r.status = 'completed';
     if (Array.isArray(r.flow_ledger)) {
       r.flow_ledger = r.flow_ledger.map(row => ({
         ...row,
@@ -118,9 +119,43 @@ test('review prepare --compact surfaces relatedTests and evo6 diff-triggered pro
   assert.equal(pkt.existingTestFiles[0], 'tests/test_flags.py');
   const joined = pkt.probeHints.join('\n');
   assert.match(joined, /tests\/test_flags\.py/);
-  assert.match(joined, /Root-cause check/);
+  assert.match(pkt.recommendedTestCmd, /pytest.*tests\/test_flags\.py/);
+  assert.match(joined, /FULL related test file/);
+  assert.match(joined, /Root-cause challenge/);
   assert.match(joined, /Flag-parsing check/);
   assert.match(joined, /Boundary check/);
+});
+
+test('evo7 plan-new --start --compact emits zero-friction nextAction and review prepare filters rubi_tests + triggers root-cause on __len__ workaround', t => {
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.workspace, 'sympy/integrals/rubi/rubi_tests/tests'), { recursive: true });
+  fs.writeFileSync(path.join(f.workspace, 'sympy/integrals/rubi/rubi_tests/tests/test_flags.py'), 'def test_noise():\n    assert True\n');
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'class Box:\n    def __len__(self):\n        return 0\n');
+  f.git(['add', '.']);
+  f.git(['commit', '-qm', 'add box and rubi noise']);
+
+  const createdRes = f.ae(['plan-new', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--file', '-', '--start', '--compact', '--json'], {
+    version: 1,
+    format: 'short',
+    slug: 'evo7-next-action',
+    goal: 'Fix Box.__len__',
+    acceptance: ['len matches iter'],
+    constraints: ['Minimal diff'],
+    scope: ['src/flags.py'],
+    check: 'repo-check',
+  });
+  assert.equal(createdRes.status, 0, createdRes.stderr || createdRes.stdout);
+  const created = JSON.parse(createdRes.stdout);
+  assert.match(created.nextAction || '', /ae review prepare/);
+  assert.match(created.nextAction || '', /do NOT run standalone ae verify/i);
+
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'class Box:\n    def __len__(self):\n        return sum(1 for _ in self)\n');
+  const prepRes = f.ae(['review', 'prepare', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', created.path, '--base', 'HEAD', '--compact', '--json']);
+  assert.equal(prepRes.status, 0, prepRes.stderr || prepRes.stdout);
+  const pkt = JSON.parse(prepRes.stdout);
+  assert.ok(pkt.relatedTests.every(tf => !tf.includes('rubi_tests')));
+  assert.match(pkt.recommendedTestCmd, /pytest tests\/test_flags\.py/);
+  assert.match(pkt.probeHints.join('\n'), /Root-cause challenge/);
 });
 
 test('review assemble --verify --complete validates flags and completes plan atomically', t => {
@@ -145,6 +180,16 @@ test('review assemble --verify --complete validates flags and completes plan ato
   // Missing learning_decision must fail exit 2.
   const noLd = f.ae(['review', 'assemble', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--compact', '--file', '-', '--json'], filled);
   assert.equal(noLd.status, 2);
+
+  const untouched = f.ae(['review', 'assemble', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--verify', '--complete', '--compact', '--file', '-', '--json'], {
+    ...pkt.assembleTemplate,
+    learning_decision: { operation: 'op-template', decision: 'no-learning', rationale: 'unchecked' },
+  });
+  assert.equal(untouched.status, 1, untouched.stdout);
+  const blocked = JSON.parse(untouched.stdout);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.verify, undefined);
+  assert.equal(blocked.completed, undefined);
 
   // Happy path completes review + verify + compound + plan complete in 1 call.
   const okRes = f.ae(['review', 'assemble', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--compact', '--file', '-', '--json'], {

@@ -511,6 +511,7 @@ export async function cmdPlanNew(argv) {
 }
 
 function compactPlanNewOutput(res) {
+  const ready = Boolean(res.started && res.gate?.pass && res.path);
   return {
     path: res.path,
     created: res.created,
@@ -518,6 +519,9 @@ function compactPlanNewOutput(res) {
     ...(res.started !== undefined ? { started: res.started, startStatus: res.startStatus, gate: res.gate } : {}),
     status: res.workflow?.plan?.status || null,
     missing: res.missing || [],
+    ...(ready ? {
+      nextAction: `After edits and running related tests, run: ae review prepare --plan ${res.path} --base HEAD --compact --json (do NOT run standalone ae verify before review assemble --verify --complete).`,
+    } : {}),
   };
 }
 

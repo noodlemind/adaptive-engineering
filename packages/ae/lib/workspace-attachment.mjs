@@ -53,7 +53,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
     lines.push(
       '### Workspace-bound AE MCP tools (preferred)',
       'Use the `ae` server configured in `.mcp.json` (`ae mcp serve --workspace .`):',
-      '- `ae_orient` (`deliver: true` before editing), `ae_status` (`trustOnly: true`; CLI uses `ae trust status --json`, not `ae status --trust`), `ae_checks_list`, `ae_checks_configure`',
+      '- `ae_orient` (`deliver: true` before editing), `ae_status` (`trustOnly: true`; CLI: `ae trust status --json`), `ae_checks_list`, `ae_checks_configure`',
       '- `ae_plan_new`, `ae_plan_update`, `ae_gate`, `ae_review_prepare`, `ae_review_assemble`, `ae_verify`, `ae_compound`, `ae_get_reference`',
       '',
     );
@@ -67,9 +67,9 @@ export function renderAgentsAttachmentBlock({ mode }) {
       '- Inspect BEFORE planning: read target files, repo docs/specs, and existing tests (and reproduce the failing case when fixing a bug) so your plan matches exact public names, signatures, and invariants.',
       '- 2) Plan + Start + Gate (1 call): `ae plan-new --file - --start --compact --json` with `{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"<check-id from checkReadiness.checks>"}` (verify `gate.pass === true` — no separate `ae gate` needed; include exact relative paths for BOTH implementation AND test files you will edit in `scope` upfront, not bare directory names like `"tests"`).',
       '- Plan update (only if amending or recording progress; use a FRESH unique `id` for every new payload): `ae plan-update --plan <path> --file - --json` with `{"version":1,"id":"op-amend-1","action":"amend|progress","expect":"<revision>"}` (put `scope` inside `"changes":{"scope":[...]}`; omit `observedIntent` unless `workflow.observedIntent.state === "pending"`; after amending a stale spec, re-run `ae gate --phase implement --compact`).',
-      '- Edit + Deep Verification: fix the **root cause/invariant** (never a caller-only symptom band-aid). Test every explicit requirement AND boundary/edge cases (case-insensitive flags, off-by-one limits, negative/credit/empty/null inputs), and run existing related/caller tests with the detected runtime from `workspaceIntel.runtimes`. Never claim tests passed unless you actually ran them.',
-      '- 3) Review Prepare: `ae review prepare --plan <path> --base HEAD --compact --json` — inspect `impactFiles`, `relatedTests`, and every `probeHint`; run any unexecuted `relatedTests` and resolve root-cause or edge-case gaps before assembling.',
-      '- 4) Assemble + Verify + Compound + Complete (1 call, always use `--base HEAD` — NEVER an earlier commit SHA): copy/fill `assembleTemplate` (`verdict` must be `pass|defect|gap|not-applicable`; same `entry` across all 8 `flow_class` rows; single `<file>:<line>` hops, no ranges; `"pass"` requires an existing test path, `"gap"` uses `test:null`; `finding:null` unless `"defect"`), add `"learning_decision":{"operation":"op-compound-1","decision":"no-learning","rationale":"..."}` at top level, and pipe to `ae review assemble --plan <path> --packet latest --base HEAD --verify --complete --compact --file - --json` (verify `status === "ok"`, `verify.outcome === "passed"`, and `completed.ok === true`).',
+      '- Edit + Deep Verification: fix the **root cause/origin** (trace any exception, wrong output, or corrupted invariant to the helper/mutator that causes it; never patch a caller/getter symptom workaround; verify every example and requirement in the prompt). Test boundary/edge cases (case-insensitive flags, off-by-one limits, negative/credit/empty/null inputs), and run **FULL related test files** (not only `-k` on a single new test) using `workspaceIntel.runtimes` / `relatedTests` before assembling review. Never claim tests passed unless you actually ran them.',
+      '- 3) Review Prepare: `ae review prepare --plan <path> --base HEAD --compact --json` — inspect `impactFiles`, `relatedTests`, `recommendedTestCmd`, and every `probeHint`; run any unexecuted full `relatedTests` and resolve root-cause or edge-case gaps before assembling. Do NOT run standalone `ae verify` before `ae review prepare` — Step 4 runs review + verify + compound + complete atomically.',
+      '- 4) Assemble + Verify + Compound + Complete (1 call, always use `--base HEAD` — NEVER an earlier commit SHA): fill `assembleTemplate` from actual reviews and change each finished reviewer from `pending` to `completed` (`verdict` must be `pass|defect|gap|not-applicable`; same `entry` across all 8 `flow_class` rows; single `<file>:<line>` hops, no ranges; `"pass"` requires an existing test path, `"gap"` uses `test:null`; `finding:null` unless `"defect"`), add `"learning_decision":{"operation":"op-compound-1","decision":"no-learning","rationale":"..."}` at top level, and pipe to `ae review assemble --plan <path> --packet latest --base HEAD --verify --complete --compact --file - --json` (verify `status === "ok"`, `verify.outcome === "passed"`, and `completed.ok === true`).',
       '- If `checkReadiness.checks` was empty during orient, copy `configureTemplate` from `ae checks list --json` (never guess the schema). Follow `nextAction` if non-null. Fallback if completing separately: `ae compound --plan <path> --learning-decision - --complete --compact --json`.',
       '- Skill/specialist ref: `ae get --reference skills/engineer/SKILL.md --json` (or `agents/<name>.agent.md`)',
       '',
@@ -168,7 +168,7 @@ function assertSafeRegularWorkspaceFile(workspace, relName) {
   if (stat && (stat.isSymbolicLink() || !stat.isFile())) {
     throw conflict(`Refusing non-regular file: ${relName}`);
   }
-  return { full, exists: Boolean(stat) };
+  return { full, exists: Boolean(stat), permissions: stat && process.platform !== 'win32' ? stat.mode & 0o777 : undefined };
 }
 
 function mergeAgentsContent(existing, block) {
@@ -192,15 +192,6 @@ function mergeAgentsContent(existing, block) {
   return `${before}${normalizedBlock}${after}`;
 }
 
-function isEquivalentAeMcpEntry(entry) {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
-  const args = Array.isArray(entry.args) ? entry.args : [];
-  if (args[0] !== 'mcp' || args[1] !== 'serve') return false;
-  if (entry.command === 'ae') return true;
-  if (typeof entry.command === 'string' && /(?:^|[\\/])ae\.mjs$/i.test(entry.command)) return true;
-  return false;
-}
-
 function isExactAeMcpEntry(entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
   const desired = { type: 'stdio', command: 'ae', args: ['mcp', 'serve', '--workspace', '.'] };
@@ -214,9 +205,9 @@ function isExactAeMcpEntry(entry) {
   );
 }
 
-function updateAgentsFile({ workspace, mode, dryRun }) {
+function planAgentsFile(workspace, mode) {
   const rel = 'AGENTS.md';
-  const { full, exists } = assertSafeRegularWorkspaceFile(workspace, rel);
+  const { full, exists, permissions } = assertSafeRegularWorkspaceFile(workspace, rel);
   let existing = '';
   if (exists) {
     const bytes = readFileNoFollow(full, { root: workspace, maxBytes: 1024 * 1024 });
@@ -227,16 +218,12 @@ function updateAgentsFile({ workspace, mode, dryRun }) {
   if (exists && existing === next) {
     return { path: rel, action: 'unchanged' };
   }
-  if (!dryRun) {
-    const written = writeFileContained(workspace, rel, next);
-    if (!written) throw conflict(`Failed to write ${rel}`);
-  }
-  return { path: rel, action: exists ? 'updated' : 'created' };
+  return { path: rel, action: exists ? 'updated' : 'created', permissions, before: existing, next };
 }
 
-function updateMcpFile({ workspace, dryRun }) {
+function planMcpFile(workspace) {
   const rel = '.mcp.json';
-  const { full, exists } = assertSafeRegularWorkspaceFile(workspace, rel);
+  const { full, exists, permissions } = assertSafeRegularWorkspaceFile(workspace, rel);
   let parsed = {};
   let existingRaw = '';
   if (exists) {
@@ -256,23 +243,15 @@ function updateMcpFile({ workspace, dryRun }) {
     throw conflict('.mcp.json mcpServers field must be a JSON object');
   }
   const servers = { ...(parsed.mcpServers || {}) };
-  if (Object.hasOwn(servers, 'ae') && !isEquivalentAeMcpEntry(servers.ae)) {
-    throw conflict('.mcp.json already defines a non-AE mcpServers.ae entry; refusing to overwrite');
-  }
-  const desired = { type: 'stdio', command: 'ae', args: ['mcp', 'serve', '--workspace', '.'] };
-  if (exists && isExactAeMcpEntry(servers.ae)) {
+  if (Object.hasOwn(servers, 'ae')) {
+    if (!isExactAeMcpEntry(servers.ae)) {
+      throw conflict('.mcp.json already defines a non-AE or customized mcpServers.ae entry; refusing to overwrite');
+    }
     return { path: rel, action: 'unchanged' };
   }
-  servers.ae = desired;
+  servers.ae = { type: 'stdio', command: 'ae', args: ['mcp', 'serve', '--workspace', '.'] };
   const next = `${JSON.stringify({ ...parsed, mcpServers: servers }, null, 2)}\n`;
-  if (exists && existingRaw === next) {
-    return { path: rel, action: 'unchanged' };
-  }
-  if (!dryRun) {
-    const written = writeFileContained(workspace, rel, next);
-    if (!written) throw conflict(`Failed to write ${rel}`);
-  }
-  return { path: rel, action: exists ? 'updated' : 'created' };
+  return { path: rel, action: exists ? 'updated' : 'created', permissions, before: existingRaw, next };
 }
 
 export function attachWorkspace({ workspace, home = harnessGlobalHome(), mode, dryRun = false, packageRoot = DEFAULT_PACKAGE_ROOT } = {}) {
@@ -282,20 +261,34 @@ export function attachWorkspace({ workspace, home = harnessGlobalHome(), mode, d
   assertExternalStateHome(ws, stateHome);
   assertExternalStateHome(ws, stateHome, projectStoreDir(ws, { home: stateHome }));
 
-  // Validate workspace target files before staging external plugin so conflicts fail cleanly.
-  const actions = [];
-  const workspaceFiles = [];
-  if (mode === 'cli' || mode === 'both') {
-    const res = updateAgentsFile({ workspace: ws, mode, dryRun });
-    actions.push(res);
-    workspaceFiles.push(res.path);
+  const plans = [];
+  if (mode !== 'mcp') plans.push(planAgentsFile(ws, mode));
+  if (mode !== 'cli') plans.push(planMcpFile(ws));
+  const actions = plans.map(({ path, action }) => ({ path, action }));
+  const workspaceFiles = actions.map(item => item.path);
+  const written = [];
+  let staged;
+  try {
+    for (const item of plans) {
+      if (dryRun || item.action === 'unchanged') continue;
+      const created = item.action === 'created';
+      const full = path.join(ws, item.path);
+      if (!created && readFileNoFollow(full, { root: ws, maxBytes: 1024 * 1024 })?.toString('utf8') !== item.before) {
+        throw conflict(`${item.path} changed during attachment`);
+      }
+      if (!writeFileContained(ws, item.path, item.next, { exclusive: created, mode: item.permissions })) throw conflict(`Failed to write ${item.path}`);
+      written.push(item);
+    }
+    staged = stageExternalAttachmentPlugin({ workspace: ws, home: stateHome, packageRoot, dryRun });
+  } catch (error) {
+    for (const item of written.reverse()) {
+      const full = path.join(ws, item.path);
+      if (readFileNoFollow(full, { root: ws, maxBytes: Buffer.byteLength(item.next) })?.toString('utf8') !== item.next) continue;
+      if (item.action === 'created') fs.unlinkSync(full);
+      else if (!writeFileContained(ws, item.path, item.before, { mode: item.permissions })) throw conflict(`Failed to restore ${item.path} after ${error.message}`);
+    }
+    throw error;
   }
-  if (mode === 'mcp' || mode === 'both') {
-    const res = updateMcpFile({ workspace: ws, dryRun });
-    actions.push(res);
-    workspaceFiles.push(res.path);
-  }
-  const staged = stageExternalAttachmentPlugin({ workspace: ws, home: stateHome, packageRoot, dryRun });
   const unchanged = actions.every(item => item.action === 'unchanged');
 
   return {
