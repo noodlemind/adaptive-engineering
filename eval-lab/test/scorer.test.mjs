@@ -151,3 +151,21 @@ test('parsePiJsonlEvents extracts tokens, tool calls, AE calls, and final messag
   assert.equal(parsed.aeCalls[0].exitCode, 0);
   assert.equal(parsed.finalMessage, 'Done updating src/money.js.');
 });
+
+test('evaluateGovernance credits quoted semicolons inside ae orient --query while rejecting unquoted trailing commands', () => {
+  const quoted = evaluateGovernance({
+    arm: 'ae',
+    aeCalls: [
+      { command: 'ae orient --read --context-version 2 --deliver --compact --query "Fix X; use repo-check." --json', exitCode: 0 },
+    ],
+  });
+  assert.equal(quoted.flags.oriented, true);
+
+  const chained = evaluateGovernance({
+    arm: 'ae',
+    aeCalls: [
+      { command: 'ae orient --read --context-version 2 --deliver --compact --query "Fix X" --json ; ls', exitCode: 0 },
+    ],
+  });
+  assert.equal(chained.flags.oriented, false);
+});

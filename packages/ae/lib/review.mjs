@@ -555,6 +555,10 @@ export async function reviewResultOf(argv) {
       const flowErr = reviewerErrors.some(e => e.reviewer === FLOW_REVIEWER && e.errors.some(m => /flow_ledger/i.test(m)));
       const names = [...new Set([...missingReviewers, ...reviewerErrors.map(e => e.reviewer).filter(Boolean)])];
       nextAction = `Fix and resubmit ae review assemble --packet ${result.packet} --compact for: ${names.join(', ') || 'failed entries'}${flowErr ? ' (ensure spec-flow-analyzer flow_ledger covers all 8 flow_classes with valid file:line hops and test paths)' : ''}.`;
+    } else if (verifySummary && verifySummary.outcome !== 'passed') {
+      const failedNames = (verifySummary.failedChecks || []).map(c => c.id).join(', ') || 'verify';
+      const planArg = plan?.path || flags.plan || '<path>';
+      nextAction = `Fix failing checks (${failedNames}), then re-run ae review prepare --plan ${planArg} --base HEAD --compact --json and ae review assemble --plan ${planArg} --packet latest --base HEAD --verify --complete --compact --file - --json.`;
     }
     const findings = result.findings || [];
     return {

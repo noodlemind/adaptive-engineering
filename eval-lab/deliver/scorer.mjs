@@ -43,13 +43,35 @@ export function evaluateScope({ workspace, allowedFiles = [], baseCommit = 'HEAD
   };
 }
 
+function lastUnquotedSegment(command) {
+  let quote = null;
+  let escape = false;
+  let start = 0;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (escape) { escape = false; continue; }
+    if (ch === '\\' && quote !== "'") { escape = true; continue; }
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '|' || ch === ';' || ch === '&' || ch === '\n') {
+      start = i + 1;
+    }
+  }
+  return command.slice(start).trim();
+}
+
 function lifecycleCommand(call) {
   const command = String(call.command || '').trim();
   if (call.args?.dryRun) return null;
   if (/^ae_\w+$/.test(command)) return command.slice(3).replaceAll('_', '-');
   // A shell pipeline reports the last command's status. Only credit a terminal AE invocation.
+  // Quoted characters (e.g. semicolons inside --query "Fix X; use repo-check.") are NOT separators.
   const line = command.split(/\s+<<-?['"]?\w+['"]?\s*\n/)[0];
-  const match = line.match(/(?:^|\|\s*|&&\s*)(?:ae|node\s+\S*ae\.mjs)\s+([^|;&\n]+)$/);
+  const tail = lastUnquotedSegment(line);
+  const match = tail.match(/^(?:ae|node\s+\S*ae\.mjs)\s+([\s\S]+)$/);
   if (!match || /(?:^|\s)--(?:dry-run|help|version)(?:\s|=|$)/.test(match[1])) return null;
   return match[1].trim().replace(/^review\s+assemble\b/, 'review-assemble');
 }

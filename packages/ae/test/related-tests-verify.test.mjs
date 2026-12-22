@@ -159,6 +159,7 @@ test('ae review assemble --verify --complete actively runs related_tests, blocks
   assert.equal(failJson.verify.outcome, 'failed');
   assert.equal(failJson.compound, undefined);
   assert.match(failJson.verify.failedChecks[0].outputTail || '', /adds two numbers|AssertionError/i);
+  assert.match(failJson.nextAction || '', /ae review prepare/);
 
   // 2. Fix bug -> active related_tests MUST pass and complete plan!
   fs.writeFileSync(path.join(f.workspace, 'src', 'math.mjs'), 'export function add(a, b) { return a + b; }\n');
