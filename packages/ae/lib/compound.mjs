@@ -400,18 +400,22 @@ export function runInsightCompound({ workspace, copilotHome, flags, log = () => 
 
 async function runLearningDecision({ workspace, copilotHome, flags, log }) {
   if (flags.insight) throw new Error('A verified learning decision cannot be combined with --insight');
-  // A decision may carry the evidence line, so a terminal is never read.
-  if (flags.learningDecision === '-') refuseTerminalStdin('--learning-decision');
-  const text = flags.learningDecision === '-' ? readBoundedInput() : readFileNoFollow(path.resolve(workspace, flags.learningDecision), { maxBytes: 1024 * 1024 });
-  if (!text || Buffer.byteLength(text) > 1024 * 1024) throw new Error('Learning decision is missing, unreadable, or too large');
   let decision;
-  try {
-    decision = JSON.parse(text);
-  } catch (error) {
-    // The parser's message can quote the decision text, evidence line
-    // included, so only the position is reported.
-    const at = String(error?.message || '').match(/position (\d+)/);
-    throw new Error(`Learning decision is not valid JSON${at ? ` at position ${at[1]}` : ''}`);
+  if (flags.learningDecisionData && typeof flags.learningDecisionData === 'object' && !Array.isArray(flags.learningDecisionData)) {
+    decision = { ...flags.learningDecisionData };
+  } else {
+    // A decision may carry the evidence line, so a terminal is never read.
+    if (flags.learningDecision === '-') refuseTerminalStdin('--learning-decision');
+    const text = flags.learningDecision === '-' ? readBoundedInput() : readFileNoFollow(path.resolve(workspace, flags.learningDecision), { maxBytes: 1024 * 1024 });
+    if (!text || Buffer.byteLength(text) > 1024 * 1024) throw new Error('Learning decision is missing, unreadable, or too large');
+    try {
+      decision = JSON.parse(text);
+    } catch (error) {
+      // The parser's message can quote the decision text, evidence line
+      // included, so only the position is reported.
+      const at = String(error?.message || '').match(/position (\d+)/);
+      throw new Error(`Learning decision is not valid JSON${at ? ` at position ${at[1]}` : ''}`);
+    }
   }
   if (!decision || typeof decision !== 'object' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(decision.operation || '') || !['no-learning', 'publish'].includes(decision.decision)
     || typeof decision.rationale !== 'string' || !decision.rationale.trim() || (decision.scope && !['private', 'global', 'ship-set-proposal'].includes(decision.scope)) || Object.keys(decision).some(key => !['operation', 'decision', 'rationale', 'scope', 'title', 'body', 'category', 'tags', 'trigger', 'claim', 'recalled', 'findings', 'missed', 'evidence_quote'].includes(key))) throw new Error('Learning decision requires operation, decision, rationale, and a supported publication scope — example: {"operation":"op-1","decision":"no-learning","rationale":"..."} or {"operation":"op-1","decision":"publish","scope":"private","title":"...","body":"...","rationale":"..."}');

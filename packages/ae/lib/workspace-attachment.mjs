@@ -42,10 +42,10 @@ export function renderAgentsAttachmentBlock({ mode }) {
     'This repository uses Adaptive Engineering (AE) for governed delivery. AE stays external to the repo; do not copy corpus files into product directories.',
     '',
     '### Task modes (name one before acting)',
-    '- **Answer**: read-only direct reply. No edits, no plan.',
-    '- **Investigate**: read-only evidence-backed report. No edits.',
-    '- **Review**: independent assessment against the diff and criteria. No edits.',
-    '- **Deliver**: required for any file edit. Follow orient -> plan -> gate -> edit -> review -> verify -> compound -> complete.',
+    '- **Deliver (default)**: required whenever files must be created or modified, OR whenever the workspace contains unimplemented stubs, TODOs, failing tests, or a README/spec expecting code or generated deliverables (reports, memos, JSON/CSV/DOCX outputs) — even if the prompt is phrased as an analysis or question. Complete the full AE lifecycle below.',
+    '- **Answer**: purely read-only direct reply when no stub, bug, or artifact deliverable exists. No edits, no plan.',
+    '- **Investigate**: purely read-only evidence-backed report when no stub, bug, or artifact deliverable exists. No edits.',
+    '- **Review**: independent assessment against a diff and criteria. No edits.',
     '',
   ];
 
@@ -61,18 +61,16 @@ export function renderAgentsAttachmentBlock({ mode }) {
 
   if (useCli) {
     lines.push(
-      '### AE CLI lifecycle (5 calls, always pass `--compact` and `--base HEAD`)',
-      'Order: `orient --compact -> inspect code/docs/tests -> plan-new --start --compact -> edit + targeted tests -> review prepare --compact -> review assemble --packet latest --base HEAD --verify --compact -> compound --complete --compact`',
-      '- 1) Orient: `ae orient --read --context-version 2 --deliver --compact --query "<task>" --json` (`checkReadiness.checks` is already returned here — do NOT call `ae checks list` when non-empty).',
-      '- Inspect BEFORE planning: read target files, repo docs/specs, and existing tests so your plan matches exact public names, signatures, and invariants.',
-      '- 2) Plan create + start + gate (1 call): `ae plan-new --file - --start --compact --json` with `{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"<check-id from checkReadiness.checks>"}` (verify `gate.pass === true` — no separate `ae gate` needed; include exact relative paths for BOTH implementation AND test files you will edit in `scope` upfront, not bare directory names like `"tests"`).',
+      '### AE CLI lifecycle (mandatory for all Deliver tasks — 4 calls, always pass `--compact` and `--base HEAD`)',
+      'Order: `orient --compact -> inspect code/docs/tests -> plan-new --start --compact -> edit + deep tests -> review prepare --compact -> review assemble --packet latest --base HEAD --verify --complete --compact`',
+      '- 1) Orient: `ae orient --read --context-version 2 --deliver --compact --query "<task>" --json` — immediately inspect `workspaceIntel` (`candidateFiles`, `specFiles`, `documentFiles`, `testFiles`, `runtimes`) and `checkReadiness.checks` (do NOT call `ae checks list` when non-empty). Read every relevant spec/doc/source file listed; if `docxHint` is present, inspect `.docx` raw XML (`<w:ins>`/`<w:del>`/`word/comments.xml`) via `zipfile`+`xml.etree`, not only `paragraph.text`.',
+      '- Inspect BEFORE planning: read target files, repo docs/specs, and existing tests (and reproduce the failing case when fixing a bug) so your plan matches exact public names, signatures, and invariants.',
+      '- 2) Plan + Start + Gate (1 call): `ae plan-new --file - --start --compact --json` with `{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"<check-id from checkReadiness.checks>"}` (verify `gate.pass === true` — no separate `ae gate` needed; include exact relative paths for BOTH implementation AND test files you will edit in `scope` upfront, not bare directory names like `"tests"`).',
       '- Plan update (only if amending or recording progress; use a FRESH unique `id` for every new payload): `ae plan-update --plan <path> --file - --json` with `{"version":1,"id":"op-amend-1","action":"amend|progress","expect":"<revision>"}` (put `scope` inside `"changes":{"scope":[...]}`; omit `observedIntent` unless `workflow.observedIntent.state === "pending"`; after amending a stale spec, re-run `ae gate --phase implement --compact`).',
-      '- 3) Edit + targeted tests: run existing test file(s) covering BOTH the failing case AND neighboring callers (not just syntax/import checks); never claim tests passed unless you actually ran them.',
-      '- 4) Review + Verify (2 calls, always use `--base HEAD` — NEVER an earlier commit SHA):',
-      '  - `ae review prepare --plan <path> --base HEAD --compact --json` (check `impactFiles` and verify every `probeHint` against your diff).',
-      '  - Copy/fill `assembleTemplate` (`verdict` must be `pass|defect|gap|not-applicable`; same `entry` across all 8 `flow_class` rows; single `<file>:<line>` hops, no ranges; `"pass"` requires an existing test path, `"gap"` uses `test:null`; `finding:null` unless `"defect"`), then `ae review assemble --plan <path> --packet latest --base HEAD --verify --compact --file - --json` (1 call assembles review AND runs authoritative verify!).',
-      '  - If `checkReadiness.checks` was empty during orient, copy `configureTemplate` from `ae checks list --json` (never guess the schema). Follow `nextAction` if non-null.',
-      '- 5) Compound + complete (1 call): `ae compound --plan <path> --learning-decision - --complete --compact --json` with `{"operation":"op-compound-1","decision":"no-learning","rationale":"..."}` (verify `completed.ok === true`).',
+      '- Edit + Deep Verification: fix the **root cause/invariant** (never a caller-only symptom band-aid). Test every explicit requirement AND boundary/edge cases (case-insensitive flags, off-by-one limits, negative/credit/empty/null inputs), and run existing related/caller tests with the detected runtime from `workspaceIntel.runtimes`. Never claim tests passed unless you actually ran them.',
+      '- 3) Review Prepare: `ae review prepare --plan <path> --base HEAD --compact --json` — inspect `impactFiles`, `relatedTests`, and every `probeHint`; run any unexecuted `relatedTests` and resolve root-cause or edge-case gaps before assembling.',
+      '- 4) Assemble + Verify + Compound + Complete (1 call, always use `--base HEAD` — NEVER an earlier commit SHA): copy/fill `assembleTemplate` (`verdict` must be `pass|defect|gap|not-applicable`; same `entry` across all 8 `flow_class` rows; single `<file>:<line>` hops, no ranges; `"pass"` requires an existing test path, `"gap"` uses `test:null`; `finding:null` unless `"defect"`), add `"learning_decision":{"operation":"op-compound-1","decision":"no-learning","rationale":"..."}` at top level, and pipe to `ae review assemble --plan <path> --packet latest --base HEAD --verify --complete --compact --file - --json` (verify `status === "ok"`, `verify.outcome === "passed"`, and `completed.ok === true`).',
+      '- If `checkReadiness.checks` was empty during orient, copy `configureTemplate` from `ae checks list --json` (never guess the schema). Follow `nextAction` if non-null. Fallback if completing separately: `ae compound --plan <path> --learning-decision - --complete --compact --json`.',
       '- Skill/specialist ref: `ae get --reference skills/engineer/SKILL.md --json` (or `agents/<name>.agent.md`)',
       '',
     );

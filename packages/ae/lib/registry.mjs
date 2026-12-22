@@ -756,7 +756,8 @@ registerCommand({
     { name: '--file', type: 'string', valueName: 'path', description: 'Prepare: selected source (repeatable). Assemble: results' },
     { name: '--compact', type: 'boolean', description: 'emit compact agent-facing JSON output with assembleTemplate/missingRequirements', required: false, default: false, tui: 'cli-only' },
     { name: '--verify', type: 'boolean', description: 'immediately run authoritative verify after review assemble passes', required: false, default: false, tui: 'cli-only' },
-  ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => (result.status === 'blocked' || (result.verify && result.verify.outcome !== 'passed')) ? 1 : 0,
+    { name: '--complete', type: 'boolean', description: 'after --verify passes, record learning_decision and complete the plan atomically', required: false, default: false, tui: 'cli-only' },
+  ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => (result.status === 'blocked' || (result.verify && result.verify.outcome !== 'passed') || (result.compound && !result.compound.pass) || (result.completed && !result.completed.ok)) ? 1 : 0,
 });
 
 registerCommand({

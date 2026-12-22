@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { planRecordRoot, planHome } from './plan-authority.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import { parseFlags } from './flags.mjs';
 import { positionalsOf } from './positionals.mjs';
 import { loadPlan } from './plan-parse.mjs';
@@ -293,8 +294,73 @@ export function reviewReadinessEvidence({ workspace, home, copilotHome, planPath
   } catch (error) { return { ready: false, binding: { plan: plan.path }, failures: [...new Set([...failures, error.message])] }; }
 }
 
-function compactImpactAndProbes(packet) {
-  const changed = new Set(Array.isArray(packet.scope?.changedFiles) ? packet.scope.changedFiles : []);
+function listAllTestFiles(workspace) {
+  try {
+    const res = spawnGitSync(['-C', workspace, 'ls-files', '-z'], {
+      encoding: 'utf8',
+      timeout: 10_000,
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    if (!res.error && res.status === 0 && res.stdout) {
+      const trackedTests = res.stdout.split('\0').filter(f => f && TEST_FILE.test(f));
+      if (trackedTests.length) return trackedTests.map(f => f.replace(/\\/g, '/'));
+    }
+  } catch {
+    // Fall back to filesystem walk.
+  }
+  return discoverExistingTestFiles(workspace, 500);
+}
+
+function fileStemLower(rel) {
+  const base = path.posix.basename(String(rel || '').replace(/\\/g, '/'));
+  const ext = path.posix.extname(base);
+  return (ext ? base.slice(0, -ext.length) : base).toLowerCase();
+}
+
+function topTwoDirPrefix(rel) {
+  const parts = String(rel || '').replace(/\\/g, '/').split('/').slice(0, -1);
+  return parts.slice(0, 2).join('/');
+}
+
+function discoverRelatedTestFiles(workspace, changedFiles = [], impactFiles = [], maxFiles = 8) {
+  const allTests = listAllTestFiles(workspace);
+  if (!allTests.length) return [];
+  const impactSet = new Set((impactFiles || []).map(f => String(f).replace(/\\/g, '/')));
+  const changedSet = new Set((changedFiles || []).map(f => String(f).replace(/\\/g, '/')));
+  const changedNonTests = [...changedSet].filter(f => !TEST_FILE.test(f) && !PROSE_OR_MEDIA.test(f));
+  const changedStems = new Set(
+    changedNonTests
+      .map(fileStemLower)
+      .filter(s => s && s.length >= 3 && s !== 'index' && s !== '__init__' && s !== 'main' && s !== 'app'),
+  );
+  const changedDirs = new Set(
+    changedNonTests.map(topTwoDirPrefix).filter(Boolean),
+  );
+  const scored = allTests.map(file => {
+    let score = 0;
+    if (impactSet.has(file)) score += 20;
+    const base = path.posix.basename(file).toLowerCase();
+    for (const stem of changedStems) {
+      if (base.includes(stem)) {
+        score += 12;
+        break;
+      }
+    }
+    const dir = topTwoDirPrefix(file);
+    if (dir && changedDirs.has(dir)) score += 6;
+    if (changedSet.has(file)) score += 3;
+    return { file, score };
+  });
+  return scored
+    .filter(item => item.score > 0)
+    .sort((a, b) => b.score - a.score || compareText(a.file, b.file))
+    .slice(0, maxFiles)
+    .map(item => item.file);
+}
+
+function compactImpactAndProbes(packet, relatedTests = []) {
+  const changedList = Array.isArray(packet.scope?.changedFiles) ? packet.scope.changedFiles : [];
+  const changed = new Set(changedList);
   const depSet = new Set();
   for (const seed of Array.isArray(packet.preparation?.impact?.seeds) ? packet.preparation.impact.seeds : []) {
     for (const dep of Array.isArray(seed?.dependents) ? seed.dependents : []) {
@@ -303,29 +369,45 @@ function compactImpactAndProbes(packet) {
   }
   const impactFiles = [...depSet].sort(compareText).slice(0, 8);
   const diff = String(packet.preparation?.diff || '');
+  const addedLines = diff
+    .split(/\r?\n/)
+    .filter(line => line.startsWith('+') && !line.startsWith('+++'))
+    .map(line => line.slice(1))
+    .join('\n');
   const hints = [];
-  if (impactFiles.length) {
-    hints.push(`Check reverse dependent(s) for contract/signature drift: ${impactFiles.slice(0, 3).join(', ')}.`.slice(0, 140));
+  const uneditedRelated = relatedTests.filter(f => !changed.has(f));
+  const checkTargets = [...new Set([...impactFiles, ...uneditedRelated])].slice(0, 4);
+  if (checkTargets.length) {
+    hints.push(`Run related/dependent test(s) and check callers for contract drift: ${checkTargets.join(', ')}.`.slice(0, 160));
   }
-  if (/\b(auth|token|secret|password|exec|spawn|eval|unlink|rmSync|rmtree|sql|SELECT|DELETE|DROP|path\.join)\b/i.test(diff)) {
+  if (/(?:\breturn\s+None\b|\bexcept\b[\s\S]{0,60}?\b(?:pass|return\s+None)\b|\.has\(|def\s+__len__\b|\bisinstance\()/.test(addedLines)) {
+    hints.push('Root-cause check: verify this fixes the underlying invariant/exception origin rather than masking a symptom in one caller; test direct invocation of the failing primitive.');
+  }
+  if (/(?:os\.environ|getenv|process\.env|_DISABLED|_ENABLED|truthy|bool)/i.test(diff)) {
+    hints.push('Flag-parsing check: verify case-insensitive truthy/falsy variants (1/true/yes/t/y vs 0/false/no/empty) and exact return/logging contract.');
+  }
+  if (/(?:\bretry\b|\battempts?\b|\bmax_|\bdead_letter\b|\bexhaust|\bcredit\b|\brefund\b|\bnegative\b|>=|<=)/i.test(diff)) {
+    hints.push('Boundary check: explicitly test exact threshold/off-by-one (== max), zero, and negative/credit/exhaustion transitions.');
+  }
+  if (hints.length < 4 && /(?:^|\n)\s*(?:class\s+\w+|def\s+[a-zA-Z]\w*|export\s+(?:function|class|const)\s+\w+|__all__\s*=)/.test(addedLines)) {
+    hints.push('API contract check: verify every public class, function, field, and error code matches README/spec and callers.');
+  }
+  if (hints.length < 4 && changedList.some(f => /\.docx$/i.test(f) || /^output\//i.test(f))) {
+    hints.push('Document check: verify every file in documents/ was inspected (including .docx XML <w:ins>/<w:del>) and every claim is grounded in source text.');
+  }
+  if (hints.length < 4 && /\b(auth|token|secret|password|exec|spawn|eval|unlink|rmSync|rmtree|sql|SELECT|DELETE|DROP|path\.join)\b/i.test(diff)) {
     hints.push('Check injection, path-traversal, and cleanup/permission boundaries.');
   }
-  if (/\b(catch|throw|raise|except|finally|ValueError|KeyError|TypeError|IndexError|AttributeError)\b/.test(diff)) {
+  if (hints.length < 4 && /\b(catch|throw|raise|except|finally|ValueError|KeyError|TypeError|IndexError|AttributeError)\b/.test(diff)) {
     hints.push('Exercise error/exception paths and verify exact message and exception type.');
   }
-  if (hints.length < 3 && /\b(null|undefined|None|strip|trim|len\(|length|slice|split)\b/.test(diff)) {
+  if (hints.length < 4 && /\b(null|undefined|None|strip|trim|len\(|length|slice|split)\b/.test(diff)) {
     hints.push('Check empty, null/None, zero, and whitespace boundary inputs.');
   }
-  if (hints.length < 3 && /\b(async|await|Promise|lock|mutex|thread|retry|timeout)\b/.test(diff)) {
+  if (hints.length < 4 && /\b(async|await|Promise|lock|mutex|thread|retry|timeout)\b/.test(diff)) {
     hints.push('Check rejection/cancellation, retry idempotency, and ordering.');
   }
-  if (hints.length < 3 && /(?:\/\/\s*2|\b(?:center|offset|window|slice|step|position|index)\b)/.test(diff)) {
-    hints.push('Check even/odd sizes, off-by-one boundaries, and non-default parameter combinations.');
-  }
-  if (hints.length < 3 && /\b(?:isinstance|has\(|return None|except\b)/.test(diff)) {
-    hints.push('Verify this fixes the root cause rather than masking a symptom that sibling callers still hit.');
-  }
-  return { impactFiles, probeHints: hints.slice(0, 3) };
+  return { impactFiles, probeHints: hints.slice(0, 4) };
 }
 
 export async function reviewResultOf(argv) {
@@ -346,8 +428,12 @@ export async function reviewResultOf(argv) {
     const packetPath = `reviews/packets/${packet.id}.json`;
     if (flags.compact) {
       const { needsFlowLedger, template } = buildAssembleTemplate(packet);
-      const existingTestFiles = discoverExistingTestFiles(workspace);
-      const { impactFiles, probeHints } = compactImpactAndProbes(packet);
+      const changedFiles = packet.scope?.changedFiles || [];
+      const initialImpact = compactImpactAndProbes(packet);
+      const relatedTests = discoverRelatedTestFiles(workspace, changedFiles, initialImpact.impactFiles);
+      const discoveredTests = discoverExistingTestFiles(workspace);
+      const existingTestFiles = [...new Set([...relatedTests, ...discoveredTests])].slice(0, 10);
+      const { impactFiles, probeHints } = compactImpactAndProbes(packet, relatedTests);
       const testPrefix = existingTestFiles.length === 0
         ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap", test:null. '
         : `Existing test files: ${existingTestFiles.join(', ')}. `;
@@ -356,8 +442,9 @@ export async function reviewResultOf(argv) {
         plan: packet.plan,
         kind: packet.kind,
         required: packet.required,
-        changedFiles: packet.scope?.changedFiles || [],
+        changedFiles,
         impactFiles,
+        relatedTests,
         probeHints,
         existingTestFiles,
         failures: packet.preparation?.failures || [],
@@ -374,19 +461,33 @@ export async function reviewResultOf(argv) {
   if (!text || Buffer.byteLength(text) > 1024 * 1024) throw usage('Review input is absent, unreadable, or too large');
   let input;
   try { input = JSON.parse(text); } catch { throw usage('Review input must be JSON'); }
+  if (flags.complete && !flags.verify) {
+    throw usage('--complete on review assemble requires --verify');
+  }
+  const inlineLearningDecision = input && typeof input === 'object' && !Array.isArray(input)
+    ? (input.learning_decision ?? input.learningDecision ?? null)
+    : null;
+  if (flags.complete && (!inlineLearningDecision || typeof inlineLearningDecision !== 'object' || Array.isArray(inlineLearningDecision))) {
+    throw usage('--complete on review assemble requires a "learning_decision" object in the JSON input — example: {"operation":"op-compound-1","decision":"no-learning","rationale":"..."}');
+  }
+  let reviewPayload = input;
+  if (input && typeof input === 'object' && !Array.isArray(input) && (Object.hasOwn(input, 'learning_decision') || Object.hasOwn(input, 'learningDecision'))) {
+    const { learning_decision: _ld1, learningDecision: _ld2, ...rest } = input;
+    reviewPayload = rest;
+  }
   const recordRoot = planRecordRoot(workspace, plan);
   const recordHome = plan ? planHome(workspace, plan, flags.harnessHome) : flags.harnessHome;
   const flagPacketId = flags.packet ? resolvePacketId({ recordRoot, recordHome, plan, rawPacketId: flags.packet }) : null;
-  const inputPacketId = input && typeof input === 'object' && typeof input.packet === 'string'
-    ? resolvePacketId({ recordRoot, recordHome, plan, rawPacketId: input.packet })
+  const inputPacketId = reviewPayload && typeof reviewPayload === 'object' && typeof reviewPayload.packet === 'string'
+    ? resolvePacketId({ recordRoot, recordHome, plan, rawPacketId: reviewPayload.packet })
     : null;
   if (flagPacketId && inputPacketId && inputPacketId !== flagPacketId) {
     throw usage('--packet must match input.packet');
   }
   const effectivePacketId = flagPacketId || inputPacketId || null;
-  const normalizedInput = input && typeof input === 'object' && !Array.isArray(input) && effectivePacketId
-    ? { ...input, packet: effectivePacketId }
-    : input;
+  const normalizedInput = reviewPayload && typeof reviewPayload === 'object' && !Array.isArray(reviewPayload) && effectivePacketId
+    ? { ...reviewPayload, packet: effectivePacketId }
+    : reviewPayload;
   // Loaded on demand: decision-agent already imports this module, and only assembly with verifications reads it.
   let verificationFor;
   if (normalizedInput?.verifications !== undefined) {
@@ -426,6 +527,65 @@ export async function reviewResultOf(argv) {
       scopeViolations: verifyRes.scopeViolations || [],
     };
   }
+  let compoundSummary = null;
+  let completedSummary = null;
+  if (flags.complete && result.status === 'ok' && verifySummary?.outcome === 'passed' && !flags.dryRun) {
+    const [{ runCompound }, { updatePlanDecision }, { planRevision }, { harnessGlobalHome }] = await Promise.all([
+      import('./compound.mjs'),
+      import('./plan-update.mjs'),
+      import('./plan-decisions.mjs'),
+      import('./paths.mjs'),
+    ]);
+    const targetPlanPath = plan?.path || flags.plan || readSession(workspace, { home: flags.harnessHome || flags.home })?.activePlan || null;
+    const compoundRes = await runCompound({
+      workspace,
+      copilotHome,
+      flags: {
+        ...flags,
+        plan: targetPlanPath,
+        learningDecision: '-',
+        learningDecisionData: inlineLearningDecision,
+      },
+      log: () => {},
+    });
+    compoundSummary = {
+      pass: Boolean(compoundRes.pass),
+      exitCode: compoundRes.exitCode,
+      decision: compoundRes.decision || compoundRes.kind || null,
+      blockedReason: compoundRes.blockedReason || null,
+    };
+    if (compoundRes.pass && compoundRes.exitCode === 0) {
+      const completePlanPath = compoundRes.plan || targetPlanPath;
+      const home = flags.harnessHome || harnessGlobalHome();
+      if (!completePlanPath) {
+        completedSummary = { ok: false, status: 'blocked', revision: null, error: 'no plan associated with compound result' };
+      } else {
+        try {
+          const reloaded = loadPlan(workspace, completePlanPath, { home });
+          if (!reloaded) throw new Error('plan is unreadable');
+          const expect = planRevision(reloaded.text);
+          const compRes = updatePlanDecision({
+            workspace,
+            home,
+            planPath: reloaded.path,
+            input: { version: 1, id: 'op-compound-complete', action: 'complete', expect },
+            copilotHome,
+            dryRun: false,
+            flags,
+          });
+          const ok = compRes.status === 'ok';
+          completedSummary = {
+            ok,
+            status: compRes.status,
+            revision: compRes.revision || expect,
+            error: ok ? null : ((compRes.missing || []).join('; ') || 'completion blocked'),
+          };
+        } catch (err) {
+          completedSummary = { ok: false, status: 'blocked', revision: null, error: err?.message || String(err) };
+        }
+      }
+    }
+  }
   const recordPath = `reviews/records/${result.id}.json`;
   if (flags.compact) {
     const missingReviewers = result.coverage?.missing || [];
@@ -456,6 +616,8 @@ export async function reviewResultOf(argv) {
       criticalCount: findings.filter(f => f.severity === 'P1').length,
       findings,
       ...(verifySummary ? { verify: verifySummary } : {}),
+      ...(compoundSummary ? { compound: compoundSummary } : {}),
+      ...(completedSummary ? { completed: completedSummary } : {}),
     };
   }
   const rendered = renderReview({ ...result, recordPath });
@@ -467,11 +629,18 @@ export async function reviewResultOf(argv) {
     reportOmittedRows: rendered.omittedRows,
     persisted: !flags.dryRun,
     ...(verifySummary ? { verify: verifySummary } : {}),
+    ...(compoundSummary ? { compound: compoundSummary } : {}),
+    ...(completedSummary ? { completed: completedSummary } : {}),
   };
 }
 
 export async function cmdReview(argv) {
   const result = await reviewResultOf(argv);
   console.log(redactedJson(result));
-  return (result.status === 'blocked' || (result.verify && result.verify.outcome !== 'passed')) ? 1 : 0;
+  return (
+    result.status === 'blocked'
+    || (result.verify && result.verify.outcome !== 'passed')
+    || (result.compound && !result.compound.pass)
+    || (result.completed && !result.completed.ok)
+  ) ? 1 : 0;
 }

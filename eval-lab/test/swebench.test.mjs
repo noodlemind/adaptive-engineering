@@ -97,11 +97,12 @@ test('scoreSweBenchResult computes failToPassRate, passToPassRate, and gatedAllP
     aeCalls: [
       { command: 'ae orient --read --context-version 2 --deliver --compact', exitCode: 0 },
       { command: 'ae plan-new --file - --start --compact --json', exitCode: 0 },
-      { command: 'ae review assemble --packet latest --base HEAD --verify --compact --file - --json', exitCode: 0 },
+      { command: 'ae review assemble --packet latest --base HEAD --verify --complete --compact --file - --json', exitCode: 0 },
     ],
     armDef: { id: 'ae-both', attach: 'both' },
   });
   assert.equal(batchedVerify.governance.flags.verified, true);
+  assert.equal(batchedVerify.governance.flags.compounded, true);
   assert.equal(batchedVerify.governance.passed, true);
 });
 

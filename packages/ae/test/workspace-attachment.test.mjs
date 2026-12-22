@@ -70,6 +70,9 @@ test('init-repo --attach cli writes AGENTS.md, stages external plugin, and is id
   assert.ok(agents.includes(MANAGED_BEGIN));
   assert.ok(agents.includes(MANAGED_END));
   assert.match(agents, /ae orient --read --context-version 2 --deliver/);
+  assert.match(agents, /Deliver \(default\)/);
+  assert.match(agents, /unimplemented stubs/);
+  assert.match(agents, /--verify --complete --compact/);
   assert.doesNotMatch(agents, /ae_orient/);
 
   // Corpus staged externally, never inside product repo.

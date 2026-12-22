@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
+
+function fixture(t, { exitCode = 0 } = {}) {
+  const rawRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-rev-evo6-'));
+  const root = fs.realpathSync.native(rawRoot);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const workspace = path.join(root, 'repo');
+  const home = path.join(root, 'ae-home');
+  const copilotHome = path.join(root, 'copilot-home');
+  fs.mkdirSync(path.join(workspace, '.ae-project'), { recursive: true });
+  fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(workspace, 'tests'), { recursive: true });
+  fs.mkdirSync(copilotHome, { recursive: true });
+
+  const git = args => {
+    const r = spawnSync('git', args, { cwd: workspace, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  git(['init', '-q']);
+  git(['config', 'user.name', 'Test']);
+  git(['config', 'user.email', 'test@example.test']);
+  fs.writeFileSync(path.join(workspace, 'src', 'flags.py'), 'def is_enabled(v):\n    return v == "1"\n');
+  fs.writeFileSync(path.join(workspace, 'src', 'unrelated.py'), 'def nope():\n    return 0\n');
+  fs.writeFileSync(path.join(workspace, 'tests', 'test_flags.py'), 'def test_is_enabled():\n    assert True\n');
+  fs.writeFileSync(path.join(workspace, 'tests', 'test_unrelated.py'), 'def test_nope():\n    assert True\n');
+  fs.writeFileSync(
+    path.join(workspace, '.ae-project', 'checks.yaml'),
+    `version: 1\nchecks:\n  repo-check:\n    command: [${JSON.stringify(process.execPath)}, "-e", ${JSON.stringify(`process.exit(${exitCode})`)}]\n    timeout_seconds: 30\n    proof: behavior\n`,
+  );
+  git(['add', '.']);
+  git(['commit', '-qm', 'init']);
+
+  const env = { ...process.env, HOME: root, HARNESS_HOME: home };
+  const ae = (args, input) => spawnSync(process.execPath, [binPath, ...args], {
+    cwd: workspace,
+    encoding: 'utf8',
+    env,
+    ...(input !== undefined ? { input: typeof input === 'string' ? input : JSON.stringify(input) } : {}),
+  });
+  const trust = ae(['trust', 'approve', '--workspace', workspace, '--ae-home', home, '--copilot-home', copilotHome, '--json']);
+  assert.equal(trust.status, 0, trust.stderr || trust.stdout);
+  return { root, workspace, home, copilotHome, git, ae };
+}
+
+function createStartedPlan(f) {
+  const res = f.ae(['plan-new', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--file', '-', '--start', '--compact', '--json'], {
+    version: 1,
+    format: 'short',
+    slug: 'flags-fix',
+    goal: 'Handle env flags cleanly',
+    acceptance: ['Handles truthy/falsy variants'],
+    constraints: ['Minimal diff'],
+    scope: ['src/flags.py'],
+    check: 'repo-check',
+  });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const parsed = JSON.parse(res.stdout);
+  assert.equal(parsed.gate.pass, true);
+  assert.ok(parsed.path, 'plan-new --compact should return path');
+  return parsed.path;
+}
+
+function fillTemplate(template, existingTest) {
+  const out = structuredClone(template);
+  for (const r of out.results) {
+    if (Array.isArray(r.flow_ledger)) {
+      r.flow_ledger = r.flow_ledger.map(row => ({
+        ...row,
+        entry: 'is_enabled',
+        ...(row.flow_class === 'positive'
+          ? {
+              input: 'os.environ=true',
+              path: ['src/flags.py:1'],
+              expected: 'True',
+              observed: 'True',
+              verdict: existingTest ? 'pass' : 'gap',
+              test: existingTest ? `${existingTest}: test_is_enabled` : null,
+              finding: null,
+            }
+          : {}),
+      }));
+    }
+  }
+  return out;
+}
+
+test('review prepare --compact surfaces relatedTests and evo6 diff-triggered probeHints', t => {
+  const f = fixture(t);
+  const plan = createStartedPlan(f);
+  fs.writeFileSync(
+    path.join(f.workspace, 'src', 'flags.py'),
+    [
+      'import os',
+      'def is_enabled(v=None, retry=0, max_retries=3):',
+      '    if v is None:',
+      '        return None',
+      '    if retry >= max_retries:',
+      '        return False',
+      '    raw = os.environ.get("FLAG_ENABLED", v)',
+      '    return str(raw).lower() in ("1", "true")',
+      '',
+    ].join('\n'),
+  );
+  const res = f.ae(['review', 'prepare', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--base', 'HEAD', '--compact', '--json']);
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const pkt = JSON.parse(res.stdout);
+  assert.equal(pkt.relatedTests[0], 'tests/test_flags.py');
+  assert.equal(pkt.existingTestFiles[0], 'tests/test_flags.py');
+  const joined = pkt.probeHints.join('\n');
+  assert.match(joined, /tests\/test_flags\.py/);
+  assert.match(joined, /Root-cause check/);
+  assert.match(joined, /Flag-parsing check/);
+  assert.match(joined, /Boundary check/);
+});
+
+test('review assemble --verify --complete validates flags and completes plan atomically', t => {
+  const f = fixture(t);
+  const plan = createStartedPlan(f);
+  fs.writeFileSync(
+    path.join(f.workspace, 'src', 'flags.py'),
+    'def is_enabled(v):\n    return str(v).strip().lower() in ("1", "true", "yes")\n',
+  );
+  const prepRes = f.ae(['review', 'prepare', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--base', 'HEAD', '--compact', '--json']);
+  assert.equal(prepRes.status, 0, prepRes.stderr || prepRes.stdout);
+  const pkt = JSON.parse(prepRes.stdout);
+  const filled = fillTemplate(pkt.assembleTemplate, pkt.relatedTests[0]);
+
+  // Missing --verify must fail exit 2.
+  const noVerify = f.ae(['review', 'assemble', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--packet', 'latest', '--base', 'HEAD', '--complete', '--compact', '--file', '-', '--json'], {
+    ...filled,
+    learning_decision: { operation: 'op-c1', decision: 'no-learning', rationale: 'trivial' },
+  });
+  assert.equal(noVerify.status, 2);
+
+  // Missing learning_decision must fail exit 2.
+  const noLd = f.ae(['review', 'assemble', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--compact', '--file', '-', '--json'], filled);
+  assert.equal(noLd.status, 2);
+
+  // Happy path completes review + verify + compound + plan complete in 1 call.
+  const okRes = f.ae(['review', 'assemble', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--compact', '--file', '-', '--json'], {
+    ...filled,
+    learning_decision: { operation: 'op-c1', decision: 'no-learning', rationale: 'straightforward fix' },
+  });
+  assert.equal(okRes.status, 0, okRes.stderr || okRes.stdout);
+  const ok = JSON.parse(okRes.stdout);
+  assert.equal(ok.status, 'ok');
+  assert.equal(ok.verify.outcome, 'passed');
+  assert.equal(ok.compound.pass, true);
+  assert.equal(ok.completed.ok, true);
+});
+
+test('review assemble --verify --complete refuses compound/complete when verify fails', t => {
+  const f = fixture(t, { exitCode: 1 });
+  const plan = createStartedPlan(f);
+  fs.writeFileSync(
+    path.join(f.workspace, 'src', 'flags.py'),
+    'def is_enabled(v):\n    return False\n',
+  );
+  const prepRes = f.ae(['review', 'prepare', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--base', 'HEAD', '--compact', '--json']);
+  assert.equal(prepRes.status, 0, prepRes.stderr || prepRes.stdout);
+  const pkt = JSON.parse(prepRes.stdout);
+  const filled = fillTemplate(pkt.assembleTemplate, pkt.relatedTests[0]);
+
+  const failRes = f.ae(['review', 'assemble', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--compact', '--file', '-', '--json'], {
+    ...filled,
+    learning_decision: { operation: 'op-c1', decision: 'no-learning', rationale: 'should not run' },
+  });
+  assert.equal(failRes.status, 1);
+  const fail = JSON.parse(failRes.stdout);
+  assert.equal(fail.status, 'ok');
+  assert.notEqual(fail.verify.outcome, 'passed');
+  assert.equal(fail.compound, undefined);
+  assert.equal(fail.completed, undefined);
+});

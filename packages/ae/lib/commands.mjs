@@ -58,6 +58,7 @@ import { createTreesitterExtract, packageGrammarRoots } from './repo-map/treesit
 import { writeCodebaseMap } from './repo-map/index.mjs';
 import { KNOWLEDGE_COMMIT_MODES, KNOWLEDGE_MODES, inertLine, listLearnings, readStoreConfig, storeDir, writeStaleExclusions, writeStoreConfig, writeFeedbackConfig, writeRecheckConfig } from './knowledge/store.mjs';
 import { assertNoSymlinkAncestors } from './fs-safe.mjs';
+import { collectWorkspaceIntel } from './workspace-intel.mjs';
 import { readOrientSlice } from './orient-read.mjs';
 import { prepareGraph } from './graph.mjs';
 import { runOrient } from './orient.mjs';
@@ -874,7 +875,7 @@ export async function computeOrientResult(argv) {
   return { flags, workspace, copilotHome, query, result, read: false };
 }
 
-function compactOrientResult(result) {
+function compactOrientResult(result, { workspace, query } = {}) {
   if (!result || typeof result !== 'object') return result;
   const slice = result.slice || null;
   const trustSrc = slice?.trust || result.trust || null;
@@ -883,6 +884,15 @@ function compactOrientResult(result) {
   const learningsSrc = Array.isArray(slice?.learnings) ? slice.learnings : Array.isArray(result.learnings) ? result.learnings : [];
   const plansSrc = Array.isArray(slice?.plans) ? slice.plans : Array.isArray(result.plans) ? result.plans : [];
   const repoDeltaSrc = slice?.repoDelta || result.repoDelta || null;
+  let workspaceIntel = null;
+  if (workspace) {
+    try {
+      const collected = collectWorkspaceIntel({ workspace, query });
+      if (collected && Object.keys(collected).length) workspaceIntel = collected;
+    } catch {
+      // Advisory intelligence must never break orient.
+    }
+  }
   return {
     schema: result.schema || null,
     contextId: result.contextId || null,
@@ -907,6 +917,7 @@ function compactOrientResult(result) {
         ...(readinessSrc.ready ? {} : { message: readinessSrc.message || null }),
       };
     })() : null,
+    ...(workspaceIntel ? { workspaceIntel } : {}),
     ...(plansSrc.length ? { plans: plansSrc.map(p => ({ path: p.path, status: p.status, phase: p.phase ?? null })) } : {}),
     ...(learningsSrc.length ? { recalledLearnings: learningsSrc.slice(0, 8).map(l => ({ id: l.id, title: l.title || l.claim || null })) } : {}),
     ...((slice?.intentSources || result.intentSources || []).length ? { intentSources: slice?.intentSources || result.intentSources } : {}),
@@ -928,7 +939,7 @@ function compactOrientResult(result) {
 export async function cmdOrient(argv) {
   const computed = await computeOrientResult(argv);
   if (computed.read) {
-    emitJson(computed.flags, computed.flags.compact ? compactOrientResult(computed.result) : computed.result);
+    emitJson(computed.flags, computed.flags.compact ? compactOrientResult(computed.result, { workspace: computed.workspace, query: computed.query }) : computed.result);
     return 0;
   }
   const { flags, workspace, query, result } = computed;

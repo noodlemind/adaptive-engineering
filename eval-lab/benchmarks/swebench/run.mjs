@@ -119,7 +119,7 @@ export function scoreSweBenchResult({ failToPass, passToPass, f2pResults, p2pRes
       gated: (aeCalls || []).some(c => (/\bgate\b|ae_gate|\bplan-new\b[^\n]*--start|\bplan-update\b[^\n]*\bstart\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
       reviewed: cmds.some(c => /\breview\s+assemble\b|ae_review_assemble/.test(c)),
       verified: (aeCalls || []).some(c => /\bverify\b|ae_verify/.test(String(c.command || '')) || (/--verify\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
-      compounded: cmds.some(c => /\bcompound\b|ae_compound/.test(c)),
+      compounded: (aeCalls || []).some(c => /\bcompound\b|ae_compound/.test(String(c.command || '')) || (/\breview\s+assemble\b/.test(String(c.command || '')) && /--complete\b/.test(String(c.command || '')) && (c.exitCode === 0 || c.exitCode === undefined))),
     };
     governance = {
       applicable: true,
@@ -160,9 +160,7 @@ function buildSwePrompt(instance, armDef) {
   if (armDef.attach) {
     lines.push(
       '',
-      'Follow the Adaptive Engineering (AE) lifecycle from `AGENTS.md`:',
-      '- Orient first with `ae orient --read --context-version 2 --deliver --compact --query "<issue>" --json`.',
-      '- Create a short plan (using check `repo-check`), start it, pass `ae gate --phase implement`, edit minimally, run `ae review prepare --base HEAD --compact` + `ae review assemble --compact`, run `ae verify --base HEAD --compact`, compound any useful learning, and complete the plan.',
+      'Follow the Adaptive Engineering (AE) lifecycle in `AGENTS.md` (using check `repo-check`).',
     );
   }
   return lines.join('\n');
