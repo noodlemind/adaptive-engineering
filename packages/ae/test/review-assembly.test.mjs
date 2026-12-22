@@ -390,6 +390,39 @@ test('document review definition drift still stales a standalone packet', t => {
   assert.match(result.stderr + result.stdout, /stale|changed/i);
 });
 
+test('review prepare rejects an explicitly selected missing context file', t => {
+  const f = fixture(t);
+  const result = f.cli('prepare', '--plan', f.plan, '--base', 'HEAD', '--file', 'src/missing-context.js');
+  assert.notEqual(result.status, 0, result.stderr + result.stdout);
+  assert.doesNotMatch(result.stdout, /"id":\s*"[a-f0-9]{64}"/);
+});
+
+test('review prepare still accepts a deleted changed file without an explicit missing selection', t => {
+  const f = fixture(t, { changed: false });
+  fs.writeFileSync(path.join(f.ws, 'src/example.js'), 'export const value = 2;\n');
+  fs.rmSync(path.join(f.ws, 'src/example.js'));
+  const result = f.cli('prepare', '--plan', f.plan, '--base', 'HEAD');
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const packet = JSON.parse(result.stdout);
+  assert.equal(packet.preparation.refs.some(ref => ref.path === 'src/example.js' && ref.state === 'missing' && ref.sha256 === null), true);
+});
+
+test('review prepare records a missing corpus definition instead of claiming the scope changed', t => {
+  const f = fixture(t, { copyPackage: true });
+  fs.rmSync(path.join(f.packageRoot, 'corpus/agents/spec-flow-analyzer.agent.md'));
+  const result = f.cli('prepare', '--plan', f.plan, '--base', 'HEAD');
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const packet = JSON.parse(result.stdout);
+  assert.equal(packet.preparation.failures.some(message => message === 'Review definition unavailable: agents/spec-flow-analyzer.agent.md'), true);
+  assert.equal(packet.preparation.sources.some(source => source.path === 'agents/spec-flow-analyzer.agent.md' && source.state === 'missing' && source.sha256 === null), true);
+  assert.doesNotMatch(result.stderr + result.stdout, /Review scope changed during preparation/);
+  const assembled = f.assemble(packet, packet.required.map(clean));
+  assert.equal(assembled.status, 2, assembled.stderr + assembled.stdout);
+  assert.match(assembled.stderr + assembled.stdout, /Review definition unavailable: agents\/spec-flow-analyzer\.agent\.md/);
+  assert.doesNotMatch(assembled.stderr + assembled.stdout, /stale/);
+});
+
+
 test('governing policy drift still stales a standalone document packet', t => {
   const f = fixture(t, { changed: false });
   const packet = prepareDocument(f, f.plan);

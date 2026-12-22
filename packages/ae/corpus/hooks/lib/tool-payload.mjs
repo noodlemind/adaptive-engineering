@@ -32,7 +32,7 @@ export const TERMINAL_TOOLS = new Set([
   'Bash',
 ]);
 
-const SKILL_READ_TOOLS = new Set([
+export const SKILL_READ_TOOLS = new Set([
   'read',
   'Read',
   'read_file',
@@ -40,7 +40,27 @@ const SKILL_READ_TOOLS = new Set([
   'copilot_readFile',
   'read_skill',
   'readSkill',
+  'skill',
 ]);
+
+const HOST_SESSION_KEYS = ['session_id', 'sessionId', 'conversation_id', 'conversationId'];
+const HOST_SESSION_CONTROL = /[\u0000-\u001f\u007f]/;
+
+function validHostSessionId(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 200 && value.trim() === value && !HOST_SESSION_CONTROL.test(value);
+}
+
+export function hostSessionIdentity(payload = {}) {
+  const present = [];
+  for (const key of HOST_SESSION_KEYS) {
+    if (!Object.hasOwn(payload, key) || payload[key] === undefined || payload[key] === null) continue;
+    present.push(payload[key]);
+  }
+  if (!present.length) return { id: null, valid: true, conflict: false };
+  const conflict = present.some(value => value !== present[0]);
+  const valid = !conflict && present.every(validHostSessionId);
+  return { id: valid ? present[0] : null, valid, conflict };
+}
 
 export const READ_ONLY_TOOLS = new Set([
   ...SKILL_READ_TOOLS,
@@ -1195,20 +1215,77 @@ export function normalizeToolPayload(payload = {}) {
     targets: uniqueTargets,
     mkdirTargets: [...new Set(shell.mkdirTargets)],
     targetResolved: !terminalEffects.hasOpaque && (!mutation || uniqueTargets.length > 0),
-    sessionId: payload.session_id || payload.sessionId || null,
+    sessionId: hostSessionIdentity(payload).id,
+    sessionIdentityValid: hostSessionIdentity(payload).valid,
     hookEvent: payload.hook_event_name || payload.hookEventName || null,
     workspace: resolvedWorkspace,
   };
 }
 
+function mutationSignals(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return [];
+  const signals = [];
+  const type = Object.hasOwn(result, 'result_type') ? result.result_type : Object.hasOwn(result, 'resultType') ? result.resultType : undefined;
+  if (type !== undefined) signals.push(type === 'success' ? 'success' : 'failure');
+  if (result.success === true) signals.push('success');
+  if (result.success === false || result.error || result.is_error === true || result.isError === true || result.failed === true) signals.push('failure');
+  return signals;
+}
+
+export function hasParentTraversal(value) {
+  if (typeof value !== 'string') return false;
+  let text = value.replaceAll('\\', '/');
+  if (/^file:/i.test(text)) {
+    if (/[\u0000-\u001f\u007f]/.test(text)) return true;
+    const cut = text.search(/[?#]/);
+    if (cut >= 0) text = text.slice(0, cut);
+    text = text.replace(/^file:\/\//i, '/');
+    try { text = decodeURIComponent(text); } catch { return true; }
+  } else {
+    try { text = decodeURIComponent(text); } catch {}
+  }
+  return text.replace(/^[A-Za-z]:/, '').split(/[\\/]/).includes('..');
+}
+
+export function filesystemPath(value) {
+  if (typeof value !== 'string' || !/^file:/i.test(value.replaceAll('\\', '/'))) return value;
+  let uri = value.replaceAll('\\', '/');
+  const cut = uri.search(/[?#]/);
+  if (cut >= 0) uri = uri.slice(0, cut);
+  try { return fileURLToPath(uri); }
+  catch {
+    try { return decodeURIComponent(uri.replace(/^file:\/\//i, '/')); }
+    catch { return value; }
+  }
+}
+
+export function toolMutationConflict(payload = {}) {
+  if (Object.hasOwn(payload, 'hook_event_name') && Object.hasOwn(payload, 'hookEventName') && payload.hook_event_name !== payload.hookEventName) return true;
+  const outcomes = [];
+  if (payload.success === true || payload.ok === true) outcomes.push('success');
+  if (payload.success === false || payload.ok === false || payload.error || payload.tool_error || payload.toolError || payload.is_error === true || payload.isError === true || payload.failed === true) outcomes.push('failure');
+  if (['PostToolUseFailure', 'postToolUseFailure'].includes(payload.hook_event_name || payload.hookEventName)) outcomes.push('failure');
+  for (const result of [payload.tool_response, payload.tool_result, payload.toolResult]) {
+    if (result == null || typeof result === 'string') continue;
+    if (typeof result !== 'object' || Array.isArray(result)) return true;
+    if (Object.hasOwn(result, 'result_type') && Object.hasOwn(result, 'resultType') && result.result_type !== result.resultType) return true;
+    outcomes.push(...mutationSignals(result));
+  }
+  return outcomes.includes('success') && outcomes.includes('failure');
+}
+
 export function toolMutationSucceeded(payload = {}) {
   if (payload.success === false || payload.ok === false) return false;
   if (payload.error || payload.tool_error || payload.toolError) return false;
+  if (payload.is_error === true || payload.isError === true || payload.failed === true) return false;
+  if (toolMutationConflict(payload)) return false;
   if (['PostToolUseFailure', 'postToolUseFailure'].includes(payload.hook_event_name || payload.hookEventName)) return false;
   for (const result of [payload.tool_response, payload.tool_result, payload.toolResult]) {
-    if (!result || typeof result !== 'object') continue;
-    const type = result.result_type ?? result.resultType;
-    if (result.success === false || result.error || type !== undefined && type !== 'success') return false;
+    if (result == null) continue;
+    if (typeof result === 'string') continue;
+    if (typeof result !== 'object' || Array.isArray(result)) return false;
+    const type = Object.hasOwn(result, 'result_type') ? result.result_type : Object.hasOwn(result, 'resultType') ? result.resultType : undefined;
+    if (result.success === false || result.error || result.is_error === true || result.isError === true || result.failed === true || type !== undefined && type !== 'success') return false;
   }
   return true;
 }
@@ -1217,20 +1294,18 @@ export function activatedSkillFromPayload(payload = {}) {
   if (payload.truncated === true || payload.tool_response?.truncated === true) return null;
   const normalized = normalizeToolPayload(payload);
   if (!SKILL_READ_TOOLS.has(normalized.toolName)) return null;
+  const input = normalized.toolInput || {};
+  const aliasKeys = ['skill', 'skillName', 'name'].filter(key => Object.hasOwn(input, key));
+  if (aliasKeys.some(key => typeof input[key] !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input[key]))) return null;
+  const aliases = aliasKeys.map(key => input[key]);
+  if (aliases.length > 1 && !aliases.every(value => value === aliases[0])) return null;
+  if (aliases.length && /skill/i.test(normalized.toolName)) return aliases[0].toLowerCase();
 
-  const candidates = [
-    ...normalized.targets,
-    normalized.toolInput?.skill,
-    normalized.toolInput?.skillName,
-    normalized.toolInput?.name,
-  ].filter((value) => typeof value === 'string');
+  const candidates = normalized.targets.filter((value) => typeof value === 'string');
   for (const candidate of candidates) {
-    const value = candidate.replace(/\\/g, '/');
+    const value = String(filesystemPath(candidate)).replace(/\\/g, '/');
     const pathMatch = value.match(/(?:^|\/)skills\/([a-z0-9]+(?:-[a-z0-9]+)*)\/SKILL\.md(?:$|[?#])/i);
     if (pathMatch) return pathMatch[1].toLowerCase();
-    if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(value) && /skill/i.test(normalized.toolName)) {
-      return value.toLowerCase();
-    }
   }
   return null;
 }

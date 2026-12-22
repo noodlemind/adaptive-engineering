@@ -159,9 +159,9 @@ function planPriority(p) {
   return score;
 }
 
-export function pickActivePlan(workspace, session, planMatches, allPlanRels = []) {
+export function pickActivePlan(workspace, session, planMatches, allPlanRels = [], { home } = {}) {
   if (session?.activePlan) {
-    const p = loadPlan(workspace, session.activePlan);
+    const p = loadPlan(workspace, session.activePlan, { home });
     if (isActivePlan(p)) return p;
   }
   const candidates = new Set([
@@ -169,7 +169,7 @@ export function pickActivePlan(workspace, session, planMatches, allPlanRels = []
     ...allPlanRels,
   ]);
   const loaded = [...candidates]
-    .map((rel) => loadPlan(workspace, rel))
+    .map((rel) => loadPlan(workspace, rel, { home }))
     .filter((plan) => plan && plan.status !== 'done')
     .sort((a, b) => planPriority(b) - planPriority(a));
   return loaded[0] || null;

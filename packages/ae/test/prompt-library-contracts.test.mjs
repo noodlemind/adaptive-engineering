@@ -201,6 +201,7 @@ test('engineer agent is frozen, thin, and leaves the delivery checklist to the h
   assert.match(engineer, /Check readiness apart from trust/);
   assert.match(engineer, /Compound before completion\/cleanup/);
   assert.match(engineer, /after commit\/merge revalidate final HEAD/);
+  assert.match(engineer, /performance-engineering\.md/);
   assert.match(engineer, /adaptive-lifecycle\.md/);
   assert.match(engineer, /Give current AE proof\./);
   assert.match(engineer, /architect\/SKILL\.md/);

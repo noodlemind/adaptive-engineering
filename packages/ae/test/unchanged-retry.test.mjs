@@ -66,10 +66,10 @@ function edit(c, file) {
   });
 }
 
-function stop(c) {
+function stop(c, overrides = {}) {
   return spawnSync(process.execPath, [stopHook], {
     cwd: c.ws,
-    input: JSON.stringify({ cwd: c.ws, workspace: c.ws, hook_event_name: 'Stop', stop_hook_active: false }),
+    input: JSON.stringify({ cwd: c.ws, workspace: c.ws, hook_event_name: 'Stop', stop_hook_active: false, ...overrides }),
     encoding: 'utf8',
     env: hookEnv(c),
   });
@@ -135,6 +135,91 @@ test('verify stores the normalized diff and the next unchanged edit is unchanged
   fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), 'export const value = 3;\n');
   const changed = jsonLine(edit(c, 'src/example.js'));
   assert.equal(changed.continue, true);
+});
+
+test('invalid Stop identity retry allows pending verification without recording completion', () => {
+  const c = ctx();
+  const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
+  assert.equal(gate.status, 0, gate.stderr + gate.stdout);
+  assert.equal(jsonLine(edit(c, 'src/example.js')).continue, true);
+  recordEdit(c, 'src/example.js');
+  const first = jsonLine(stop(c, { session_id: 'alpha', conversation_id: 'beta' }));
+  assert.equal(first.decision, 'block');
+  assert.match(first.reason || '', /host session identity is invalid/);
+  assert.doesNotMatch(first.reason || '', /ae verify|ae compound|ae plan-update/);
+  const retry = jsonLine(stop(c, { session_id: 'alpha', conversation_id: 'beta', stop_hook_active: true }));
+  assert.notEqual(retry.decision, 'block', JSON.stringify(retry));
+  assert.match(retry.systemMessage || '', /host session identity is invalid/);
+  assert.match(retry.systemMessage || '', /pending|verification/i);
+  assert.equal(sessionOf(c).lastCompletedEditAt, undefined);
+});
+
+test('a string false stop_hook_active does not treat the first invalid Stop as a retry', () => {
+  const c = ctx();
+  const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
+  assert.equal(gate.status, 0, gate.stderr + gate.stdout);
+  assert.equal(jsonLine(edit(c, 'src/example.js')).continue, true);
+  recordEdit(c, 'src/example.js');
+  const first = jsonLine(stop(c, { session_id: 'alpha', conversation_id: 'beta', stop_hook_active: 'false' }));
+  assert.equal(first.decision, 'block', JSON.stringify(first));
+  assert.match(first.reason || '', /host session identity is invalid/);
+  assert.doesNotMatch(first.reason || '', /ae verify|ae compound|ae plan-update/);
+});
+
+test('the first invalid Stop identity blocks under warn and observe enforcement', () => {
+  for (const enforcement of ['warn', 'observe']) {
+    const c = ctx();
+    const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
+    assert.equal(gate.status, 0, gate.stderr + gate.stdout);
+    assert.equal(jsonLine(edit(c, 'src/example.js')).continue, true);
+    recordEdit(c, 'src/example.js');
+    const first = jsonLine(spawnSync(process.execPath, [stopHook], {
+      cwd: c.ws,
+      input: JSON.stringify({ cwd: c.ws, workspace: c.ws, hook_event_name: 'Stop', stop_hook_active: false, session_id: 'alpha', conversation_id: 'beta' }),
+      encoding: 'utf8',
+      env: { ...hookEnv(c), HARNESS_ENFORCEMENT: enforcement },
+    }));
+    assert.equal(first.decision, 'block', `${enforcement}: ${JSON.stringify(first)}`);
+    assert.match(first.reason || first.systemMessage || '', /host session identity is invalid/);
+    assert.doesNotMatch(JSON.stringify(first), /ae verify|ae compound|ae plan-update/);
+  }
+});
+
+test('an invalid Stop identity retry still allows when runtime homes conflict', () => {
+  const c = ctx();
+  const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
+  assert.equal(gate.status, 0, gate.stderr + gate.stdout);
+  assert.equal(jsonLine(edit(c, 'src/example.js')).continue, true);
+  recordEdit(c, 'src/example.js');
+  const first = jsonLine(stop(c, { session_id: 'alpha', conversation_id: 'beta' }));
+  assert.equal(first.decision, 'block');
+  const otherHome = fs.mkdtempSync(path.join(os.tmpdir(), 'unchanged-retry-other-'));
+  const retry = jsonLine(spawnSync(process.execPath, [stopHook], {
+    cwd: c.ws,
+    input: JSON.stringify({ cwd: c.ws, workspace: c.ws, hook_event_name: 'Stop', stop_hook_active: true, session_id: 'alpha', conversation_id: 'beta' }),
+    encoding: 'utf8',
+    env: { ...hookEnv(c), AE_HOME: c.harnessHome, HARNESS_HOME: otherHome },
+  }));
+  assert.notEqual(retry.decision, 'block', JSON.stringify(retry));
+  assert.match(retry.systemMessage || '', /host session identity is invalid/);
+  assert.equal(sessionOf(c).lastCompletedEditAt, undefined);
+});
+
+test('verified invalid Stop retry names the invalid identity once', () => {
+  const c = ctx();
+  const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
+  assert.equal(gate.status, 0, gate.stderr + gate.stdout);
+  assert.equal(jsonLine(edit(c, 'src/example.js')).continue, true);
+  recordEdit(c, 'src/example.js');
+  const verified = harness(c, ['verify', '--plan', c.plan, '--base', 'HEAD']);
+  assert.equal(verified.status, 0, verified.stderr + verified.stdout);
+  assert.equal(harness(c, ['compound', '--plan', c.plan, '--learning-decision', writeNoLearningDecision(c.ws)]).status, 0);
+  assert.equal(harness(c, ['plan-update', '--plan', c.plan, '--status', 'done']).status, 0);
+  const first = jsonLine(stop(c, { session_id: 'alpha', conversation_id: 'beta' }));
+  assert.equal(first.decision, 'block');
+  const retry = jsonLine(stop(c, { session_id: 'alpha', conversation_id: 'beta', stop_hook_active: true }));
+  assert.notEqual(retry.decision, 'block', JSON.stringify(retry));
+  assert.equal((retry.systemMessage || '').split('host session identity is invalid').length - 1, 1);
 });
 
 test('an edit that supplies different bytes is allowed after verify', () => {

@@ -40,6 +40,7 @@ Read these installed files with the host read tool. Do not search the product wo
 - **Persona definitions:** Read `<copilot-home>/skills/code-review/references/review-personas.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/code-review/references/review-personas.md --json` prints the same file.
 - **Findings schema:** Read `<copilot-home>/skills/code-review/references/findings-schema.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/code-review/references/findings-schema.md --json` prints the same file.
 - **Flow tracing:** Read `<copilot-home>/skills/code-review/references/flow-tracing.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/code-review/references/flow-tracing.md --json` prints the same file.
+- **Tour schema:** Read `<copilot-home>/skills/code-review/references/tour-schema.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/code-review/references/tour-schema.md --json` prints the same file.
 
 ## Workflow
 
@@ -135,7 +136,7 @@ When current coverage is complete and critical findings are resolved, run `ae ve
 
 For adaptive delivery, use the internal decision-agent to assess exact action scope and, separately, final readiness. Preserve named checks and specialist coverage: a favorable model verdict cannot discharge a failed check or missing independent review. Apply authorized repairs and repeat preparation/review/verification within the configured budget; the default remains at most two repair rounds. On exhaustion, report unfinished findings and the actual blocker rather than asking a human to approve an unverified readiness claim.
 
-Before a substantive human code or PR handoff, give a concise source-linked summary of purpose, changed behavior, verification evidence, residual risks, and focused review questions. Finish internal review before presenting the summary for human review; ready for human review does not imply human acceptance, merge, or release.
+Before a substantive human code or PR handoff, give a concise source-linked summary of purpose, changed behavior, verification evidence, residual risks, and focused review questions. Author that summary by piping the tour JSON to `ae review tour --packet <id> --file - --json`. Do not write the tour JSON to a product file. The piped document matches `<copilot-home>/skills/code-review/references/tour-schema.md`. Omit `--plan` when the packet is already bound to a plan. Finish internal review before presenting the summary for human review; ready for human review does not imply human acceptance, merge, or release.
 
 If verification reports missing check declarations, Engineer prepares the bounded configuration recovery described in `<copilot-home>/skills/create-primitive/references/named-checks.md`. `ae verify` can report diagnostics before that repair, but cannot pass delivery without its required checks. Refresh the affected plan/gate and review after authority changes, then continue automatically within the user's accepted scope.
 

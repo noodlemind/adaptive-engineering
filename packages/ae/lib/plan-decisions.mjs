@@ -12,6 +12,7 @@ import { locateVerification } from './verification-location.mjs';
 import { currentSkillActivation } from './skill-provenance.mjs';
 import { inspectHostIntent } from './host-intent.mjs';
 import { planHome } from './plan-authority.mjs';
+import { hostSessionIdentity } from '../corpus/hooks/lib/tool-payload.mjs';
 
 export const PLAN_ACTIONS = Object.freeze(['start', 'amend', 'progress', 'finding', 'gap', 'complete']);
 export const MAX_PLAN_TASKS_PER_PHASE = 1000;
@@ -191,7 +192,7 @@ export function applyPlanDecision(workspace, plan, input, { applyUpdate, recorde
       if (record || !Array.isArray(changes.skillsUsed) || !changes.skillsUsed.length || changes.skillsUsed.length > 32 || changes.skillsUsed.some(name => typeof name !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))) fail('skillsUsed requires bounded skill names on a full plan');
       if (fm.skills_used !== undefined && !Array.isArray(fm.skills_used)) fail('existing skill provenance is malformed');
       const session = readSession(workspace, { home });
-      if (typeof session?.sessionId !== 'string' || !session.sessionId) fail('skill provenance requires a current session identity');
+      if (!hostSessionIdentity({ sessionId: session?.sessionId }).id) fail('skill provenance requires a current session identity');
       for (const name of changes.skillsUsed) {
         const activation = session.activatedSkills?.[name], at = Date.parse(activation?.activatedAt || '');
         const start = session.sessionStartedAt === undefined ? null : Date.parse(session.sessionStartedAt);

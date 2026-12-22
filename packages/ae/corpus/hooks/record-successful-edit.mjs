@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeHookEvent } from './lib/events.mjs';
 import { readSessionState, writeSessionState } from './lib/session-state.mjs';
-import { normalizeToolPayload, toolMutationSucceeded } from './lib/tool-payload.mjs';
+import { normalizeToolPayload, toolMutationConflict, toolMutationSucceeded } from './lib/tool-payload.mjs';
 import { readSkillActivation } from './lib/skill-activation.mjs';
 import { observeNativeDecision, nativeSkillSources } from './lib/decision-bridge.mjs';
 import { observeDeliveryTool } from './lib/delivery-action.mjs';
@@ -30,11 +30,15 @@ catch (error) {
   writeHookEvent(normalized.workspace, payload, { type: 'post_tool', mutation: false, decision: 'decision-observation-unavailable', blockedReason: error.message });
 }
 const success = toolMutationSucceeded(payload);
-await observeDeliveryTool(payload, normalized, 'post', success);
+if (!['PostToolUseFailure', 'postToolUseFailure'].includes(normalized.hookEvent)) await observeDeliveryTool(payload, normalized, 'post', success);
 let sourceSelection = null;
 try { sourceSelection = await nativeSkillSources(payload); } catch { sourceSelection = []; }
 const activation = readSkillActivation(payload, { additionalSources: sourceSelection || [], restrictSources: sourceSelection !== null });
 const activatedSkill = activation?.skill;
+if (success && activatedSkill && normalized.sessionIdentityValid === false) {
+  output({ continue: true });
+  process.exit(0);
+}
 if (success && activatedSkill) {
   const session = readSessionState(normalized.workspace) || {};
   const activatedAt = new Date().toISOString();
@@ -85,7 +89,7 @@ const governed = relatives.filter(
 );
 let session = readSessionState(normalized.workspace);
 const opaque = normalized.terminalEffects.hasOpaque;
-const unknownEffect = opaque || Boolean(normalized.command) && !success;
+const unknownEffect = opaque || Boolean(normalized.command) && !success || toolMutationConflict(payload);
 
 if (unknownEffect || (success && governed.length > 0)) {
   if (!session) {
@@ -100,7 +104,7 @@ if (unknownEffect || (success && governed.length > 0)) {
       lastEditTool: normalized.toolName,
       lastEditTargets: unknownEffect ? [] : governed,
       lastEditEffect: unknownEffect ? 'unknown' : 'explicit',
-      lastEditSession: normalized.sessionId,
+      lastEditSession: normalized.sessionIdentityValid === false ? null : normalized.sessionId,
     };
     writeSessionState(normalized.workspace, session);
     writeHookEvent(normalized.workspace, payload, {
@@ -128,7 +132,7 @@ if (unknownEffect || (success && governed.length > 0)) {
   session.lastEditTool = normalized.toolName;
   session.lastEditTargets = unknownEffect ? [] : governed;
   session.lastEditEffect = unknownEffect ? 'unknown' : 'explicit';
-  session.lastEditSession = normalized.sessionId || session.sessionId || null;
+  session.lastEditSession = normalized.sessionIdentityValid === false ? null : (normalized.sessionId || session.sessionId || null);
   writeSessionState(normalized.workspace, session);
 }
 

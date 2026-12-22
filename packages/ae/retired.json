@@ -28,6 +28,11 @@
     "skills/references/engineer-starter-kit.md",
     "instructions/prompt-library-global.instructions.md",
     "instructions/aws-sdk.instructions.md",
-    "instructions/spring-boot.instructions.md"
+    "instructions/spring-boot.instructions.md",
+    "skills/caffeinated/references/experiment-workflow.md",
+    "skills/codebase-context/references/diagrams.md",
+    "skills/codebase-context/references/flow-models.md",
+    "skills/create-primitive/assets/formal-verification/check.mjs",
+    "skills/create-primitive/assets/state-model/check.mjs"
   ]
 }

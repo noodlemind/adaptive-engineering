@@ -1,7 +1,8 @@
 import { planRecordRoot, planHome, planTrustHome } from './plan-authority.mjs';
 import { readEvidence, validateEvidence } from './evidence.mjs';
 import { loadPolicy } from './policy.mjs';
-import { validateReview, recordHash, readReviewRecord, publishReviewRecord } from './review.mjs';
+import { adaptiveHandoffRequired, validateReview, recordHash, readReviewRecord, publishReviewRecord } from './review.mjs';
+import { discoverCapabilities } from './capability-catalog.mjs';
 import { validateLearningDecision } from './learning-record.mjs';
 import { withGitObservationCache } from './git-observation-cache.mjs';
 import path from 'node:path';
@@ -37,7 +38,8 @@ export function proofPrerequisites({ workspace, plan, copilotHome, home: fallbac
   const evidence = readEvidence(recordRoot, plan.path, { home });
   const proof = validateEvidence({ workspace, plan, evidence, maxAgeHours: policy.evidenceTtlHours, copilotHome, home });
   if (!proof.pass) return { pass: false, message: proof.message };
-  const review = validateReview({ workspace, plan, copilotHome, home });
+  const catalog = discoverCapabilities({ workspace, home, copilotHome, limit: 1 });
+  const review = validateReview({ workspace, plan, copilotHome, home, requireHandoff: adaptiveHandoffRequired(plan, catalog), base: evidence.binding.base });
   if (!review.pass) return { pass: false, message: review.message };
   if ((evidence.checks?.find(check => check.id === 'required-reviews')?.record || null) !== (review.record?.id || null)) return { pass: false, message: 'Collected review changed after verification; reverify against the current review record' };
   const critical = [...(plan.fm.reviews?.critical_open || []), ...review.critical];

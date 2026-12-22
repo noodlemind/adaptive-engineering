@@ -156,8 +156,10 @@ function selectedLauncher(editor, requested, env, platform, budget) {
   return { ...observation(null, 'PATH-no-executable-observed', 'cli_selected'), resolved_path: null };
 }
 
-function jsonFile(full, budget, parser = JSON.parse) {
-  const raw = budget.read(full);
+const MANIFEST_BYTES = 262_144;
+
+function jsonFile(full, budget, parser = JSON.parse, maxBytes) {
+  const raw = maxBytes == null ? budget.read(full) : budget.read(full, maxBytes);
   if (raw === null) return null;
   try {
     const result = parser(raw);
@@ -179,7 +181,7 @@ function productOf(editor, installation, budget) {
   for (const rel of candidates) {
     const full = path.join(installation || '', rel);
     if (!installation) break;
-    const data = jsonFile(full, budget);
+    const data = jsonFile(full, budget, JSON.parse, editor === 'jetbrains' ? undefined : MANIFEST_BYTES);
     if (data) return { name: textField(data.name), version: textField(data.version), build: textField(data.buildNumber), source: full, scope: 'local-installation' };
   }
   return { name: null, version: null, build: null, source: null, scope: 'local-installation' };
@@ -221,13 +223,13 @@ function vsCodeInventory(options, budget, defaults) {
   if (profile && !profileExists) budget.warning(`Requested profile directory was not found: ${profile}`);
   const plugins = path.resolve(options.pluginsRoot || defaults.pluginsRoot);
   const extensions = [];
-  for (const entry of budget.entries(plugins)) {
+  for (const entry of budget.entries(plugins, 512)) {
     if (!entry.isDirectory()) {
       if (entry.isSymbolicLink()) budget.warning(`Unsafe extension directory was not read: ${path.join(plugins, entry.name)}`);
       continue;
     }
     const full = path.join(plugins, entry.name, 'package.json');
-    const data = jsonFile(full, budget);
+    const data = jsonFile(full, budget, JSON.parse, MANIFEST_BYTES);
     if (!data) continue;
     if (!textField(data.publisher, 128) || !textField(data.name, 128) || !/^[A-Za-z0-9_-]+$/.test(data.publisher) || !/^[A-Za-z0-9_-]+$/.test(data.name) || !textField(data.version, 128)) {
       budget.warning(`Extension identity was not accepted: ${full}`);

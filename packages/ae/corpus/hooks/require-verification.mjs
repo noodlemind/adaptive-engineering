@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/** Stop gate: require fresh passed evidence after every successful governed mutation. */
 import { readPolicySource } from './lib/policy-snapshot.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +9,7 @@ import { writeHookEvent } from './lib/events.mjs';
 import { stopBlockOutput } from './lib/hook-output.mjs';
 import { loadHookPolicy } from './lib/policy.mjs';
 import { sessionStatePath, writeSessionState } from './lib/session-state.mjs';
-import { resolveHookWorkspace } from './lib/tool-payload.mjs';
+import { hostSessionIdentity, resolveHookWorkspace } from './lib/tool-payload.mjs';
 import { nodeAuthority } from './lib/authority-bin.mjs';
 import { runtimeCopilotHome, runtimeHome } from './lib/runtime-identity.mjs';
 import { checkoutRuntimeDir } from './lib/external-plans.mjs';
@@ -32,6 +31,25 @@ function readPayload() {
 
 const input = readPayload();
 const workspace = resolveHookWorkspace(input);
+const identity = hostSessionIdentity(input);
+if (!identity.valid && input.stop_hook_active === true) {
+  const reason = 'host session identity is invalid; verification is still pending';
+  console.error(`[harness hook] ${reason}`);
+  writeHookEvent(workspace, input, {
+    type: 'session_end',
+    mutation: false,
+    targets: [],
+    targetResolved: true,
+    plan: null,
+    gate: null,
+    durationMs: Date.now() - startedAt,
+    decision: 'allow',
+    result: 'pass',
+    blockedReason: reason,
+  });
+  console.log(JSON.stringify({ continue: true, systemMessage: `[harness hook] ${reason}` }));
+  process.exit(0);
+}
 let policy;
 try { policy = loadHookPolicy(workspace, { ttlKey: 'evidence_ttl_hours', ttlDefault: 24, rule: 'completion' }); }
 catch (error) {
@@ -58,14 +76,26 @@ function event(fields) {
   });
 }
 
-function deny(message) {
+function deny(message, { recipe = true } = {}) {
+  if (!identity.valid && input.stop_hook_active === true) {
+    const reason = 'host session identity is invalid; verification is still pending';
+    console.error(`[harness hook] ${reason}`);
+    event({ decision: 'allow', result: 'pass', blockedReason: reason });
+    output({ continue: true, systemMessage: `[harness hook] ${reason}` });
+    process.exit(0);
+  }
   const planFlag = session?.activePlan ? ` --plan ${session.activePlan}` : '';
-  const recipe = `; next: run \`ae verify${planFlag} --workspace . --json\` after the edit is complete, record a publish or no-learning decision with \`ae compound${planFlag} --learning-decision -\`, and complete the plan by piping JSON to \`ae plan-update${planFlag} --file -\` before stopping`;
-  const base = input.stop_hook_active
+  const next = recipe ? `; next: run \`ae verify${planFlag} --workspace . --json\` after the edit is complete, record a publish or no-learning decision with \`ae compound${planFlag} --learning-decision -\`, and complete the plan by piping JSON to \`ae plan-update${planFlag} --file -\` before stopping` : '';
+  const base = recipe && input.stop_hook_active === true
     ? `${message}; verification is still pending after the prior Stop block`
     : message;
-  const reason = `${base}${recipe}`;
+  const reason = `${base}${next}`;
   console.error(`[harness hook] Completion blocked: ${reason}`);
+  if (!identity.valid) {
+    event({ decision: 'block', result: 'fail', blockedReason: reason });
+    output(stopBlockOutput(reason));
+    process.exit(0);
+  }
   if (policy.enforcement !== 'enforce') {
     event({ decision: 'warn', result: 'warn', blockedReason: reason });
     output({ continue: true, systemMessage: `[harness hook] Completion evidence unavailable: ${reason}` });
@@ -78,7 +108,9 @@ function deny(message) {
 
 function allow(reason) {
   event({ decision: 'allow', result: 'pass' });
-  output({ continue: true, systemMessage: reason });
+  const named = 'host session identity is invalid';
+  const systemMessage = identity.valid || String(reason).includes(named) ? reason : `${reason}; ${named}`;
+  output({ continue: true, systemMessage });
   process.exit(0);
 }
 
@@ -102,12 +134,13 @@ function refreshVerification(current) {
   }
 }
 
+if (!identity.valid && input.stop_hook_active !== true) deny('host session identity is invalid', { recipe: false });
 if (fs.existsSync(sessionPath)) {
   try { session = JSON.parse(readPolicySource(sessionPath)?.toString('utf8') || 'null'); }
   catch { deny('session is unreadable'); }
   if (!session || typeof session !== 'object' || Array.isArray(session)) deny('session is unreadable');
 }
-const sessionId = input.session_id || input.sessionId;
+const sessionId = identity.id;
 const stopReason = input.stop_reason || input.stopReason;
 if (policy.enforcement === 'enforce' && sessionId && (!stopReason || stopReason === 'end_turn')) {
   let continuation;
@@ -130,7 +163,7 @@ if (policy.enforcement === 'enforce' && sessionId && (!stopReason || stopReason 
   }
 }
 if (!session) {
-  output({ continue: true });
+  output(identity.valid ? { continue: true } : { continue: true, systemMessage: '[harness hook] host session identity is invalid' });
   process.exit(0);
 }
 if (!session.lastEditAt) allow('No successful governed mutation requires verification.');
@@ -174,6 +207,7 @@ if (lastVerifyAt < lastEditAt || evidenceVerifiedAt < lastEditAt) {
 }
 const completion = callProofAuthority(workspace, ['--validate-completion', '--plan', evidence.plan], { timeout: proofTimeout() });
 if (!completion?.pass) deny(completion?.message || 'Current completion record cannot be validated; upgrade and retry completion');
+if (!identity.valid) allow('host session identity is invalid');
 session.lastCompletedEditAt = session.lastEditAt;
 session.lastCompletionAt = new Date().toISOString();
 try {

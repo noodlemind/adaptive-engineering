@@ -6,7 +6,7 @@ import * as decisions from './decision-agent.mjs';
 import * as review from './review.mjs';
 import * as catalog from './capability-catalog.mjs';
 import { harnessGlobalHome } from './paths.mjs';
-import { normalizeToolPayload, toolMutationSucceeded } from '../corpus/hooks/lib/tool-payload.mjs';
+import { hostSessionIdentity, normalizeToolPayload, toolMutationSucceeded } from '../corpus/hooks/lib/tool-payload.mjs';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const stable = value => JSON.stringify(value, (_, item) => object(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
@@ -183,11 +183,11 @@ function parsedOutput(value) {
 
 function nativeEvent(options) {
   const payload = options.payload || {}, normalized = normalizeToolPayload(payload);
-  const sessionId = alias(payload, ['session_id', 'sessionId']), eventName = alias(payload, ['hook_event_name', 'hookEventName']);
+  const identity = hostSessionIdentity(payload), sessionId = identity.id, eventName = alias(payload, ['hook_event_name', 'hookEventName']);
   const stop = ['SubagentStop', 'subagentStop'].includes(eventName) || !eventName && typeof payload.agentName === 'string' && typeof payload.response === 'string' && payload.stopReason === 'end_turn';
   const names = ['tool_name', 'toolName'].map(key => payload[key]).filter(value => value !== undefined).map(nativeName);
   if (names.some(name => name !== names[0]) || normalized.terminalEffects.hasOpaque || !toolMutationSucceeded(payload) || payload.truncated === true) throw fail('native event failed, conflicted or was truncated');
-  if (typeof sessionId !== 'string' || !sessionId || payload.cwd && fs.realpathSync.native(payload.cwd) !== options.workspace) throw fail('native session/workspace differs');
+  if (!identity.valid || typeof sessionId !== 'string' || !sessionId || payload.cwd && fs.realpathSync.native(payload.cwd) !== options.workspace) throw fail('native session/workspace differs');
   const tool = stop ? 'SubagentStop' : nativeName(payload.ae_native_tool_name || payload.tool_name || payload.toolName);
   if (!['Agent', 'SubagentStop', 'spawn_agent', 'wait_agent'].includes(tool)) throw fail('event is not a native specialist invocation');
   const results = stop ? [alias(payload, ['last_assistant_message', 'response'])] : [payload.tool_response, payload.tool_result, payload.toolResult].filter(value => value !== undefined);
@@ -224,6 +224,19 @@ function providerMatches(provider, resource) {
   return (provider?.name || provider?.id) === resource.id && provider.path === resource.path && provider.digest === resource.digest
     && (provider.sourceDigest === undefined || (provider.sourceDigest || null) === (resource.sourceDigest || null));
 }
+function retainedResourceMatches(observed, provider) {
+  if (!object(observed)) return false;
+  try {
+    return stable(observed) === stable(resourceBinding({
+      id: provider?.name || provider?.id,
+      path: provider?.path,
+      digest: provider?.digest,
+      sourceDigest: provider?.sourceDigest === undefined ? observed.sourceDigest : (provider.sourceDigest || null),
+    }));
+  } catch {
+    return false;
+  }
+}
 function retainReview(options, loc, event, resource, now) {
   const parsed = reviewOutput(event.responseText);
   if (!parsed) return null;
@@ -242,19 +255,32 @@ export function validateReviewObservation(options) {
   try {
     const loc = locations(options), sessionId = options.sessionId;
     if (typeof sessionId !== 'string' || !sessionId || !object(options.result) || !/^[a-f0-9]{64}$/.test(options.packetId || '')) throw fail('Actual review session, packet and result are required');
-    const snapshot = options.policy ? null : catalog.discoveryPolicy(options);
-    const policyRevision = options.policy?.revision || snapshot?.policyRevision;
-    if (!policyRevision || snapshot && !snapshot.configured) throw fail('Current review discovery consent is unavailable');
-    const name = options.provider?.name || options.provider?.id, resource = currentResource(options, name);
-    if (!resource?.included || !resource.current || !resource.invocable || !providerMatches(options.provider, resource)) throw fail('Observed review provider is no longer current or eligible');
+    const retained = options.retained === true;
+    let policyRevision, resource;
+    if (retained) {
+      policyRevision = options.policyRevision || options.policy?.revision;
+      if (!policyRevision) throw fail('Captured review policy revision is unavailable');
+      resource = { id: options.provider?.name || options.provider?.id, path: options.provider?.path, digest: options.provider?.digest, sourceDigest: options.provider?.sourceDigest || null };
+      resourceBinding(resource);
+    } else {
+      const snapshot = options.policy ? null : catalog.discoveryPolicy(options);
+      policyRevision = options.policy?.revision || snapshot?.policyRevision;
+      if (!policyRevision || snapshot && !snapshot.configured) throw fail('Current review discovery consent is unavailable');
+      const name = options.provider?.name || options.provider?.id;
+      resource = currentResource(options, name);
+      if (!resource?.included || !resource.current || !resource.invocable || !providerMatches(options.provider, resource)) throw fail('Observed review provider is no longer current or eligible');
+    }
     const packet = packetBinding(options, options.packetId);
     if (!packet?.current || !Array.isArray(packet.providers) || !packet.providers.some(provider => provider.perspective === options.result.reviewer && providerMatches(provider, resource))) throw fail(packet?.reason || 'Current packet does not select this provider');
     const semantic = stable(semanticResult(options.result)), key = reviewIndexKey({ packetId: options.packetId, sessionId, policyRevision, resource: resourceBinding(resource), packetBinding: packet.binding }, options.result);
     const index = readArchive(loc, 'review-index', key);
     const indexed = index ? readArchive(loc, 'review', index.observationId) : null;
     if (index && !indexed) throw fail('indexed native review observation is missing');
-    const entry = (indexed ? [indexed] : Object.values(readState(loc).reviews)).find(value => value.packetId === options.packetId && value.sessionId === sessionId && value.policyRevision === policyRevision
-      && stable(value.resource) === stable(resourceBinding(resource)) && stable(value.packetBinding) === stable(packet.binding)
+    const recorded = !indexed && retained && options.provider?.sourceDigest === undefined && /^[a-f0-9]{64}$/.test(options.observationId || '')
+      ? readArchive(loc, 'review', options.observationId) : null;
+    const candidates = indexed ? [indexed] : recorded ? [recorded] : Object.values(readState(loc).reviews);
+    const entry = candidates.find(value => value.packetId === options.packetId && value.sessionId === sessionId && value.policyRevision === policyRevision
+      && (retained ? retainedResourceMatches(value.resource, options.provider) : stable(value.resource) === stable(resourceBinding(resource))) && stable(value.packetBinding) === stable(packet.binding)
       && (reviewOutput(stable(value.output))?.rows || []).some(row => stable(semanticResult(row)) === semantic));
     if (!entry) throw fail('No retained complete native review output matches the exact packet, provider, source, session and result');
     return { valid: true, pass: true, independence: 'separate-reviewer', observationId: entry.id, sessionId: entry.sessionId, toolUseId: entry.toolUseId, agent: entry.role, packet: entry.packetId, assurance: entry.assurance, loadedSourceHash: entry.loadedSourceHash };

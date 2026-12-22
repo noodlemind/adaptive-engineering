@@ -13,13 +13,6 @@ function runGit(workspace, args, prefix) {
   return spawnGitSync([...prefix, ...args], { cwd: workspace, encoding: 'utf8', timeout: 30_000, env: gitMetadataEnvironment() });
 }
 
-function lines(output) {
-  return String(output || '')
-    .split(/\r?\n/)
-    .map((line) => line.trim().replace(/\\/g, '/'))
-    .filter(Boolean);
-}
-
 export function parseImpactedFiles(plan) {
   return parseImpactedText(plan.sections?.impactedFiles || '');
 }
@@ -49,7 +42,7 @@ function readChangedFiles(workspace, base) {
     return { files: [], error: 'Workspace is not a git worktree; scope cannot be verified' };
   }
 
-  const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '--diff-filter=ACMRDTUXB'];
+  const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', '--diff-filter=ACMRDTUXB'];
   if (base && (typeof base !== 'string' || base.startsWith('-') || /[\0\r\n]/.test(base))) {
     return { files: [], error: 'Base must be a safe git ref' };
   }
@@ -60,13 +53,13 @@ function readChangedFiles(workspace, base) {
     return { files: [], error: diff.error?.message || String(diff.stderr || '').trim() || 'git diff failed' };
   }
 
-  const untracked = runGit(workspace, ['ls-files', '--others', '--exclude-standard'], prefix);
+  const untracked = runGit(workspace, ['ls-files', '-z', '--others', '--exclude-standard'], prefix);
   if (untracked.status !== 0) {
     return { files: [], error: untracked.error?.message || String(untracked.stderr || '').trim() || 'git ls-files failed' };
   }
 
-  const files = [...new Set([...lines(diff.stdout), ...lines(untracked.stdout)])]
-    .filter((file) => !file.startsWith('.harness/'))
+  const files = [...new Set([...diff.stdout.split('\0'), ...untracked.stdout.split('\0')])]
+    .filter((file) => file && !file.startsWith('.harness/'))
     .sort();
   return { files, error: null };
 }

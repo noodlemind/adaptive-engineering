@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { checkoutRuntimeDir } from './external-plans.mjs';
 import { runtimeHome } from './runtime-identity.mjs';
+import { hostSessionIdentity } from './tool-payload.mjs';
 
 function hasNoSymlinkAncestors(root, targetDir) {
   const resolvedRoot = path.resolve(root);
@@ -41,7 +42,7 @@ export function writeHookEvent(workspace, payload, fields) {
       result: fields.result || (fields.success === false || fields.decision === 'block' ? 'fail' : 'pass'),
       exitCode: fields.exitCode ?? 0,
       checks: [],
-      session: payload.session_id || payload.sessionId || fields.session || null,
+      session: hostSessionIdentity(payload).id || fields.session || null,
       host: payload.host || 'github-copilot-vscode',
       agent: payload.agent || payload.agent_name || payload.agentName || null,
       skill: fields.skill || null,
