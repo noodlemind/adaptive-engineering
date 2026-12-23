@@ -1,5 +1,7 @@
 # AE Eval Lab (Harness-Agnostic Deliver Suite + Meta-Harness Loop)
 
+The [EVO11 study](studies/evo11/README.md) records 100 Pi attempts with an independently graded patch, a separate workflow check and a self-check control. It includes the frozen selection, results and offline analysis. The candidate missed the adoption criteria.
+
 The [EVO10 report](reports/evo10.md) compares Pi with and without AE on coding and document tasks. It includes matched task outcomes, token use, solver time and the results of separate decision and memory tests.
 
 ## Matched prompts
