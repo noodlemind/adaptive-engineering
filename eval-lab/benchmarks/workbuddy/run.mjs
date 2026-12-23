@@ -341,7 +341,7 @@ export function qualifiesWorkbuddyOracle(base, gold) {
     && (gold.testPassRate == null || gold.testPassRate === 1);
 }
 
-async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, trialDir }) {
+export async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, trialDir }) {
   const taskDir = path.join(defaultTasksRoot, taskMeta.taskId);
   const wsArchive = path.join(taskDir, 'environment', 'workspace.tar.gz');
   const dockerfilePath = path.join(taskDir, 'environment', 'Dockerfile');
@@ -349,7 +349,7 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
   const instruction = fs.readFileSync(path.join(taskDir, 'instruction.md'), 'utf8');
 
   const authCheck = checkVercelSandboxAuth({ repoRoot });
-  if (!authCheck.ok) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
+  if (!authCheck.ok && !fs.existsSync('.vercel/project.json')) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
   const { Sandbox } = await loadVercelSandboxSdk(null);
 
   const useOpenRouterBroker = Boolean(
@@ -372,7 +372,7 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
 
   const localTmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'ae-wb-'));
   const testsTar = path.join(localTmp, 'tests.tar.gz');
-  const sandbox = await Sandbox.create(sandboxOpts);
+  const sandbox = await Sandbox.create({ ...sandboxOpts, persistent: false });
   let authCleanup = null;
   try {
     await sandbox.writeFiles([{ path: '/tmp/wb-ws.tar.gz', content: fs.readFileSync(wsArchive) }]);
@@ -393,6 +393,7 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
     if (setupRes.exitCode !== 0) return { status: 'setup-error', error: redactSecrets((setupRes.stderr || setupRes.stdout).slice(-1000)) };
 
     if (opts.verifyOracle) {
+      await sandbox.updateNetworkPolicy('deny-all');
       const baseVer = await runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env });
       const goldPatch = path.join(testsDir, 'gold.patch');
       let goldVer = { family: baseVer.family, exitCode: 1, testPassRate: 0, testsPassed: 0, testsTotal: 0, testStatus: 'no_gold_patch', stderrTail: 'no gold.patch' };
@@ -416,6 +417,8 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
         status: ok ? 'oracle-ok' : 'oracle-fail',
         ok,
         family: baseVer.family,
+        baseExit: baseVer.exitCode,
+        referenceExit: goldVer.exitCode,
         baseRate: baseVer.testPassRate,
         basePassed: baseVer.testsPassed,
         baseTotal: baseVer.testsTotal,

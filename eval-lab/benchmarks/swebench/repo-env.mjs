@@ -108,14 +108,13 @@ export function buildTestCommand(repo, testIds, testPatch = '') {
   const cfg = getRepoEnv(repo);
   if (!Array.isArray(testIds) || testIds.length === 0) return null;
   if (cfg.runner === 'django') {
-    // Convert Django test names like "test_foo (module.ClassName)" -> "module.ClassName.test_foo"
-    // Ignore subtest labels without a dotted module path (e.g. "DateTimeField").
-    const labels = [...new Set(testIds
-      .map(id => {
-        const m = String(id).match(/^([^\s(]+)\s+\(([^)]+)\)$/);
-        return m && m[2].includes('.') ? `${m[2]}.${m[1]}` : null;
-      })
-      .filter(Boolean))];
+    // Some official IDs are first-line docstrings. Run their complete modules
+    // instead of silently omitting them from a list of dotted method selectors.
+    const dotted = testIds.map(djangoLabel).filter(Boolean);
+    const modules = extractPatchTestFiles(testPatch)
+      .filter(f => /^tests\/[\w/]+\.py$/.test(f))
+      .map(f => f.slice(6, -3).replaceAll('/', '.'));
+    const labels = [...new Set(dotted.length !== testIds.length && modules.length ? modules : dotted)];
     return { cmd: '/opt/venv/bin/python', args: ['tests/runtests.py', '--verbosity=2', '--parallel=1', ...labels], runner: 'django' };
   }
   if (cfg.runner === 'sympy') {
@@ -164,21 +163,53 @@ export function parsePytestOutput(output, testIds) {
   return verdicts(testIds, rows);
 }
 
+function djangoLabel(id) {
+  const match = id.match(/^(\w+) \(([\w.]+\.[\w.]+)\)$/);
+  if (!match) return null;
+  const [, name, dotted] = match;
+  return dotted.endsWith('.' + name) ? dotted : dotted + '.' + name;
+}
+
 export function parseDjangoOutput(output, testIds) {
   const rows = [];
   const lines = String(output || '').split(/\r?\n/);
-  for (const [i, line] of lines.entries()) {
-    const match = line.match(/^(\S+ \([^)]+\))(?:\s+\.{3} (.*))?\s*$/);
-    if (!match) continue;
-    // Verbose unittest can put a docstring and its verdict on the next line.
-    const next = lines[i + 1] || '';
-    const status = match[2] ?? (!/^\S+ \(/.test(next) && next.match(/\.{3} (ok|FAIL)$/)?.[1]);
-    rows.push([match[1], status === 'ok' ? 'pass' : status === 'FAIL' ? 'fail' : 'missing']);
+  const executedErrors = new Set();
+  let error;
+  for (const line of lines) {
+    if (/^(?:={5,}|FAIL:|ERROR:)/.test(line)) error = line.startsWith('ERROR: ') ? line.slice(7) : null;
+    const frame = error && line.match(/^  File ".+", line \d+, in (\w+)$/);
+    if (frame && error.startsWith(frame[1] + ' (')) executedErrors.add(error);
   }
-  return verdicts(testIds, rows);
+  for (const [i, line] of lines.entries()) {
+    const match = line.match(/^(\w+ \([\w.]+\))(?:\s+\.{3} (.*))?\s*$/);
+    if (!match) continue;
+    const label = djangoLabel(match[1]);
+    if (!label) continue;
+    // Verbose unittest can put the docstring and verdict on a second line.
+    const next = lines[i + 1] || '';
+    const doc = match[2] == null && !/^\S+ \(/.test(next) && next.match(/^(.+?) \.{3} (ok|FAIL|ERROR|skipped.*)$/);
+    const status = match[2] ?? doc?.[2];
+    const failed = status === 'FAIL' || (status === 'ERROR' && executedErrors.has(match[1]));
+    const verdict = status === 'ok' ? 'pass' : failed ? 'fail' : 'missing';
+    rows.push(['method:' + label, verdict]);
+    if (doc) rows.push(['description:' + doc[1], verdict]);
+  }
+  const keys = testIds.map(id => djangoLabel(id) ? 'method:' + djangoLabel(id) : 'description:' + id);
+  const result = verdicts(keys, rows);
+  return Object.fromEntries(testIds.map((id, i) => [id, result[keys[i]]]));
 }
 
-export function parseTestResults(repo, output, testIds) {
+export function parseTestResults(repo, output, testIds, testPatch = '') {
   const cfg = getRepoEnv(repo);
-  return cfg.runner === 'django' ? parseDjangoOutput(output, testIds) : parsePytestOutput(output, testIds);
+  if (cfg.runner === 'django') return parseDjangoOutput(output, testIds);
+  if (cfg.runner !== 'sympy') return parsePytestOutput(output, testIds);
+
+  // SymPy records function names. Only resolve those inside the selected test files.
+  const files = extractPatchTestFiles(testPatch);
+  const candidates = testIds.map(id => id.includes('::') ? [id] : files.map(file => file + '::' + id));
+  const results = parsePytestOutput(output, candidates.flat());
+  return Object.fromEntries(testIds.map((id, i) => {
+    const found = candidates[i].filter(key => results[key] !== 'missing');
+    return [id, found.length === 1 ? results[found[0]] : 'missing'];
+  }));
 }

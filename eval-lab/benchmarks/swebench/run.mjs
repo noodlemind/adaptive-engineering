@@ -43,7 +43,6 @@ function parseArgs(argv) {
     dryRun: false,
     strictNetwork: false,
     brokerCredentials: true,
-    maxTurns: 40,
     maxSeconds: 480,
     maxPassToPass: 20,
   };
@@ -60,7 +59,6 @@ function parseArgs(argv) {
     '--concurrency': 'concurrency',
     '--isolation': 'isolation',
     '--snapshot-id': 'snapshotId',
-    '--max-turns': 'maxTurns',
     '--max-seconds': 'maxSeconds',
     '--max-p2p': 'maxPassToPass',
   };
@@ -81,7 +79,6 @@ function parseArgs(argv) {
   if (!opts.out) throw new Error('--out <new-directory> is required');
   opts.repeats = Number(opts.repeats);
   opts.concurrency = Number(opts.concurrency);
-  opts.maxTurns = Number(opts.maxTurns);
   opts.maxSeconds = Number(opts.maxSeconds);
   opts.maxPassToPass = Number(opts.maxPassToPass);
   if (opts.limit !== null) opts.limit = Number(opts.limit);
@@ -155,7 +152,7 @@ function buildAgentCommand({ driver, provider, model, prompt }) {
   return { cmd: 'pi', args };
 }
 
-async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, trialDir }) {
+export async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, trialDir }) {
   const repoEnv = getRepoEnv(instance.repo);
   const f2p = instance.FAIL_TO_PASS || [];
   const p2p = (instance.PASS_TO_PASS || []).slice(0, opts.maxPassToPass);
@@ -163,7 +160,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
   const testCmd = buildTestCommand(instance.repo, allTests, instance.test_patch);
 
   const authCheck = checkVercelSandboxAuth({ repoRoot });
-  if (!authCheck.ok) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
+  if (!authCheck.ok && !fs.existsSync('.vercel/project.json')) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
   const { Sandbox } = await loadVercelSandboxSdk(sdk);
 
   const useOpenRouterBroker = Boolean(
@@ -202,7 +199,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
     };
   }
 
-  const sandbox = await Sandbox.create(sandboxOpts);
+  const sandbox = await Sandbox.create({ ...sandboxOpts, persistent: false });
   let authCleanup = null;
   const startedAt = Date.now();
   try {
@@ -235,6 +232,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
 
     // 2. Oracle verification mode: confirm base fails F2P and gold patch passes 100%.
     if (opts.verifyOracle) {
+      await sandbox.updateNetworkPolicy('deny-all');
       await sandbox.writeFiles([
         { path: '/tmp/test.patch', content: Buffer.from(instance.test_patch, 'utf8') },
         { path: '/tmp/gold.patch', content: Buffer.from(instance.patch, 'utf8') },
@@ -244,7 +242,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
         return { status: 'oracle-fail', reason: 'test_patch apply failed', detail: applyTest.stderr.slice(-800), wallMs: Date.now() - startedAt };
       }
       const baseRun = await runCmd(sandbox, testCmd.cmd, testCmd.args, { env, timeoutMs: 180_000 });
-      const baseParsed = parseTestResults(instance.repo, `${baseRun.stdout}\n${baseRun.stderr}`, allTests);
+      const baseParsed = parseTestResults(instance.repo, `${baseRun.stdout}\n${baseRun.stderr}`, allTests, instance.test_patch);
       const baseF2pPassed = f2p.filter(id => baseParsed[id] === 'pass').length;
       const baseP2pPassed = p2p.filter(id => baseParsed[id] === 'pass').length;
 
@@ -253,7 +251,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
         return { status: 'oracle-fail', reason: 'gold patch apply failed', detail: applyGold.stderr.slice(-800), wallMs: Date.now() - startedAt };
       }
       const goldRun = await runCmd(sandbox, testCmd.cmd, testCmd.args, { env, timeoutMs: 180_000 });
-      const goldParsed = parseTestResults(instance.repo, `${goldRun.stdout}\n${goldRun.stderr}`, allTests);
+      const goldParsed = parseTestResults(instance.repo, `${goldRun.stdout}\n${goldRun.stderr}`, allTests, instance.test_patch);
       const goldF2pPassed = f2p.filter(id => goldParsed[id] === 'pass').length;
       const goldP2pPassed = p2p.filter(id => goldParsed[id] === 'pass').length;
 
@@ -265,6 +263,8 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
       return {
         status: ok ? 'oracle-ok' : 'oracle-fail',
         ok,
+        baseExit: baseRun.exitCode,
+        referenceExit: goldRun.exitCode,
         baseF2p: `${baseF2pPassed}/${f2p.length}`,
         baseP2p: `${baseP2pPassed}/${p2p.length}`,
         goldF2p: `${goldF2pPassed}/${f2p.length}`,
@@ -351,7 +351,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
     const testOut = `${testRun.stdout}\n${testRun.stderr}`;
     fs.writeFileSync(path.join(trialDir, 'test-output.txt'), redactSecrets(testOut), 'utf8');
 
-    const parsedTests = parseTestResults(instance.repo, testOut, allTests);
+    const parsedTests = parseTestResults(instance.repo, testOut, allTests, instance.test_patch);
     const f2pResults = Object.fromEntries(f2p.map(id => [id, parsedTests[id]]));
     const p2pResults = Object.fromEntries(p2p.map(id => [id, parsedTests[id]]));
     const score = scoreSweBenchResult({

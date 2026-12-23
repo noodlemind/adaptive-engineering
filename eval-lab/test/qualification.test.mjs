@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseDjangoOutput, parsePytestOutput, qualifiesOracle } from '../benchmarks/swebench/repo-env.mjs';
+import { buildTestCommand, parseDjangoOutput, parsePytestOutput, parseTestResults, qualifiesOracle } from '../benchmarks/swebench/repo-env.mjs';
 import { scoreSweBenchResult } from '../benchmarks/swebench/run.mjs';
 import { qualifiesWorkbuddyOracle, scoreWorkbuddyResult } from '../benchmarks/workbuddy/run.mjs';
 
@@ -63,4 +63,39 @@ test('Django matches fully qualified labels and never borrows the next result', 
   }
   assert.equal(parseDjangoOutput(id + '\nThe form saves ... ok', [id])[id], 'pass');
   assert.equal(parseDjangoOutput(id + ' ... FAIL\ntest_save_new (app.tests.Widget) ... ok', [id])[id], 'fail');
+});
+
+test('Django verbose output supports both unittest label versions and unambiguous docstring IDs', () => {
+  const name = 'test_save (app.tests.Widget.test_save)';
+  const doc = 'A filename with spaces.';
+  const output = 'test_save (app.tests.Widget)\n' + doc + ' ... ok\n';
+  assert.equal(parseDjangoOutput(output, [name])[name], 'pass');
+  assert.equal(parseDjangoOutput(output, [doc])[doc], 'pass');
+  assert.equal(parseDjangoOutput(output + output.replace('test_save', 'test_read'), [doc])[doc], 'missing');
+  assert.equal(parseDjangoOutput(doc + ' ... ok', [doc])[doc], 'missing');
+  const patch = 'diff --git a/tests/app/test_files.py b/tests/app/test_files.py';
+  const command = buildTestCommand('django/django', [name, doc], patch);
+  assert.deepEqual(command.args.slice(3), ['app.test_files']);
+  assert.deepEqual(buildTestCommand('django/django', [name]).args.slice(3), ['app.tests.Widget.test_save']);
+});
+
+test('SymPy bare method IDs require exactly one result in the official test files', () => {
+  const patch = 'diff --git a/pkg/tests/test_a.py b/pkg/tests/test_a.py';
+  const parse = (s, p = patch) => parseTestResults('sympy/sympy', s, ['test_y'], p).test_y;
+  const pass = 'PASSED pkg/tests/test_a.py::test_y';
+  assert.equal(parse(pass), 'pass');
+  assert.equal(parse(pass.replace('PASSED', 'FAILED') + ' - reason'), 'fail');
+  assert.equal(parse(pass + '_other'), 'missing');
+  assert.equal(parse(pass.replace('pkg/', 'other/')), 'missing');
+  assert.equal(parse(pass + '\n' + pass), 'missing');
+  assert.equal(parse(pass + '\n' + pass.replaceAll('test_a', 'test_b'), patch + '\n' + patch.replaceAll('test_a', 'test_b')), 'missing');
+});
+
+test('Django distinguishes an exception inside the requested test from setup or loader errors', () => {
+  const id = 'test_save (app.tests.Widget)';
+  const error = id + ' ... ERROR\n\nERROR: ' + id + '\nTraceback\n';
+  const frame = '  File "/workspace/tests/app/tests.py", line 123, in test_save\n';
+  assert.equal(parseDjangoOutput(error + frame, [id])[id], 'fail');
+  assert.equal(parseDjangoOutput(error + frame.replace('test_save', 'setUp'), [id])[id], 'missing');
+  assert.equal(parseDjangoOutput(error + '========\nERROR: test_other (app.tests.Other)\n' + frame, [id])[id], 'missing');
 });
