@@ -66,6 +66,38 @@ test('decision challenges distinguish finding reachability from action scope', t
   assert.equal(inspectDecisionAction({ ...f, sessionId: 'session-1', action }).authorized, false);
 });
 
+test('current task limits take precedence over a broader project approval for an edit', t => {
+  const f = fixture(t);
+  const action = { tool: 'Edit', cwd: f.workspace, input: { file_path: path.join(f.workspace, 'script.mjs'), old_string: 'ok', new_string: 'fixed' } };
+  f.input = { ...f.input, intent: 'Review the current change. Do not edit files.', action };
+  const plain = prepareDecision(f);
+  assert.equal(plain.packet.challenge.kind, 'scope');
+  assert.match(plain.packet.challenge.question, /current (request|intent)/i);
+  f.input.context = { readOnly: true };
+  const { prepared, receipt } = authorize(f);
+  assert.notEqual(prepared.requestId, plain.requestId);
+  assert.equal(receipt.verdict, 'escalate');
+  assert.match(receipt.reason, /read.only/i);
+  assert.equal(receipt.authorized, false);
+  assert.equal(inspectDecisionAction({ ...f, sessionId: 'session-1', action }).authorized, false);
+});
+
+test('read-only action requests withhold terminal approval and reject an ambiguous flag', t => {
+  const f = fixture(t);
+  f.input.context = { readOnly: 'false' };
+  assert.throws(() => prepareDecision(f), /readOnly.*boolean/);
+  f.input.context.readOnly = true;
+  assert.equal(authorize(f).receipt.authorized, false);
+});
+
+test('read-only action requests permit bounded file inspection', t => {
+  const f = fixture(t, { tools: ['Read'] });
+  f.input = { ...f.input, intent: 'Inspect the script.', context: { readOnly: true }, action: {
+    tool: 'Read', cwd: f.workspace, input: { file_path: path.join(f.workspace, 'script.mjs') },
+  } };
+  assert.equal(authorize(f).receipt.authorized, true);
+});
+
 test('a native decision packet binds an exact action and permits only its recorded separate verdict', t => {
   const f = fixture(t), { prepared, receipt } = authorize(f);
   assert.equal(prepared.packet.type, 'action');

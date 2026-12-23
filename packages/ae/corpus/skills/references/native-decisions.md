@@ -29,6 +29,8 @@ Use the same explicit workspace, configuration, skills, and AE state roots as se
 }
 ```
 
+Preserve the user's current restrictions in `intent`. For read-only work, set `context.readOnly` to `true` on every action packet. The Harness then withholds approval for edits, terminal commands and other actions beyond local inspection, even if the agent recommends them. This flag restricts only that packet. It never grants permission or revokes an earlier receipt.
+
 Match the host's actual tool name, complete input object and execution directory. Add relevant script/config dependencies to `sources`; Harness cannot infer arbitrary executable effects. A changed argument or bound source needs fresh judgment. An exact consumed receipt can supply a supported host permission `allow` only after the remaining Harness guards pass. It cannot approve scope expansion, bypass a later denial, or grant a sandbox escape.
 
 ## Prepare acquisition
