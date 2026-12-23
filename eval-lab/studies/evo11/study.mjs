@@ -6,6 +6,9 @@ import { candidates, digest, readJSON, wbRoot } from './tasks.mjs';
 
 export function armOrder(arms, index) {
   const start = index % arms.length;
+  // Balanced Latin square for the four study policies. Each arm occurs once
+  // immediately before each other arm over a full cycle.
+  if (arms.length === 4) return [0, 1, 3, 2].map(i => arms[(start + i) % 4]);
   const order = arms.slice(start).concat(arms.slice(0, start));
   return Math.floor(index / arms.length) % 2 ? order.reverse() : order;
 }

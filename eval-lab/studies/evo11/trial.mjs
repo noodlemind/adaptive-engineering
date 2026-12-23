@@ -118,7 +118,7 @@ export async function trial({ image, task, arm, bundle, limits, dir, candidateMo
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, 'prompt.txt'), prompt);
   const { patch, driver, measured, receipt, checkpoint } = await inVm(image, async (vm, env) => {
-    const context = attachment ? await attach(vm, image, env, arm === 'candidate' ? bundle : null, attachment) : {
+    const context = attachment ? await attach(vm, image, env, bundle, attachment) : {
       head: image.base, projectContext: await run(vm, 'sh', ['-c', 'if test -f AGENTS.md; then cat AGENTS.md; fi']),
     };
     // This control gets a generic review policy. All task prompts remain verbatim.

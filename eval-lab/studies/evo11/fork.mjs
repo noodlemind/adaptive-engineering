@@ -48,13 +48,15 @@ export async function attach(vm, image, env, bundle, mode = 'both') {
   if (bundle) {
     // Same installed dependency tree as the baseline. The new package never
     // needs the network. Refuse a dependency change instead of silently mixing.
-    await vm.writeFiles([{ path: '/tmp/candidate.tgz', content: bundle }]);
+    await vm.writeFiles([{ path: '/tmp/ae.tgz', content: bundle }]);
+    const actual = (await run(vm, 'sha256sum', ['/tmp/ae.tgz'])).split(' ')[0];
+    if (actual !== digest(bundle)) throw new Error('AE package transfer mismatch');
     const dir = '/vercel/runtimes/node24/lib/node_modules/@clype/ae';
     const before = JSON.parse(await run(vm, 'cat', [dir + '/package.json']));
-    await run(vm, 'tar', ['xzf', '/tmp/candidate.tgz', '--strip-components=1', '-C', dir], { sudo: true });
+    await run(vm, 'tar', ['xzf', '/tmp/ae.tgz', '--strip-components=1', '-C', dir], { sudo: true });
     const after = JSON.parse(await run(vm, 'cat', [dir + '/package.json']));
     if (JSON.stringify(before.dependencies) !== JSON.stringify(after.dependencies)) throw new Error('AE dependency mismatch');
-    await run(vm, 'rm', ['/tmp/candidate.tgz']);
+    await run(vm, 'rm', ['/tmp/ae.tgz']);
   }
   const ae = async args => JSON.parse(await run(vm, 'ae', [...args, '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env }));
   const init = await ae(['init-repo', '--attach', mode]);
