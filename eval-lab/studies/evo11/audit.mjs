@@ -7,6 +7,35 @@ import { parsePiJsonlEvents } from '../../drivers/pi.mjs';
 import { digest, readJSON } from './tasks.mjs';
 import { expectedTools } from './runtime.mjs';
 
+// Keep every attempted rank, including rejected and surplus reference runs.
+// The original qualification verifier retains the distinction between a missing
+// test and a failing test. A summary count alone cannot establish that fact.
+export function qualificationLedger(records, protocol) {
+  const { blocks } = protocol.inputs;
+  const suites = new Set(blocks.map(b => b.suite));
+  assert.equal(new Set(records.map(r => r.id)).size, records.length, 'Duplicate qualification');
+  assert.ok(records.every(r => suites.has(r.suite) && r.snapshotId === protocol.snapshotId));
+  return [...suites].flatMap(suite => {
+    const ordered = records.filter(r => r.suite === suite).sort((a, b) => a.rank - b.rank);
+    const picked = ordered.filter(r => r.status === 'oracle-ok').slice(0, protocol.perSuite);
+    const expected = blocks.filter(b => b.suite === suite);
+    assert.deepEqual(picked.map(r => r.id), expected.map(b => b.id), 'Unexpected selection');
+    return ordered.map((r, index) => {
+      assert.equal(r.rank, index + 1, 'Missing qualification rank');
+      assert.ok(['setup-error', 'oracle-ok', 'oracle-fail'].includes(r.status));
+      const block = expected.find(b => b.id === r.id);
+      if (block) {
+        assert.equal(r.rank, block.rank);
+        assert.equal(r.promptSha256, block.promptSha256);
+        for (const [key, value] of Object.entries(block.control)) assert.equal(r[key], value);
+      }
+      const fields = ['id', 'suite', 'rank', 'snapshotId', 'promptSha256', 'status', 'baseExit', 'referenceExit',
+        'baseF2p', 'baseP2p', 'goldF2p', 'goldP2p', 'basePassed', 'baseTotal', 'goldPassed', 'goldTotal'];
+      return { ...Object.fromEntries(fields.filter(k => Object.hasOwn(r, k)).map(k => [k, r[k]])), selected: Boolean(block) };
+    });
+  });
+}
+
 export function checkGrade(task, score, evidence) {
   if (!task.instance) {
     const { exitCode, testsPassed, testsTotal, testPassRate, reward } = evidence;

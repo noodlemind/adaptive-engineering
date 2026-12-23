@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkGrade, checkObservation, workflowFacts } from '../audit.mjs';
+import { checkGrade, checkObservation, qualificationLedger, workflowFacts } from '../audit.mjs';
 import { digest } from '../tasks.mjs';
+
+test('show rejected controls and extra qualification runs without disclosing grader logs or skipping an earlier success', () => {
+  const control = { basePassed: 1, baseTotal: 2, goldPassed: 2, goldTotal: 2 };
+  const sample = { suite: 'workbuddy', rank: 2, id: 'second', promptSha256: digest('two') };
+  const protocol = { perSuite: 1, snapshotId: 'image', inputs: { blocks: [{ ...sample, control }] } };
+  const row = { ...sample, ...control, status: 'oracle-ok', ok: true, baseExit: 1, referenceExit: 0, snapshotId: 'image' };
+  const rejected = { ...row, id: 'first', rank: 1, status: 'oracle-fail', ok: false, goldPassed: 1, referenceExit: 1, goldTail: 'private' };
+  const extra = { ...row, rank: 3, id: 'third' };
+  const ledger = qualificationLedger([extra, row, rejected], protocol);
+  assert.deepEqual(ledger.map(r => [r.id, r.selected]), [['first', false], ['second', true], ['third', false]]);
+  assert.equal(JSON.stringify(ledger).includes('private'), false);
+  assert.deepEqual(qualificationLedger(ledger, protocol), ledger);
+  assert.throws(() => qualificationLedger([row], protocol));
+  assert.throws(() => qualificationLedger([{ ...rejected, ok: true, status: 'oracle-ok' }, row], protocol));
+  assert.throws(() => qualificationLedger([rejected, { ...row, goldPassed: 1 }], protocol));
+  assert.throws(() => qualificationLedger([rejected, { ...row, snapshotId: 'other' }], protocol));
+});
 
 test('re-evaluate submitted data without letting a score field establish correctness', () => {
   const verified = { exitCode: 0, testPassRate: 1, testsTotal: 4, testsPassed: 4, reward: 1 };
