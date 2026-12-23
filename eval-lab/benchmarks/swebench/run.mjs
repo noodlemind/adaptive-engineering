@@ -125,25 +125,8 @@ export function scoreSweBenchResult({ failToPass, passToPass, f2pResults, p2pRes
   };
 }
 
-function buildSwePrompt(instance, armDef) {
-  const lines = [
-    `Fix the following issue in this repository (${instance.repo}):`,
-    '',
-    instance.problem_statement.trim(),
-    '',
-    'Instructions:',
-    '- The Python environment is already installed at `/opt/venv/bin/python` and `/opt/venv/bin/pytest`.',
-    '- Make the minimal, clean source change needed to fix the issue without breaking existing tests.',
-    '- Do NOT modify unrelated files or git history.',
-    '- Run relevant existing tests to verify your fix before finishing.',
-  ];
-  if (armDef.attach) {
-    lines.push(
-      '',
-      'Follow the Adaptive Engineering (AE) lifecycle in `AGENTS.md` (using check `repo-check`).',
-    );
-  }
-  return lines.join('\n');
+export function buildSwePrompt(instance) {
+  return instance.problem_statement;
 }
 
 async function runCmd(sandbox, cmd, args, { cwd = '/workspace', env = {}, sudo = false, timeoutMs = 120_000 } = {}) {
@@ -301,7 +284,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
         ? ['/opt/venv/bin/python', 'tests/runtests.py', '--parallel=1']
         : ['/opt/venv/bin/pytest', '-q', '--maxfail=5'];
       const relMode = isDjango ? 'django' : 'py';
-      const checksYaml = `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(baseCmd)}\n    related_tests: ${relMode}\n    max_related_tests: 2\n    fallback_command: ${JSON.stringify(repoEnv.checkCmd)}\n    timeout_seconds: 120\n    proof: behavior\n`;
+      const checksYaml = `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(baseCmd)}\n    related_tests: ${relMode}\n    max_related_tests: 2\n    fallback_command: ${JSON.stringify(repoEnv.checkCmd)}\n    fallback_proof: ${repoEnv.fallbackProof ?? 'type-check'}\n    timeout_seconds: 120\n    proof: behavior\n`;
       await sandbox.writeFiles([{ path: path.posix.join(initData.authority.directory, 'checks.yaml'), content: Buffer.from(checksYaml, 'utf8') }]);
       await runCmd(sandbox, 'ae', ['trust', 'approve', '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env });
       await runCmd(sandbox, 'sh', ['-c', 'git add -A && (git diff --cached --quiet || git commit -qm ae-attach)'], { env });
@@ -321,7 +304,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
     }
 
     // 5. Run agent inside the microVM.
-    const prompt = buildSwePrompt(instance, armDef);
+    const prompt = buildSwePrompt(instance);
     fs.writeFileSync(path.join(trialDir, 'prompt.txt'), prompt, 'utf8');
     const agentCmd = buildAgentCommand({ driver: opts.driver, provider: opts.provider, model: opts.model, prompt });
     const agentStart = Date.now();

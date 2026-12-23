@@ -82,6 +82,7 @@ export function getRepoEnv(repo) {
     deps: ['pytest'],
     installCmd: 'uv pip install --python /opt/venv/bin/python -e .',
     runner: 'pytest',
+    fallbackProof: 'behavior',
     checkCmd: ['/opt/venv/bin/pytest', '-q', '--maxfail=1'],
   };
 }

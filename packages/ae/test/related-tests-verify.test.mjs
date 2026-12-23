@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { discoverRelatedTestFiles, resolveRelatedTestArgs } from '../lib/related-tests.mjs';
-import { validateCommand } from '../lib/checks.mjs';
+import { behavioralProof } from '../lib/verify.mjs';
+import { runNamedCheck, validateCommand } from '../lib/checks.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -71,6 +72,65 @@ function fillTemplate(template, existingTest) {
   return out;
 }
 
+test('unmatched checks and unclassified fallbacks never certify behavior', async t => {
+  const f = makeRepo(t, { 'src/other.js': 'export const n = 1;' });
+  const config = { command: [process.execPath, '--test'], related_tests: 'js', proof: 'behavior' };
+  const run = extra => runNamedCheck(f.workspace, 'repo-check', { ...config, ...extra }, {
+    home: f.home, copilotHome: f.copilotHome, changedFiles: ['src/other.js'],
+  });
+  const skipped = await run({});
+  assert.equal(skipped.status, 'inconclusive');
+  assert.equal(skipped.exitCode, undefined);
+  assert.equal(behavioralProof([{ status: 'passed', proof: 'behavior', skippedRelatedTests: true }]), 'unproven');
+  assert.equal(behavioralProof([{ status: 'passed', proof: 'behavior', relatedTests: [] }]), 'unproven');
+  const fallback_command = [process.execPath, '--check', 'src/other.js'];
+  assert.equal((await run({ fallback_command })).status, 'inconclusive');
+  const compiled = await run({ fallback_command, fallback_proof: 'type-check' });
+  assert.equal(compiled.proof, 'type-check');
+  assert.equal(behavioralProof([compiled]), 'type-check-only');
+  assert.equal((await run({ fallback_command: [process.execPath, '-e', 'process.exit(2)'], fallback_proof: 'type-check' })).status, 'failed');
+  assert.match(validateCommand('check', { ...config, fallback_command, fallback_proof: 'formal' }), /fallback_proof/);
+});
+
+test('new regression tests precede inferred companions and stay visible with tracked tests', async t => {
+  const f = makeRepo(t, { 'src/math.mjs': 'export const n = 1;', 'tests/math.test.mjs': 'export {};' });
+  const changedFiles = ['src/math.mjs', 'tests/regression.test.mjs'];
+  fs.writeFileSync(path.join(f.workspace, changedFiles[1]), "throw Error('regression')");
+  assert.equal(discoverRelatedTestFiles(f.workspace, changedFiles)[0], changedFiles[1]);
+  const check = await runNamedCheck(f.workspace, 'unit', { command: [process.execPath, '--test'], related_tests: 'js', max_related_tests: 1 },
+    { home: f.home, copilotHome: f.copilotHome, changedFiles });
+  assert.deepEqual(check.relatedTests, [changedFiles[1]]);
+  assert.equal(check.status, 'failed');
+  changedFiles.push('tests/second.test.mjs');
+  fs.writeFileSync(path.join(f.workspace, changedFiles[2]), 'export {};');
+  assert.deepEqual(resolveRelatedTestArgs(f.workspace, { mode: 'js', changedFiles, maxFiles: 1 }), changedFiles.slice(1));
+});
+
+test('a reverse dependency recommended by review actually runs during verification', t => {
+  const f = makeRepo(t, {
+    'src/math.mjs': 'export const add = (a, b) => a + b;',
+    'tests/cart.test.mjs': "import { add } from '../src/math.mjs'; if (add(2,3) !== 5) throw Error('wrong total');",
+    '.ae-project/checks.yaml': `version: 1\nchecks:\n  unit:\n    command: [${JSON.stringify(process.execPath)}, "--test"]\n    proof: behavior\n    related_tests: js\n`,
+  });
+  const run = (args, input) => {
+    const res = f.ae([...args, '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], input);
+    assert.ok(res.stdout, res.stderr);
+    return JSON.parse(res.stdout);
+  };
+  run(['trust', 'approve']);
+  const { path: plan } = run(['plan-new', '--start', '--compact', '--file', '-'], {
+    version: 1, format: 'short', slug: 'cart', goal: 'Add prices', acceptance: ['2+3=5'],
+    constraints: ['Keep API'], scope: ['src/math.mjs'], check: 'unit',
+  });
+  fs.writeFileSync(path.join(f.workspace, 'src/math.mjs'), 'export const add = (a, b) => a - b;');
+  const common = ['--plan', plan, '--base', 'HEAD', '--compact'];
+  const prep = run(['review', 'prepare', ...common]);
+  assert.deepEqual(prep.relatedTests, ['tests/cart.test.mjs']);
+  const result = run(['review', 'assemble', ...common, '--verify', '--file', '-'], fillTemplate(prep.assembleTemplate, null));
+  assert.equal(result.verify.outcome, 'failed');
+  assert.match(result.verify.failedChecks.find(c => c.id === 'unit').outputTail, /wrong total/);
+});
+
 test('discoverRelatedTestFiles ranks exact companion tests #1 including main.py and django labels', t => {
   const f = makeRepo(t, {
     'src/dotenv/main.py': 'def load_dotenv():\n    return True\n',
@@ -111,10 +171,10 @@ test('validateCommand accepts valid related_tests options and rejects invalid va
   assert.match(validateCommand('c', { command: ['pytest'], fallback_command: [] }) || '', /fallback_command/);
 });
 
-test('ae review assemble --verify --complete actively runs related_tests, blocks failing tests with outputTail, passes fixed code, and uses fallback_command on docs', t => {
+test('ae review assemble --verify --complete actively runs related_tests, blocks failing tests with outputTail, and passes fixed code', t => {
   const f = makeRepo(t, {
     'README.md': '# Demo\n',
-    'src/math.mjs': 'export function add(a, b) { return a + b; }\n',
+    'src/math.mjs': 'export function add(a, b) { throw Error("TODO"); }\n',
     'tests/math.test.mjs': 'import assert from "node:assert/strict";\nimport test from "node:test";\nimport { add } from "../src/math.mjs";\ntest("adds two numbers", () => assert.equal(add(2, 3), 5));\n',
     '.ae-project/checks.yaml': [
       'version: 1',
@@ -123,7 +183,6 @@ test('ae review assemble --verify --complete actively runs related_tests, blocks
       `    command: [${JSON.stringify(process.execPath)}, "--test"]`,
       '    related_tests: js',
       '    max_related_tests: 2',
-      `    fallback_command: [${JSON.stringify(process.execPath)}, "-e", "process.exit(0)"]`,
       '    timeout_seconds: 30',
       '    proof: behavior',
       '',
@@ -165,6 +224,7 @@ test('ae review assemble --verify --complete actively runs related_tests, blocks
   fs.writeFileSync(path.join(f.workspace, 'src', 'math.mjs'), 'export function add(a, b) { return a + b; }\n');
   fs.writeFileSync(path.join(f.workspace, 'README.md'), '# Demo updated\n');
   prep = JSON.parse(f.ae(['review', 'prepare', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--base', 'HEAD', '--compact', '--json']).stdout);
+  assert.deepEqual(prep.relatedTests, ['tests/math.test.mjs']);
   filled = fillTemplate(prep.assembleTemplate, prep.relatedTests[0]);
   const okRes = f.ae(['review', 'assemble', '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--compact', '--file', '-', '--json'], {
     ...filled,
@@ -174,32 +234,51 @@ test('ae review assemble --verify --complete actively runs related_tests, blocks
   const okJson = JSON.parse(okRes.stdout);
   assert.equal(okJson.verify.outcome, 'passed');
   assert.equal(okJson.completed.ok, true);
-
-  // 3. Docs-only change triggers fallback_command cleanly.
-  const f2 = makeRepo(t, {
-    'README.md': '# Docs\n',
-    '.ae-project/checks.yaml': [
-      'version: 1',
-      'checks:',
-      '  repo-check:',
-      `    command: [${JSON.stringify(process.execPath)}, "-e", "process.exit(1)"]`,
-      '    related_tests: js',
-      `    fallback_command: [${JSON.stringify(process.execPath)}, "-e", "process.exit(0)"]`,
-      '    timeout_seconds: 30',
-      '    proof: behavior',
-      '',
-    ].join('\n'),
-  });
-  assert.equal(f2.ae(['trust', 'approve', '--workspace', f2.workspace, '--ae-home', f2.home, '--copilot-home', f2.copilotHome, '--json']).status, 0);
-  const p2 = JSON.parse(f2.ae(['plan-new', '--workspace', f2.workspace, '--ae-home', f2.home, '--copilot-home', f2.copilotHome, '--file', '-', '--start', '--compact', '--json'], {
-    version: 1, format: 'short', slug: 'docs-only', goal: 'Update README', acceptance: ['README updated'], constraints: ['Docs only'], scope: ['README.md'], check: 'repo-check',
-  }).stdout).path;
-  fs.writeFileSync(path.join(f2.workspace, 'README.md'), '# Docs updated\n');
-  const prep2 = JSON.parse(f2.ae(['review', 'prepare', '--workspace', f2.workspace, '--ae-home', f2.home, '--copilot-home', f2.copilotHome, '--plan', p2, '--base', 'HEAD', '--compact', '--json']).stdout);
-  const ok2 = f2.ae(['review', 'assemble', '--workspace', f2.workspace, '--ae-home', f2.home, '--copilot-home', f2.copilotHome, '--plan', p2, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--compact', '--file', '-', '--json'], {
-    ...fillTemplate(prep2.assembleTemplate, null),
-    learning_decision: { operation: 'op-d1', decision: 'no-learning', rationale: 'docs' },
-  });
-  assert.equal(ok2.status, 0, ok2.stderr || ok2.stdout);
-  assert.equal(JSON.parse(ok2.stdout).verify.outcome, 'passed');
 });
+
+for (const [outcome, fallback] of [
+  ['inconclusive', []],
+  ['type-check-only', ['    fallback_proof: type-check', `    fallback_command: [${JSON.stringify(process.execPath)}, "--check", "index.js"]`]],
+  ['passed', ['    fallback_proof: behavior', `    fallback_command: [${JSON.stringify(process.execPath)}, "-e", "require('node:assert').match(require('node:fs').readFileSync('README.md', 'utf8'), /Docs updated/)"]`]],
+]) {
+  test(`docs-only verification with no related tests returns ${outcome}`, t => {
+    const fixture = makeRepo(t, {
+      'README.md': '# Docs\n',
+      'index.js': 'module.exports = {};',
+      '.ae-project/checks.yaml': [
+        'version: 1',
+        'checks:',
+        '  repo-check:',
+        `    command: [${JSON.stringify(process.execPath)}, "-e", "process.exit(1)"]`,
+        '    related_tests: js',
+        ...fallback,
+        '    timeout_seconds: 30',
+        '    proof: behavior',
+        '',
+      ].join('\n'),
+    });
+    assert.equal(fixture.ae(['trust', 'approve', '--workspace', fixture.workspace, '--ae-home', fixture.home, '--copilot-home', fixture.copilotHome, '--json']).status, 0);
+    const planPath = JSON.parse(fixture.ae(['plan-new', '--workspace', fixture.workspace, '--ae-home', fixture.home, '--copilot-home', fixture.copilotHome, '--file', '-', '--start', '--compact', '--json'], {
+      version: 1, format: 'short', slug: 'docs-only', goal: 'Update README', acceptance: ['README updated'], constraints: ['Docs only'], scope: ['README.md'], check: 'repo-check',
+    }).stdout).path;
+    fs.writeFileSync(path.join(fixture.workspace, 'README.md'), '# Docs updated\n');
+    const prepared = JSON.parse(fixture.ae(['review', 'prepare', '--workspace', fixture.workspace, '--ae-home', fixture.home, '--copilot-home', fixture.copilotHome, '--plan', planPath, '--base', 'HEAD', '--compact', '--json']).stdout);
+    const assembled = fixture.ae(['review', 'assemble', '--workspace', fixture.workspace, '--ae-home', fixture.home, '--copilot-home', fixture.copilotHome, '--plan', planPath, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--compact', '--file', '-', '--json'], {
+      ...fillTemplate(prepared.assembleTemplate, null),
+      learning_decision: { operation: 'op-d1', decision: 'no-learning', rationale: 'docs' },
+    });
+    const result = JSON.parse(assembled.stdout);
+    assert.equal(result.verify.outcome, outcome, assembled.stdout);
+    if (outcome === 'passed') {
+      assert.equal(assembled.status, 0);
+      assert.equal(result.completed.ok, true);
+    } else {
+      assert.notEqual(assembled.status, 0);
+      assert.equal(result.completed, undefined);
+      assert.equal(result.compound, undefined);
+      assert.match(result.verify.nextAction, /behavioral/);
+      assert.match(result.nextAction, /behavioral/);
+      assert.match(result.nextAction, /ae review prepare/);
+    }
+  });
+}

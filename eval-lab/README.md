@@ -1,5 +1,11 @@
 # AE Eval Lab (Harness-Agnostic Deliver Suite + Meta-Harness Loop)
 
+## Matched prompts
+
+Give all arms the original task text. Harvey also specifies the shared document and deliverable paths. AE guidance comes from workspace attachment. Do not append lifecycle instructions or supply evaluator answers. SWE-bench and WorkBuddy classify compilation fallbacks as type checks.
+
+Start a fresh study for this protocol and preserve prior runs. The loop requires identical task prompts across arms and repeats. It compares recorded prompt digests in sorted target trial order and rejects missing baseline digests or changed prompts. Synthetic Harvey and WorkBuddy runs send no prompt and record null digests. Use matched live reruns for claims about quality, tokens, or latency.
+
 Isolated evaluation and optimization lab for **Adaptive Engineering (`@clype/ae`)**.
 Lives outside `packages/ae/` so `@clype/ae` stays deterministic and zero-LLM-dependency.
 

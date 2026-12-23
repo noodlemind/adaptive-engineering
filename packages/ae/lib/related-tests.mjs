@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
+import { assertNoSymlinkAncestors } from './fs-safe.mjs';
+import { impactDependents } from './review-impact.mjs';
 import { TEST_FILE } from './review-synthesis.mjs';
 
 export const NOISY_TEST_PATH = /(?:^|\/)(?:asv_bench|benchmarks?|bench|rubi_tests|examples|vendor|third_party|node_modules)\//i;
@@ -65,7 +67,8 @@ function isSafeRegularRel(workspace, rel) {
   if (posix.startsWith('-') || posix.startsWith('/') || path.posix.isAbsolute(posix) || path.win32.isAbsolute(posix)) return false;
   const parts = posix.split('/');
   if (parts.some(p => p === '..' || p === '' || p === '.')) return false;
-  const full = path.join(workspace, ...parts);
+  const full = assertNoSymlinkAncestors(workspace, posix);
+  if (!full) return false;
   try {
     const stat = fs.lstatSync(full);
     return stat.isFile() && !stat.isSymbolicLink();
@@ -90,14 +93,19 @@ export function listAllTestFiles(workspace) {
   } catch {
     // Fall back to bounded filesystem walk.
   }
-  return walkTestFiles(workspace, 500);
+  return walkTestFiles(workspace, 500).filter(file => isSafeRegularRel(workspace, file));
+}
+
+export function relatedImpactFiles(impact, changedFiles) {
+  const changed = new Set(changedFiles);
+  return impactDependents(impact).map(row => row.file).filter(file => !changed.has(file)).sort(compareText);
 }
 
 export function discoverRelatedTestFiles(workspace, changedFiles = [], impactFiles = [], maxFiles = 8) {
-  const allTests = listAllTestFiles(workspace);
-  if (!allTests.length) return [];
   const impactSet = new Set((impactFiles || []).map(f => String(f).replace(/\\/g, '/')));
   const changedSet = new Set((changedFiles || []).map(f => String(f).replace(/\\/g, '/')));
+  const editedTests = [...changedSet].filter(file => TEST_FILE.test(file) && isSafeRegularRel(workspace, file));
+  const allTests = [...new Set([...editedTests, ...listAllTestFiles(workspace)])];
   const changedNonTests = [...changedSet].filter(f => !TEST_FILE.test(f) && !PROSE_OR_MEDIA.test(f));
   const changedStems = new Set(
     changedNonTests
@@ -124,7 +132,7 @@ export function discoverRelatedTestFiles(workspace, changedFiles = [], impactFil
     if (impactSet.has(file)) score += 20;
     const dir = topTwoDirPrefix(file);
     if (dir && changedDirs.has(dir)) score += 6;
-    if (changedSet.has(file)) score += 4;
+    if (changedSet.has(file)) score += 100;
     return { file, score };
   });
   return scored
@@ -145,33 +153,24 @@ function toDjangoLabel(rel) {
 
 export function resolveRelatedTestArgs(workspace, { mode = true, changedFiles = [], impactFiles = [], maxFiles = 3 } = {}) {
   const cap = Number.isInteger(maxFiles) && maxFiles > 0 ? Math.min(maxFiles, 10) : 3;
-  const candidates = discoverRelatedTestFiles(workspace, changedFiles, impactFiles, Math.max(cap * 3, 8))
-    .filter(f => isSafeRegularRel(workspace, f));
+  const candidates = discoverRelatedTestFiles(workspace, changedFiles, impactFiles, Infinity);
+  const changed = new Set(changedFiles.map(file => file.replace(/\\/g, '/')));
+  const select = files => files.slice(0, Math.max(cap, files.filter(file => changed.has(file)).length));
   if (!candidates.length) return [];
 
   if (mode === 'django') {
-    const labels = [];
-    const seen = new Set();
-    for (const rel of candidates) {
-      if (!rel.endsWith('.py')) continue;
-      const label = toDjangoLabel(rel);
-      if (label && !seen.has(label)) {
-        seen.add(label);
-        labels.push(label);
-        if (labels.length >= cap) break;
-      }
-    }
-    return labels;
+    const files = select(candidates.filter(file => toDjangoLabel(file)));
+    return [...new Set(files.map(toDjangoLabel))];
   }
 
   const pyFiles = candidates.filter(f => f.endsWith('.py'));
   const jsFiles = candidates.filter(f => /\.(?:test|spec)\.[cm]?[jt]s$/i.test(f));
 
-  if (mode === 'py') return pyFiles.slice(0, cap);
-  if (mode === 'js') return jsFiles.slice(0, cap);
+  if (mode === 'py') return select(pyFiles);
+  if (mode === 'js') return select(jsFiles);
   // mode === true: auto-select Python if present, else JS/TS test files.
-  if (pyFiles.length) return pyFiles.slice(0, cap);
-  return jsFiles.slice(0, cap);
+  if (pyFiles.length) return select(pyFiles);
+  return select(jsFiles);
 }
 
 export function buildRecommendedTestCmd(workspace, relatedTests = []) {

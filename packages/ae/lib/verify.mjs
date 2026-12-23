@@ -21,7 +21,7 @@ import { validatePlanReadiness } from './plan-readiness.mjs';
 import { STRUCTURAL_CHECK_ID, runStructuralExpectations } from './structural/expectations.mjs';
 import { redactSecrets } from './secret-scan.mjs';
 import { inertLine } from './knowledge/store.mjs';
-import { loadNamedChecks, validateCommand, runNamedCheck } from './checks.mjs';
+import { hasExecutedProof, loadNamedChecks, validateCommand, runNamedCheck } from './checks.mjs';
 import { createRedactor, redactionMarker } from './redact.mjs';
 import { intentSourcesCheck } from './intent-sources.mjs';
 
@@ -313,9 +313,7 @@ function currentPhaseTasks(taskBody, phase) {
 }
 
 export function behavioralProof(checks) {
-  const proved = (Array.isArray(checks) ? checks : []).filter(
-    (check) => check && ['type-check', 'behavior', 'formal'].includes(check.proof) && check.status === 'passed',
-  );
+  const proved = (Array.isArray(checks) ? checks : []).filter(hasExecutedProof);
   if (proved.length === 0) return 'unproven';
   if (proved.every((check) => check.proof === 'type-check')) return 'type-check-only';
   if (!proved.some((check) => check.proof === 'behavior')) return 'unproven';
@@ -351,6 +349,10 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
       nextAction = `Amend plan scope via ae plan-update --plan ${planRef} --file - --json with {"version":1,"id":"op-amend-scope","action":"amend","expect":"<rev>","rationale":"Expand scope","changes":{"scope":["<file>"]}} (or revert out-of-scope files), re-run ae review prepare/assemble if amended, then rerun ae verify.`;
     } else if (failedIds.has('required-reviews')) {
       nextAction = `Run ae review prepare --plan ${planRef} --base HEAD --json and ae review assemble for missing reviewers, then rerun ae verify.`;
+    } else if (outcome === 'type-check-only') {
+      nextAction = 'Run a named behavioral check covering the changed scope and rerun ae verify.';
+    } else if (outcome === 'inconclusive' && checks.some(c => c.skippedRelatedTests || c.relatedTests?.length === 0 && c.status === 'inconclusive')) {
+      nextAction = 'Add a matching test or configure a behavioral fallback with fallback_proof, then rerun ae verify.';
     } else if (failedChecks.length > 0) {
       nextAction = `Fix failing checks (${failedChecks.map(c => c.id).join(', ')}), then rerun ae verify.`;
     }

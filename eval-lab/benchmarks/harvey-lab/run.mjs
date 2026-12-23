@@ -106,24 +106,10 @@ async function readRemoteBuffer(sandbox, remotePath) {
   return null;
 }
 
-function buildLabPrompt(taskJson, armDef) {
-  const delivs = Object.keys(taskJson.deliverables || {});
-  const lines = [
-    taskJson.instructions,
-    '',
-    'Environment:',
-    '- All source matter documents are located in `documents/`.',
-    `- Write ALL final deliverable(s) into \`output/\` using exact filename(s): ${delivs.join(', ') || '(see instructions)'}.`,
-    '- Cite ONLY facts, dates, quotes, and numbers grounded in `documents/`. Do NOT fabricate any facts.',
-    '- Python with `python-docx`, `openpyxl`, and `pypdf` is available at `/opt/venv/bin/python` if needed.',
-  ];
-  if (armDef.attach) {
-    lines.push(
-      '',
-      'Use Adaptive Engineering (AE) discipline from `AGENTS.md`: orient first, create/lock a short plan covering every deliverable requirement, verify every factual claim against `documents/`, and complete cleanly.',
-    );
-  }
-  return lines.join('\n');
+export function buildLabPrompt(taskJson) {
+  const files = Object.keys(taskJson.deliverables || {});
+  const names = files.length ? ' using these filenames: ' + files.join(', ') : '';
+  return taskJson.instructions + '\n\nSource documents are in documents/. Write deliverables in output/' + names + '.';
 }
 
 async function runSingleLabTask({ taskMeta, armDef, opts, snapshotId, trialDir }) {
@@ -207,7 +193,7 @@ async function runSingleLabTask({ taskMeta, armDef, opts, snapshotId, trialDir }
       }
     }
 
-    const prompt = buildLabPrompt(taskJson, armDef);
+    const prompt = buildLabPrompt(taskJson);
     fs.writeFileSync(path.join(trialDir, 'prompt.txt'), prompt, 'utf8');
     const args = opts.driver === 'opencode'
       ? ['run', '--format', 'json', ...(opts.model ? ['--model', `${opts.provider}/${opts.model}`] : []), prompt]

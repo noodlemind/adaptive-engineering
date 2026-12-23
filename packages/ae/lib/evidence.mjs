@@ -14,7 +14,7 @@ import { resolveCopilotHome } from './paths.mjs';
 import { loadPolicy } from './policy.mjs';
 import { intentSourceBindings, intentSourcesCheck } from './intent-sources.mjs';
 import { gapEvidenceCheck } from './plan-readiness.mjs';
-import { loadNamedChecks } from './checks.mjs';
+import { hasExecutedProof, loadNamedChecks } from './checks.mjs';
 import { cachedGitObservation } from './git-observation-cache.mjs';
 import { validatePlaybookBinding } from './playbook-binding.mjs';
 import { validateCheckArtifacts } from './check-artifacts.mjs';
@@ -195,7 +195,13 @@ export function validateEvidence({ workspace, plan, evidence, maxAgeHours = 24, 
   if (!gaps.pass) return { pass: false, message: gaps.message };
   if (expectedVersion >= 2 && JSON.stringify(evidence.binding.intentSources) !== JSON.stringify(intentSourceBindings(plan, workspace))) return { pass: false, message: 'Selected intent source evidence changed; amend and reverify' };
   const required = plan.fm.verification?.required;
-  if (!Array.isArray(evidence.checks) || !Array.isArray(required) || !required.length || required.some(id => !evidence.checks.some(check => check.id === id && check.status === 'passed' && ['behavior', 'type-check', 'formal'].includes(check.proof))) || !evidence.checks.some(check => required.includes(check.id) && check.status === 'passed' && check.proof === 'behavior') || !evidence.checks.some(check => check.id === 'criteria-evidence' && check.status === 'passed')) return { pass: false, message: 'Verification record lacks executed proof for the current acceptance criteria' };
+  const executed = Array.isArray(evidence.checks) ? evidence.checks.filter(hasExecutedProof) : [];
+  if (!Array.isArray(required) || !required.length ||
+      required.some(id => !executed.some(check => check.id === id)) ||
+      !executed.some(check => required.includes(check.id) && check.proof === 'behavior') ||
+      !evidence.checks.some(check => check.id === 'criteria-evidence' && check.status === 'passed')) {
+    return { pass: false, message: 'Verification record lacks executed proof for the current acceptance criteria' };
+  }
   if (evidence.binding.policyDigest !== proofPolicyDigest(workspace, copilotHome, planTrustHome(workspace, plan))) return { pass: false, message: 'Policy or trust changed after verification; refresh trust and reverify' };
   const configured = loadNamedChecks(workspace, { home: planTrustHome(workspace, plan) });
   if (configured.error) return { pass: false, message: configured.error };

@@ -189,7 +189,7 @@ async function runSingleTask({ taskMeta, armDef, opts, snapshotId, sdk, trialDir
   const envDir = path.join(taskDir, 'environment');
   const parsed = parseDockerfile(fs.readFileSync(path.join(envDir, 'Dockerfile'), 'utf8'));
   const finalWorkdir = parsed.finalWorkdir || '/app';
-  const instruction = fs.readFileSync(path.join(taskDir, 'instruction.md'), 'utf8').trim();
+  const instruction = fs.readFileSync(path.join(taskDir, 'instruction.md'), 'utf8');
 
   const authCheck = checkVercelSandboxAuth({ repoRoot });
   if (!authCheck.ok) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
@@ -300,9 +300,7 @@ async function runSingleTask({ taskMeta, armDef, opts, snapshotId, sdk, trialDir
       }
     }
 
-    const prompt = aeAttached
-      ? `${instruction}\n\nFollow the AE lifecycle in \`AGENTS.md\` (run \`ae orient --read --context-version 2 --deliver --compact\`, create/lock a short plan, gate, edit, verify) while preserving any task-specific git state.`
-      : instruction;
+    const prompt = instruction;
     fs.writeFileSync(path.join(trialDir, 'prompt.txt'), prompt, 'utf8');
     const agentCmd = buildAgentCommand({ driver: opts.driver, provider: opts.provider, model: opts.model, prompt });
     const agentStart = Date.now();

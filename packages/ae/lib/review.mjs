@@ -14,7 +14,7 @@ import { resolveCopilotHome } from './paths.mjs';
 import { redactedJson } from './redact.mjs';
 import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources, reviewHash, stableJson, compareText, DOCUMENT_REVIEW_DEFINITIONS, FLOW_REVIEWER } from './review-preparation.mjs';
 import { synthesizeReview, renderReview, FLOW_CLASSES, TEST_FILE } from './review-synthesis.mjs';
-import { discoverRelatedTestFiles, buildRecommendedTestCmd } from './related-tests.mjs';
+import { relatedImpactFiles, discoverRelatedTestFiles, buildRecommendedTestCmd } from './related-tests.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import * as nativeSpecialists from './native-specialist-observation.mjs';
 
@@ -294,16 +294,10 @@ export function reviewReadinessEvidence({ workspace, home, copilotHome, planPath
   } catch (error) { return { ready: false, binding: { plan: plan.path }, failures: [...new Set([...failures, error.message])] }; }
 }
 
-function compactImpactAndProbes(packet, relatedTests = [], recommendedTestCmd = null) {
+function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd) {
   const changedList = Array.isArray(packet.scope?.changedFiles) ? packet.scope.changedFiles : [];
   const changed = new Set(changedList);
-  const depSet = new Set();
-  for (const seed of Array.isArray(packet.preparation?.impact?.seeds) ? packet.preparation.impact.seeds : []) {
-    for (const dep of Array.isArray(seed?.dependents) ? seed.dependents : []) {
-      if (dep?.file && !changed.has(dep.file)) depSet.add(dep.file);
-    }
-  }
-  const impactFiles = [...depSet].sort(compareText).slice(0, 8);
+  const impactFiles = impact.slice(0, 8);
   const diff = String(packet.preparation?.diff || '');
   const addedLines = diff
     .split(/\r?\n/)
@@ -373,12 +367,12 @@ export async function reviewResultOf(argv) {
     if (flags.compact) {
       const { needsFlowLedger, template } = buildAssembleTemplate(packet);
       const changedFiles = packet.scope?.changedFiles || [];
-      const initialImpact = compactImpactAndProbes(packet);
-      const relatedTests = discoverRelatedTestFiles(workspace, changedFiles, initialImpact.impactFiles);
+      const impact = relatedImpactFiles(packet.preparation?.impact, changedFiles);
+      const relatedTests = discoverRelatedTestFiles(workspace, changedFiles, impact);
       const recommendedTestCmd = buildRecommendedTestCmd(workspace, relatedTests);
       const discoveredTests = discoverExistingTestFiles(workspace);
       const existingTestFiles = [...new Set([...relatedTests, ...discoveredTests])].slice(0, 10);
-      const { impactFiles, probeHints } = compactImpactAndProbes(packet, relatedTests, recommendedTestCmd);
+      const { impactFiles, probeHints } = compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd);
       const testPrefix = existingTestFiles.length === 0
         ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap", test:null. '
         : `Existing test files: ${existingTestFiles.join(', ')}. `;
@@ -558,7 +552,8 @@ export async function reviewResultOf(argv) {
     } else if (verifySummary && verifySummary.outcome !== 'passed') {
       const failedNames = (verifySummary.failedChecks || []).map(c => c.id).join(', ') || 'verify';
       const planArg = plan?.path || flags.plan || '<path>';
-      nextAction = `Fix failing checks (${failedNames}), then re-run ae review prepare --plan ${planArg} --base HEAD --compact --json and ae review assemble --plan ${planArg} --packet latest --base HEAD --verify --complete --compact --file - --json.`;
+      const recovery = verifySummary.nextAction || `Fix failing checks (${failedNames}).`;
+      nextAction = `${recovery} After edits, re-run ae review prepare --plan ${planArg} --base HEAD --compact --json and ae review assemble --plan ${planArg} --packet latest --base HEAD --verify --complete --compact --file - --json.`;
     }
     const findings = result.findings || [];
     return {

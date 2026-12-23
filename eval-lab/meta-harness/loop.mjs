@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -166,7 +167,7 @@ function comparisonSettings(opts) {
   return Object.fromEntries(comparisonKeys.map(key => [key, opts[key]]));
 }
 
-function targetResults(results, arm) {
+export function targetResults(results, { arm, driver, suite, dryRun }, evalOut) {
   if (!Object.hasOwn(results.summary, arm)) throw new Error(`Missing target arm: ${arm}`);
   const rawMetrics = results.summary[arm];
   const rows = results.rows.filter(row => row.arm === arm);
@@ -176,7 +177,24 @@ function targetResults(results, arm) {
   ) || (rawMetrics.validTrials !== undefined && rawMetrics.validTrials !== rows.length)) {
     throw new Error(`Incomplete or duplicate trials for ${arm}. Rerun before comparing.`);
   }
-  return { rawMetrics, trialIds };
+  // Synthetic Harvey and WorkBuddy trials send no prompt. Deliver records even mock prompts.
+  const synthetic = (dryRun || driver === 'mock') && ['harvey-lab', 'workbuddy'].includes(suite);
+  const byTask = new Map();
+  const byTrial = new Map();
+  for (const row of results.rows) {
+    if (synthetic) break;
+    const task = row.caseId ?? row.instanceId ?? row.taskId;
+    if (!task) throw new Error('Missing task identity for prompt comparison.');
+    const prompt = fs.readFileSync(path.join(evalOut, 'trials', row.trialId, 'prompt.txt'));
+    const digest = createHash('sha256').update(prompt).digest('hex');
+    if (byTask.has(task) && byTask.get(task) !== digest) {
+      throw new Error(`Prompts differ across arms or repeats for ${task}.`);
+    }
+    byTask.set(task, digest);
+    byTrial.set(row.trialId, digest);
+  }
+  const promptDigests = trialIds.map(id => synthetic ? null : byTrial.get(id));
+  return { rawMetrics, trialIds, promptDigests };
 }
 
 async function main() {
@@ -191,7 +209,7 @@ async function main() {
     const iterDir = path.join(itersDir, iterId);
     const evalOut = path.join(iterDir, 'eval');
     const results = await dispatchEvalSuite(opts, evalOut);
-    const { rawMetrics, trialIds } = targetResults(results, opts.arm);
+    const { rawMetrics, trialIds, promptDigests } = targetResults(results, opts, evalOut);
     const score = computeBlendedScore(rawMetrics, DEFAULT_WEIGHTS);
     fs.writeFileSync(path.join(iterDir, 'candidate.diff'), readGitDiff(), 'utf8');
     fs.writeFileSync(path.join(iterDir, 'meta.json'), JSON.stringify({
@@ -210,6 +228,7 @@ async function main() {
       schema: 'meta-harness-frontier-v1',
       settings,
       trialIds,
+      promptDigests,
       suite: opts.suite,
       targetArm: opts.arm,
       weights: DEFAULT_WEIGHTS,
@@ -228,6 +247,7 @@ async function main() {
   if (opts.command === 'evaluate') {
     if (!opts.pending) throw new Error('--pending <pending_eval.json> is required');
     const frontier = JSON.parse(fs.readFileSync(frontierPath, 'utf8'));
+    if (!Array.isArray(frontier.promptDigests)) throw new Error('Missing baseline prompt digests. Initialize a new study.');
     if (!frontier.settings || !Array.isArray(frontier.trialIds)) {
       throw new Error('Missing baseline settings or trials. Initialize a new study.');
     }
@@ -265,11 +285,15 @@ async function main() {
     fs.writeFileSync(path.join(iterDir, 'pending_eval.json'), JSON.stringify(pending, null, 2), 'utf8');
     fs.writeFileSync(path.join(iterDir, 'candidate.diff'), diffText, 'utf8');
 
-    const results = await dispatchEvalSuite(candidate, path.join(iterDir, 'eval'));
+    const evalOut = path.join(iterDir, 'eval');
+    const results = await dispatchEvalSuite(candidate, evalOut);
 
-    const { rawMetrics, trialIds } = targetResults(results, candidate.arm);
+    const { rawMetrics, trialIds, promptDigests } = targetResults(results, candidate, evalOut);
     if (JSON.stringify(trialIds) !== JSON.stringify(frontier.trialIds)) {
       throw new Error('Candidate trial IDs differ from the baseline. Compare matched tasks and repeats.');
+    }
+    if (JSON.stringify(promptDigests) !== JSON.stringify(frontier.promptDigests)) {
+      throw new Error('Candidate prompts differ from the baseline. Initialize a new study.');
     }
     const decision = evaluatePromotion({
       incumbentRawMetrics: frontier.currentRawMetrics,

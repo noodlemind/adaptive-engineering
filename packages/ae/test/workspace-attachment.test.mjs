@@ -87,6 +87,7 @@ test('init-repo --attach cli writes AGENTS.md, stages external plugin, and is id
   assert.equal(fs.existsSync(path.join(f.workspace, '.mcp.json')), false);
 
   const agents = fs.readFileSync(path.join(f.workspace, 'AGENTS.md'), 'utf8');
+  assert.ok(Buffer.byteLength(agents) <= 4200, 'Keep CLI guidance within the attachment budget');
   assert.ok(agents.includes(MANAGED_BEGIN));
   assert.ok(agents.includes(MANAGED_END));
   assert.match(agents, /ae orient --read --context-version 2 --deliver/);

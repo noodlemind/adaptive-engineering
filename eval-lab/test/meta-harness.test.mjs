@@ -7,8 +7,46 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { computeBlendedScore, computeParetoFrontier, evaluatePromotion, isParetoOptimal } from '../meta-harness/scoring.mjs';
 import { auditLeakage } from '../meta-harness/leakage.mjs';
+import { targetResults } from '../meta-harness/loop.mjs';
 import { runQuery } from '../meta-harness/query.mjs';
 import { redactSecrets } from '../docker/run-container.mjs';
+import { buildLabPrompt } from '../benchmarks/harvey-lab/run.mjs';
+import { buildSwePrompt } from '../benchmarks/swebench/run.mjs';
+
+test('study rejects different task prompts across bare and attached arms', t => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-pair-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const rows = ['bare', 'ae-both'].map(arm => {
+    const trialId = 'cart__' + arm + '__t1';
+    const dir = path.join(out, 'trials', trialId);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'prompt.txt'), 'Fix cart totals.');
+    return { caseId: 'cart', trialId, arm, status: 'ok', score: {} };
+  });
+  const compare = () => targetResults({ rows, summary: { 'ae-both': {} } }, { arm: 'ae-both', suite: 'deliver' }, out);
+  assert.doesNotThrow(compare);
+  fs.appendFileSync(path.join(out, 'trials', rows[1].trialId, 'prompt.txt'), ' Follow the AE lifecycle.');
+  assert.throws(compare, /prompt.*differ/i);
+});
+
+test('synthetic WorkBuddy dry runs do not require an unsent prompt', t => {
+  const study = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dry-study-'));
+  t.after(() => fs.rmSync(study, { recursive: true, force: true }));
+  const loop = fileURLToPath(new URL('../meta-harness/loop.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [loop, 'init', '--study', study, '--suite', 'workbuddy',
+    '--arms', 'bare', '--arm', 'bare', '--driver', 'pi', '--dry-run', '--limit', '1', '--repeats', '1'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(study, 'frontier.json'))).promptDigests, [null]);
+});
+
+test('benchmark prompts preserve task text and required paths across arms', () => {
+  const task = 'Resolve the calculation error.\n';
+  for (const arm of [{ attach: null }, { attach: 'both' }]) {
+    assert.equal(buildSwePrompt({ problem_statement: task }, arm), task);
+    assert.equal(buildLabPrompt({ instructions: task, deliverables: { 'report.docx': {} } }, arm),
+      task + '\n\nSource documents are in documents/. Write deliverables in output/ using these filenames: report.docx.');
+  }
+});
 
 test('study refuses a missing arm and mismatched candidate settings before evaluation', t => {
   const study = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'study-'));
@@ -30,11 +68,26 @@ test('study refuses a missing arm and mismatched candidate settings before evalu
   const frontierPath = path.join(study, 'frontier.json');
   const frontier = JSON.parse(fs.readFileSync(frontierPath));
   assert.equal(frontier.history.length, 1);
+  const legacy = { ...frontier };
+  delete legacy.promptDigests;
+  fs.writeFileSync(frontierPath, JSON.stringify(legacy));
+  const missing = run('evaluate', '--pending', pending, '--skip-smoke');
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /prompt digests/);
+  fs.writeFileSync(frontierPath, JSON.stringify(frontier));
   const matched = run('evaluate', '--pending', pending, '--skip-smoke');
   assert.equal(matched.status, 0, matched.stderr);
   const updated = JSON.parse(fs.readFileSync(frontierPath));
   assert.equal(updated.history.length, 2);
   assert.ok(updated.trialIds.length);
+  assert.match(updated.promptDigests[0], /^[a-f0-9]{64}$/);
+  const changed = structuredClone(updated);
+  changed.promptDigests[0] = '0'.repeat(64);
+  fs.writeFileSync(frontierPath, JSON.stringify(changed));
+  const drift = run('evaluate', '--pending', pending, '--skip-smoke');
+  assert.notEqual(drift.status, 0);
+  assert.match(drift.stderr, /prompt/i);
+  fs.writeFileSync(pending, JSON.stringify({ name: 'other', hypothesis: 'faster', changes: 'test' }));
   updated.trialIds[0] = 'other-case';
   fs.writeFileSync(frontierPath, JSON.stringify(updated));
   const mismatch = run('evaluate', '--pending', pending, '--skip-smoke');
