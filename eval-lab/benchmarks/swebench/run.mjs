@@ -289,7 +289,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
 
     // 4. Upload ephemeral Copilot auth copy if using github-copilot.
     if (armDef.piDirect) {
-      const server = await connectSandboxPi(sandbox);
+      const server = await connectSandboxPi(sandbox, '/workspace', armDef);
       if (!server.connected) return { status: 'setup-error', error: 'Pi did not expose the AE delivery tools' };
       fs.writeFileSync(path.join(trialDir, 'pi-mcp.json'), JSON.stringify(server, null, 2));
     }

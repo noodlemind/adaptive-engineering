@@ -106,6 +106,23 @@ test('only replace infrastructure failures and retain their expense in cost per 
   assert.throws(() => collectPairs(root), /arm/);
 });
 
+test('selective runs require the exact direct tool set and deferred remaining tools', t => {
+  const arm = 'ae-pi-selective';
+  const { root, write } = fixture(t, arm);
+  write('a', [['bare', 'ok'], [arm, 'ok']]);
+  const file = path.join(root, 'a', 'trials', arm, 'pi-mcp.json');
+  const tools = ['ae_orient', 'ae_plan_new', 'ae_review_prepare', 'ae_finish'];
+  const server = { connected: true, exposure: 'deferred', tools, setupMs: 5 };
+  fs.writeFileSync(file, JSON.stringify(server));
+  assert.throws(() => collectPairs(root), /exposure/);
+  server.toolExposure = Object.fromEntries(tools.map(name => [name, 'direct']));
+  fs.writeFileSync(file, JSON.stringify(server));
+  assert.equal(summarizePairs(collectPairs(root).first).ae.nativeAvailable, 1);
+  server.toolExposure.ae_plan_update = 'direct';
+  fs.writeFileSync(file, JSON.stringify(server));
+  assert.throws(() => collectPairs(root), /exposure/);
+});
+
 test('refuse unmatched prompts, snapshot drift, and plan edits', t => {
   const { root, write } = fixture(t);
   write('a', [['bare', 'ok'], ['ae-both', 'ok', 'hint']]);
@@ -126,7 +143,7 @@ test('native Pi exposure requires a host receipt and is distinct from tool invoc
   const { root, write } = fixture(t, 'ae-pi-direct');
   write('a', [['bare', 'ok'], ['ae-pi-direct', 'ok']]);
   assert.throws(() => collectPairs(root), /exposure/);
-  const server = { connected: true, exposure: 'direct', tools: ['ae_finish'], setupMs: 20 };
+  const server = { connected: true, exposure: 'direct', tools: ['ae_orient', 'ae_plan_new', 'ae_review_prepare', 'ae_finish'], setupMs: 20 };
   fs.writeFileSync(path.join(root, 'a/trials/ae-pi-direct/pi-mcp.json'), JSON.stringify(server));
   const stats = summarizePairs(collectPairs(root).first);
   assert.equal(stats.ae.nativeAvailable, 1);

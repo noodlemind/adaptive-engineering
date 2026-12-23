@@ -440,7 +440,7 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
     }
 
     if (armDef.piDirect) {
-      const server = await connectSandboxPi(sandbox);
+      const server = await connectSandboxPi(sandbox, '/workspace', armDef);
       if (!server.connected) return { status: 'setup-error', error: 'Pi did not expose the AE delivery tools' };
       fs.writeFileSync(path.join(trialDir, 'pi-mcp.json'), JSON.stringify(server, null, 2));
     }

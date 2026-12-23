@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePiJsonlEvents } from '../drivers/pi.mjs';
+import { DELIVERY_TOOLS } from '../benchmarks/arms.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -84,10 +85,14 @@ function trial(root, row, job, provider, prompts) {
     entry.unknownUsage = !trace.tokens && Boolean(promptSha256);
     return entry;
   }
-  if (row.arm === 'ae-pi-direct') {
+  if (row.arm === 'ae-pi-direct' || row.arm === 'ae-pi-selective') {
     const file = path.join(dir, 'pi-mcp.json');
     const server = fs.existsSync(file) && read(file);
-    assert.ok(server.connected && server.exposure === 'direct' && server.tools.includes('ae_finish'), 'missing Pi exposure receipt');
+    const selective = row.arm === 'ae-pi-selective';
+    assert.ok(server.connected && server.exposure === (selective ? 'deferred' : 'direct')
+      && Array.isArray(server.tools) && DELIVERY_TOOLS.every(name => server.tools.includes(name)), 'missing Pi exposure receipt');
+    assert.deepEqual(server.toolExposure, selective ? Object.fromEntries(DELIVERY_TOOLS.map(name => [name, 'direct'])) : undefined,
+      'unexpected per-tool exposure');
     entry.nativeSetupMs = server.setupMs;
   }
   assert.ok(['ok', 'timeout'].includes(row.status) && promptSha256 && trace.tokens > 0, 'missing live trial');
@@ -143,7 +148,7 @@ export function collectPairs(root) {
       }
     };
     const treatment = arms.find(arm => arm !== 'bare');
-    assert.ok(arms.length === 2 && arms.includes('bare') && ['ae-both', 'ae-pi-direct'].includes(treatment), 'expected matched arms');
+    assert.ok(arms.length === 2 && arms.includes('bare') && ['ae-both', 'ae-pi-direct', 'ae-pi-selective'].includes(treatment), 'expected matched arms');
     load(name, arms);
     const missing = arms.filter(arm => attempts[arm].raw === undefined);
     const retry = name + '-retry';

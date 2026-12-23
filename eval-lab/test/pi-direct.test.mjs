@@ -41,6 +41,32 @@ function events(name, data, args = {}, failed = false) {
   ];
 }
 
+test('selective Pi keeps only the four delivery tools direct in a fresh sandbox profile', async () => {
+  const [arm] = benchmarkArms({ arms: 'ae-pi-selective', driver: 'pi' });
+  assert.equal(arm.piDirect, true);
+  assert.throws(() => benchmarkArms({ arms: arm.id, driver: 'other' }), /requires Pi/);
+  let config;
+  const tools = ['ae_review_prepare', 'ae_finish', 'ae_plan_new', 'ae_orient'];
+  const server = { name: 'ae', scope: 'global', exposure: 'deferred', state: 'connected', enabled: true, tools: [...tools, 'ae_plan_update'] };
+  const sandbox = { async runCommand({ cmd, args }) {
+    if (cmd === 'node') {
+      config = JSON.parse(args.at(-1)).mcpServers.ae;
+      assert.match(args.join(' '), /wx/);
+      return { exitCode: 0 };
+    }
+    assert.deepEqual([cmd, ...args], ['pi', 'mcp', 'list', '--json']);
+    return { exitCode: 0, stdout: JSON.stringify({ servers: [server] }) };
+  } };
+  const result = await connectSandboxPi(sandbox, '/project space', arm);
+  assert.equal(result.connected, true);
+  assert.equal(config.exposure, 'deferred');
+  assert.deepEqual(config.args, ['mcp', 'serve', '--workspace', '/project space', '--ae-home', '/ae-state']);
+  assert.deepEqual(config.toolExposure, Object.fromEntries(tools.map(name => [name, 'direct'])));
+  assert.deepEqual(result.toolExposure, config.toolExposure);
+  server.exposure = 'direct';
+  assert.equal((await connectSandboxPi(sandbox, '/project space', arm)).connected, false);
+});
+
 test('Pi MCP calls retain their server namespace and need actual start and completion results', () => {
   const orient = events('mcp__ae__ae_orient', { contextVersion: 2 });
   const start = events('mcp__ae__ae_plan_new', { started: true, gate: { pass: true } }, { start: true });

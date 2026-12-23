@@ -287,7 +287,7 @@ async function runSingleTask({ taskMeta, armDef, opts, snapshotId, sdk, trialDir
     // Ephemeral Copilot auth copy if needed.
     if (armDef.piDirect) {
       if (!aeAttached) return { status: 'setup-error', error: 'AE workspace attachment required for direct Pi' };
-      const server = await connectSandboxPi(sandbox, finalWorkdir);
+      const server = await connectSandboxPi(sandbox, finalWorkdir, armDef);
       if (!server.connected) return { status: 'setup-error', error: 'Pi did not expose the AE delivery tools' };
       fs.writeFileSync(path.join(trialDir, 'pi-mcp.json'), JSON.stringify(server, null, 2));
     }

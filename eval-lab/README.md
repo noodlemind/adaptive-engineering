@@ -33,6 +33,8 @@ node eval-lab/benchmarks/workbuddy/run.mjs --split dev --arms bare,ae-pi-direct 
   --repeats 2 --out eval-lab/runs/pi-direct
 ```
 
+Use `ae-pi-selective` to expose `ae_orient`, `ae_plan_new`, `ae_review_prepare` and `ae_finish` directly. Pi makes the other tools available through search. This arm writes a new Pi configuration in the disposable sandbox and stops if one already exists. The trial records the requested overrides and the connected server's inventory. The transcript shows which tools the solver actually used.
+
 Keep the arm label when comparing studies. The ordinary `ae-both` arm still measures workspace attachment alone. A connected server provides no evidence of invocation or native editor qualification.
 
 ## Audit paired Pi trials
