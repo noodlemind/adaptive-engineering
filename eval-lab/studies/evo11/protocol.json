@@ -1,0 +1,535 @@
+{
+  "version": 1,
+  "frozenAt": "2026-12-23T09:03:36.095Z",
+  "commit": "46d887d428539a7b355d88526a167540029ee122",
+  "baselineCommit": "e90fb667dbc0eb9fa405e1c2b790dd572cfa6d7e",
+  "snapshotId": "snap_ea76a559869096bec2296cafa730",
+  "perSuite": 12,
+  "candidateMode": "direct",
+  "runtime": {
+    "node": "v26.15.0",
+    "pi": "1.11.0",
+    "sandbox": "1.10.2",
+    "provider": "github-copilot",
+    "reasoning": "low",
+    "modelVersion": "alias only"
+  },
+  "limits": {
+    "model": "gpt-6-luna",
+    "maxTurns": 32,
+    "maxTokens": 300000,
+    "maxSeconds": 300
+  },
+  "primary": [
+    "candidate",
+    "bare"
+  ],
+  "secondary": [
+    "previous",
+    "check"
+  ],
+  "calibration": "repeat",
+  "metric": "Unchanged task prompt. One nonempty patch. All independent tests pass within the declared budget. No best of N.",
+  "promotion": {
+    "minimumGain": 0.1,
+    "minimumPairedLowerBoundExclusive": 0,
+    "maxExactTwoSidedP": 0.05,
+    "maxNewRegressions": 0,
+    "minValidatedWorkflow": 0.95,
+    "maxAggregateTokenRatio": 1.15,
+    "maxMedianDurationRatio": 1.15,
+    "requireCompletePairs": true
+  },
+  "faultPolicy": "Up to 3 pre-host setup attempts. Once the host is provisioned never rerun the solver. Count all failures and report missing data.",
+  "inputs": {
+    "code": "a5d0667a7f92ed0cd30a7427b8a9821a6460f75a8b4308137b1851e05a901d67",
+    "candidate": "a0b1dd4b912eadc8b76aaeee9ec55c925f1359f2624c9db5370795f879422dfb",
+    "previous": "12022ee617d12f309b35b74495d2896dba8252ab503a4e698d31e2d8f566812b",
+    "blocks": [
+      {
+        "id": "sphinx-doc__sphinx-11445",
+        "suite": "swebench",
+        "promptSha256": "08000b81dab279b65ecdf12560d94509e19e03f5f6d7151da5f6eefea9d5b31c",
+        "order": [
+          "bare",
+          "previous",
+          "candidate",
+          "check",
+          "repeat"
+        ],
+        "rank": 1,
+        "stratum": "sphinx-doc/sphinx",
+        "source": "b4532bc2d26650378c4b5497f0db8ede9b41dbd60ce56c983a0efa3752f9e0ba",
+        "control": {
+          "baseF2p": "0/2",
+          "baseP2p": "8/8",
+          "goldF2p": "2/2",
+          "goldP2p": "8/8"
+        }
+      },
+      {
+        "id": "python_port-medium-svg_cleaner",
+        "suite": "workbuddy",
+        "promptSha256": "ddab57760015011672671e40d436a8ba8a1415a4f4aada570381fabaed7112c1",
+        "order": [
+          "check",
+          "candidate",
+          "previous",
+          "bare",
+          "repeat"
+        ],
+        "rank": 1,
+        "stratum": "python-port",
+        "source": "c753dc5990d5cbd2a5279e7b9959e6949f7ff376bdf9b61d1c9baf147a799c4d",
+        "control": {
+          "basePassed": 3,
+          "baseTotal": 23,
+          "goldPassed": 23,
+          "goldTotal": 23
+        }
+      },
+      {
+        "id": "sympy__sympy-23950",
+        "suite": "swebench",
+        "promptSha256": "b56221e6a6bb28b09a09c076fdba0cbf1cb9d256956c52345ec825ccd52f61db",
+        "order": [
+          "previous",
+          "check",
+          "bare",
+          "candidate"
+        ],
+        "rank": 3,
+        "stratum": "sympy/sympy",
+        "source": "f66385075436af7efa8802de340eb4eb6778282a032d5a518d7085e1ca883b2c",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "4/4",
+          "goldF2p": "1/1",
+          "goldP2p": "4/4"
+        }
+      },
+      {
+        "id": "feature-medium-humanize_metric_for_converting",
+        "suite": "workbuddy",
+        "promptSha256": "a5bf2a1cd46f956b003bf6f150e1cf7b50bbbaf5ca78c68b6964e735041c8237",
+        "order": [
+          "candidate",
+          "bare",
+          "check",
+          "previous"
+        ],
+        "rank": 4,
+        "stratum": "feature",
+        "source": "b1deb6adf565eb6ab3ee3d5df60d1a50c4d0a1be5bb5b90fdf30dc56f74906bc",
+        "control": {
+          "basePassed": 0,
+          "baseTotal": 13,
+          "goldPassed": 13,
+          "goldTotal": 13
+        }
+      },
+      {
+        "id": "sympy__sympy-24661",
+        "suite": "swebench",
+        "promptSha256": "6d2fd3a85268058e45ba93bb541d2addc5f70c2995aacea9c9193cfffbb51d4f",
+        "order": [
+          "check",
+          "candidate",
+          "previous",
+          "bare"
+        ],
+        "rank": 7,
+        "stratum": "sympy/sympy",
+        "source": "dd12d2ec072248764fb45919b8ca640774970204297f0e31deb84acb29a05f5a",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "27/27",
+          "goldF2p": "1/1",
+          "goldP2p": "27/27"
+        }
+      },
+      {
+        "id": "reliability-hard-pipeline_reconnect",
+        "suite": "workbuddy",
+        "promptSha256": "c0bfaf5724f79fe953668cad2f9ba3246e49c02af9c1ff6763968022ee9b1a69",
+        "order": [
+          "bare",
+          "previous",
+          "candidate",
+          "check"
+        ],
+        "rank": 5,
+        "stratum": "reliability",
+        "source": "97528d557d64dc5e661610fe2e9f09af059bf7067a0ad73b613507dc7da355ac",
+        "control": {
+          "basePassed": 3,
+          "baseTotal": 14,
+          "goldPassed": 14,
+          "goldTotal": 14
+        }
+      },
+      {
+        "id": "django__django-14500",
+        "suite": "swebench",
+        "promptSha256": "b5100d0bf94598959c948adbc85bc8ee1dfe12dac61312ed2abdba68d8eab4fd",
+        "order": [
+          "candidate",
+          "bare",
+          "check",
+          "previous"
+        ],
+        "rank": 10,
+        "stratum": "django/django",
+        "source": "074e525b36a819caf8f7cec08d4dda5f44968f91c4e894c57a502cd293e71e91",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "21/21",
+          "goldF2p": "1/1",
+          "goldP2p": "21/21"
+        }
+      },
+      {
+        "id": "testing-medium-option_resolution",
+        "suite": "workbuddy",
+        "promptSha256": "120130ffbc13321a2ed327244441e2af3784b4efdf4d1d66a0e9e952d0099d6e",
+        "order": [
+          "previous",
+          "check",
+          "bare",
+          "candidate"
+        ],
+        "rank": 6,
+        "stratum": "testing",
+        "source": "9b2d55cfa6b33c7c9c525eedff3c2d3e7ac832fdc1f219d349a6ae0c10b759a2",
+        "control": {
+          "basePassed": 1,
+          "baseTotal": 11,
+          "goldPassed": 11,
+          "goldTotal": 11
+        }
+      },
+      {
+        "id": "sympy__sympy-22714",
+        "suite": "swebench",
+        "promptSha256": "8f4d48e9d985d6bbdd7b61fbdf1342c381f26da9849ebd45c4b78252fdaf1f11",
+        "order": [
+          "bare",
+          "previous",
+          "candidate",
+          "check"
+        ],
+        "rank": 11,
+        "stratum": "sympy/sympy",
+        "source": "235a4f76fa1577c397354ff32292efb514d24222ac4f0d2b095e89e44c1645ff",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "11/11",
+          "goldF2p": "1/1",
+          "goldP2p": "11/11"
+        }
+      },
+      {
+        "id": "refactor-medium-request_merge_path",
+        "suite": "workbuddy",
+        "promptSha256": "28dbecaa7a86c3b80e5b5821582d58e1957e56fdd85056f634a6a513990ad1be",
+        "order": [
+          "check",
+          "candidate",
+          "previous",
+          "bare"
+        ],
+        "rank": 7,
+        "stratum": "refactor",
+        "source": "c8b8f62edf624e1c848c132334b46bd34ea536d4f4a532a9dd0bbab73ee4f5c1",
+        "control": {
+          "basePassed": 1,
+          "baseTotal": 12,
+          "goldPassed": 12,
+          "goldTotal": 12
+        }
+      },
+      {
+        "id": "sphinx-doc__sphinx-11510",
+        "suite": "swebench",
+        "promptSha256": "e7ae2e2a1619fdc7fa58451dae12c5dd8b268002fdb30b4b3f457a6a9ef26762",
+        "order": [
+          "previous",
+          "check",
+          "bare",
+          "candidate"
+        ],
+        "rank": 12,
+        "stratum": "sphinx-doc/sphinx",
+        "source": "a3491fd8e263bad9de3ff12d0287d53722b48ccb246188de6d29a7156a15dfab",
+        "control": {
+          "baseF2p": "0/2",
+          "baseP2p": "7/7",
+          "goldF2p": "2/2",
+          "goldP2p": "7/7"
+        }
+      },
+      {
+        "id": "schema_behavior-medium-datakey_errors",
+        "suite": "workbuddy",
+        "promptSha256": "c2c1d6e461c8c70767fdef943dcb8d71389566ffe78e76053103fbdbe034389a",
+        "order": [
+          "candidate",
+          "bare",
+          "check",
+          "previous"
+        ],
+        "rank": 8,
+        "stratum": "schema-behavior",
+        "source": "34665d65f37fc1d5ffba4838d5ef379a3a37e3b6d720d763b405e74f300f7367",
+        "control": {
+          "basePassed": 1,
+          "baseTotal": 13,
+          "goldPassed": 13,
+          "goldTotal": 13
+        }
+      },
+      {
+        "id": "sympy__sympy-23824",
+        "suite": "swebench",
+        "promptSha256": "6e2c57adb3bb75a9841d6ebb74f72bd5f711a1a11df1ed32906681eb3613dabd",
+        "order": [
+          "check",
+          "candidate",
+          "previous",
+          "bare",
+          "repeat"
+        ],
+        "rank": 14,
+        "stratum": "sympy/sympy",
+        "source": "a13056e7a2de502bbba0497dbe306e1a48c5893ac880062018407a047b6c51db",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "2/2",
+          "goldF2p": "1/1",
+          "goldP2p": "2/2"
+        }
+      },
+      {
+        "id": "model_evaluation-hard-ranking_metrics",
+        "suite": "workbuddy",
+        "promptSha256": "e765c25a55285cd05f63ca5614dc817616c7ef8670ddaae429261d6b2bc740ba",
+        "order": [
+          "bare",
+          "previous",
+          "candidate",
+          "check",
+          "repeat"
+        ],
+        "rank": 9,
+        "stratum": "model-evaluation",
+        "source": "2e9629ca472cce61e2d7c493b0147a32388f276d72871e1fc0bd61c4886effdc",
+        "control": {
+          "basePassed": 1,
+          "baseTotal": 13,
+          "goldPassed": 13,
+          "goldTotal": 13
+        }
+      },
+      {
+        "id": "django__django-14089",
+        "suite": "swebench",
+        "promptSha256": "cbfb85cb9ea9b08049b15ffaff23b96640926088e725b8b70f7ef2a31b767118",
+        "order": [
+          "candidate",
+          "bare",
+          "check",
+          "previous"
+        ],
+        "rank": 16,
+        "stratum": "django/django",
+        "source": "8440146c9829acc62f92465c721bea82ebd1639be00750f3759a6a8de506c0a0",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "43/43",
+          "goldF2p": "1/1",
+          "goldP2p": "43/43"
+        }
+      },
+      {
+        "id": "data_quality-hard-schema_drift",
+        "suite": "workbuddy",
+        "promptSha256": "90927938d29a95d594f00b8358de8868008930a579934eb348070d10f10e1612",
+        "order": [
+          "previous",
+          "check",
+          "bare",
+          "candidate"
+        ],
+        "rank": 10,
+        "stratum": "data-quality",
+        "source": "bd8df28c54623571d93baf1cf9cf9bd23d39b14711c65f99733a994711020500",
+        "control": {
+          "basePassed": 1,
+          "baseTotal": 13,
+          "goldPassed": 13,
+          "goldTotal": 13
+        }
+      },
+      {
+        "id": "sympy__sympy-23534",
+        "suite": "swebench",
+        "promptSha256": "400b9d6f7a875ed1363ccec3bfcfcf08e88275d11ea57044355753de52aa4c25",
+        "order": [
+          "bare",
+          "previous",
+          "candidate",
+          "check"
+        ],
+        "rank": 17,
+        "stratum": "sympy/sympy",
+        "source": "aa305b2a82edb1d26f3e9c386a2266e956c58519b2dfd43782488041e23353b9",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "11/11",
+          "goldF2p": "1/1",
+          "goldP2p": "11/11"
+        }
+      },
+      {
+        "id": "tool_behavior-hard-testing_and_automation",
+        "suite": "workbuddy",
+        "promptSha256": "7af2cacc81866c2a04b3aa09c2a1718d391fa589e2b25e784f5184116cc8726f",
+        "order": [
+          "check",
+          "candidate",
+          "previous",
+          "bare"
+        ],
+        "rank": 11,
+        "stratum": "tool-behavior",
+        "source": "f1a2682b489945b4689d75efe0f27c73e74c534e0f709415b8ffaea2cd8bf2d9",
+        "control": {
+          "basePassed": 1,
+          "baseTotal": 4,
+          "goldPassed": 4,
+          "goldTotal": 4
+        }
+      },
+      {
+        "id": "django__django-13590",
+        "suite": "swebench",
+        "promptSha256": "05b78c5617cc34ad2af8034fde1a60f353913bda2cecfe6c547ce5f80dfaafbf",
+        "order": [
+          "previous",
+          "check",
+          "bare",
+          "candidate"
+        ],
+        "rank": 18,
+        "stratum": "django/django",
+        "source": "aa9161544055e01093ea54f48b127fc4b51d5e18e538c9578b070fd0be6411a2",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "145/145",
+          "goldF2p": "1/1",
+          "goldP2p": "145/145"
+        }
+      },
+      {
+        "id": "feature_pipeline-hard-window_aggregates",
+        "suite": "workbuddy",
+        "promptSha256": "db484573c02d8a460c792006d44608c09dd6a242c75a3254ed3a5830f2ea96a4",
+        "order": [
+          "candidate",
+          "bare",
+          "check",
+          "previous"
+        ],
+        "rank": 12,
+        "stratum": "feature-pipeline",
+        "source": "2d8a0a98927b6a0014bdec67605744ba15ec0462e254f9e11b23c12e86097b85",
+        "control": {
+          "basePassed": 3,
+          "baseTotal": 13,
+          "goldPassed": 13,
+          "goldTotal": 13
+        }
+      },
+      {
+        "id": "sympy__sympy-24213",
+        "suite": "swebench",
+        "promptSha256": "643ce391df54dc5676bb5ccb2bc1f1a1963be8b0f54cee9bc816a1fe1ca2310b",
+        "order": [
+          "check",
+          "candidate",
+          "previous",
+          "bare"
+        ],
+        "rank": 19,
+        "stratum": "sympy/sympy",
+        "source": "7a1c8948c57b98be933e4720b434a67dbbccb70eec95070eb0410475d2c9ace0",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "31/31",
+          "goldF2p": "1/1",
+          "goldP2p": "31/31"
+        }
+      },
+      {
+        "id": "data_reporting-medium-audit_event_export",
+        "suite": "workbuddy",
+        "promptSha256": "8e0376447358219e89bb93e00fe3f646e47e7913f6386a4d5aacc885260e34c1",
+        "order": [
+          "bare",
+          "previous",
+          "candidate",
+          "check"
+        ],
+        "rank": 13,
+        "stratum": "data-reporting",
+        "source": "45a8bedec2de5d39a395a64a61f1213fa3dfc36105dbb735b2ed29a2a8666c68",
+        "control": {
+          "basePassed": 3,
+          "baseTotal": 13,
+          "goldPassed": 13,
+          "goldTotal": 13
+        }
+      },
+      {
+        "id": "django__django-13158",
+        "suite": "swebench",
+        "promptSha256": "7939c5ed353c7d0a907dbaa7389c478cb1d18d44096c3c84f3a07a827d36ce0c",
+        "order": [
+          "candidate",
+          "bare",
+          "check",
+          "previous"
+        ],
+        "rank": 20,
+        "stratum": "django/django",
+        "source": "917a8d5fcf096ae77d9c7a1b3a869b0e5ce8caddf7d6622b50d4cb77ab5905c5",
+        "control": {
+          "baseF2p": "0/1",
+          "baseP2p": "29/29",
+          "goldF2p": "1/1",
+          "goldP2p": "29/29"
+        }
+      },
+      {
+        "id": "product_analytics-hard-signup_funnel",
+        "suite": "workbuddy",
+        "promptSha256": "db587cca0fd3a59f076c4d05158f4952afb5e4fe0d5218027cf8f9170233142a",
+        "order": [
+          "previous",
+          "check",
+          "bare",
+          "candidate"
+        ],
+        "rank": 14,
+        "stratum": "product-analytics",
+        "source": "75d3a33c23417031254c175773c8b429091302e3e4860a97ac0e17a025700df5",
+        "control": {
+          "basePassed": 1,
+          "baseTotal": 13,
+          "goldPassed": 13,
+          "goldTotal": 13
+        }
+      }
+    ]
+  }
+}
