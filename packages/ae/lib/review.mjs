@@ -16,7 +16,10 @@ import { resolveCopilotHome } from './paths.mjs';
 import { redactedJson } from './redact.mjs';
 import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources, reviewHash, stableJson, compareText, DOCUMENT_REVIEW_DEFINITIONS, FLOW_REVIEWER } from './review-preparation.mjs';
 import { synthesizeReview, renderReview, FLOW_CLASSES, TEST_FILE } from './review-synthesis.mjs';
-import { relatedImpactFiles, discoverRelatedTestFiles, buildRecommendedTestCmd } from './related-tests.mjs';
+import { relatedImpactFiles, discoverRelatedTestFiles, buildRecommendedTestCmd, selectRelatedTestArgs } from './related-tests.mjs';
+import { loadNamedChecks } from './checks.mjs';
+import { relatedTestRequirements } from './check-readiness.mjs';
+import { isProjectTrusted } from './trust.mjs';
 import { discoverCapabilities, discoveryPolicy } from './capability-catalog.mjs';
 import { decisionChallenge, evidenceGuidance } from './decision-challenge.mjs';
 import * as nativeSpecialists from './native-specialist-observation.mjs';
@@ -436,7 +439,16 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
       }
       const changedFiles = packet.scope?.changedFiles || [];
       const impact = relatedImpactFiles(packet.preparation?.impact, changedFiles);
-      const relatedTests = discoverRelatedTestFiles(workspace, changedFiles, impact);
+      const candidates = discoverRelatedTestFiles(workspace, changedFiles, impact, Infinity);
+      const relatedTests = candidates.slice(0, 8);
+      const required = plan?.fm.verification?.required;
+      const home = planHome(workspace, plan, flags.harnessHome);
+      let missingTestTargets = [];
+      if (guided && Array.isArray(required) && isProjectTrusted({ workspace, home, copilotHome })) {
+        const named = loadNamedChecks(workspace, { home });
+        if (!named.error) missingTestTargets = relatedTestRequirements(named.checks, required)
+          .filter(({ mode }) => !selectRelatedTestArgs(candidates, mode, changedFiles).length);
+      }
       const recommendedTestCmd = buildRecommendedTestCmd(workspace, relatedTests);
       const discoveredTests = guided && relatedTests.length ? [] : discoverExistingTestFiles(workspace);
       const existingTestFiles = [...new Set([...relatedTests, ...discoveredTests])].slice(0, 10);
@@ -463,6 +475,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         challenge,
         ...(canConsult ? { decisionAgent: 'For a disputed finding, prepare its exact packet using native-decisions.md. Invoke decision-agent through the host and record the observed verdict.' } : {}),
         relatedTests,
+        ...(missingTestTargets.length ? { missingTestTargets } : {}),
         ...(recommendedTestCmd ? { recommendedTestCmd } : {}),
         probeHints,
         existingTestFiles: guided && relatedTests.length ? undefined : existingTestFiles,
@@ -484,6 +497,8 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         ...(scope && scope.status !== 'passed' ? {
           scopeViolations: scope.violations, scopeMessage: scope.message,
           nextAction: 'Resolve scope issues or submit an authorized amendment. Refresh the gate before editing, then run ae review.',
+        } : missingTestTargets.length ? {
+          nextAction: 'A required check has no matching target. Add a focused regression test within scope or amend scope and refresh the gate first. Re-run review after edits.',
         } : pendingTasks ? {
           nextAction: progressAction,
         } : compactLedger ? {

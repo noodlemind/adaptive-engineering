@@ -106,6 +106,52 @@ test('new regression tests precede inferred companions and stay visible with tra
   assert.deepEqual(resolveRelatedTestArgs(f.workspace, { mode: 'js', changedFiles, maxFiles: 1 }), changedFiles.slice(1));
 });
 
+test('surface conditional proof before planning and the actual missing test before finish', t => {
+  const f = makeRepo(t, {
+    'src/math.mjs': 'export const add = (a,b) => 0;',
+    'tests/test_math.py': 'def test_other(): pass',
+    '.ae-project/checks.yaml': `version: 1
+checks:
+  unit:
+    command: [node, --test]
+    related_tests: js
+    fallback_command: [node, --check, src/math.mjs]
+    fallback_proof: type-check
+  python:
+    command: [python, -m, pytest]
+    related_tests: py
+    fallback_command: [python, -m, pytest, tests]
+    fallback_proof: behavior
+`,
+  });
+  const run = (args, input) => {
+    const res = f.ae([...args, '--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--json'], input);
+    assert.equal(res.status, 0, res.stdout || res.stderr);
+    return JSON.parse(res.stdout);
+  };
+  const orient = () => run(['begin', '--query', 'Fix addition']);
+  assert.equal(orient().checkReadiness.requiresRelatedTests, undefined);
+  run(['trust', 'approve']);
+  const ready = orient().checkReadiness;
+  assert.deepEqual(ready.requiresRelatedTests, [{ check: 'unit', mode: 'js', whenMissing: 'type-check' }]);
+  assert.match(ready.testScope, /regression test/i);
+  assert.match(ready.testScope, /scope/i);
+  const plan = run(['begin', '--file', '-'], {
+    version: 1, format: 'short', goal: 'Add prices', acceptance: ['2+3=5'],
+    constraints: ['Keep API'], scope: ['src/math.mjs', 'tests/math.test.mjs'], check: 'unit',
+  });
+  assert.equal(plan.gate.pass, true);
+  fs.writeFileSync(path.join(f.workspace, 'src/math.mjs'), 'export const add = (a,b) => a+b;');
+  const review = run(['review']);
+  assert.deepEqual(review.missingTestTargets, ready.requiresRelatedTests);
+  assert.match(review.nextAction, /regression test/);
+  fs.writeFileSync(path.join(f.workspace, 'tests/math.test.mjs'), "import { add } from '../src/math.mjs'; if (add(2,3) !== 5) throw Error('wrong total');");
+  const updated = run(['review']);
+  assert.equal(updated.missingTestTargets, undefined);
+  assert.ok(updated.relatedTests.includes('tests/math.test.mjs'));
+  assert.notEqual(updated.id, review.id);
+});
+
 test('a reverse dependency recommended by review actually runs during verification', t => {
   const f = makeRepo(t, {
     'src/math.mjs': 'export const add = (a, b) => a + b;',

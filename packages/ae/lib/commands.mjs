@@ -931,6 +931,10 @@ function compactOrientResult(result, { workspace, query, deliver = false } = {})
       return {
         status: readinessSrc.status,
         ready: readinessSrc.ready,
+        ...(deliver && trustSrc?.trusted && readinessSrc.requiresRelatedTests?.length ? {
+          requiresRelatedTests: readinessSrc.requiresRelatedTests,
+          testScope: 'These checks need a matching test for behavioral proof. Include a focused regression test in scope, new if needed. Exercise the caller before and after the fix.',
+        } : {}),
         ...(rawChecks ? { checks: rawChecks.map(c => (typeof c === 'string' ? c : c.id || c.name)).filter(Boolean) } : {}),
         ...(readinessSrc.ready ? {} : { message: readinessSrc.message || null }),
       };

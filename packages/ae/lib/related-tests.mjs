@@ -152,8 +152,12 @@ function toDjangoLabel(rel) {
 }
 
 export function resolveRelatedTestArgs(workspace, { mode = true, changedFiles = [], impactFiles = [], maxFiles = 3 } = {}) {
-  const cap = Number.isInteger(maxFiles) && maxFiles > 0 ? Math.min(maxFiles, 10) : 3;
   const candidates = discoverRelatedTestFiles(workspace, changedFiles, impactFiles, Infinity);
+  return selectRelatedTestArgs(candidates, mode, changedFiles, maxFiles);
+}
+
+export function selectRelatedTestArgs(candidates, mode, changedFiles, maxFiles = 3) {
+  const cap = Number.isInteger(maxFiles) && maxFiles > 0 ? Math.min(maxFiles, 10) : 3;
   const changed = new Set(changedFiles.map(file => file.replace(/\\/g, '/')));
   const select = files => files.slice(0, Math.max(cap, files.filter(file => changed.has(file)).length));
   if (!candidates.length) return [];
