@@ -25,6 +25,7 @@ import { authorizeProjectPlan } from './plan-authority.mjs';
 import { validatePlanSchema } from './plan-schema.mjs';
 import { VALUE_FLAGS, positionalsOf } from './positionals.mjs';
 import { updatePlanDecision } from './plan-update.mjs';
+import { scopedTestPaths } from './related-tests.mjs';
 
 const TYPES = ['feat', 'fix', 'docs', 'refactor', 'chore'];
 const RISKS = ['green', 'amber', 'red'];
@@ -426,7 +427,7 @@ export async function cmdPlanNew(argv, { delivery = false } = {}) {
     const finalized = autoStart && !dryRun
       ? finalizeAutoStart({ workspace, home: harnessGlobalHome(), created, copilotHome: opts.copilotHome })
       : created;
-    if (json) console.log(redactedJson(compact ? compactPlanNewOutput(finalized, delivery) : finalized));
+    if (json) console.log(redactedJson(compact ? compactPlanNewOutput(finalized, delivery, opts.impacted) : finalized));
     else {
       const ui = createStyle();
       console.log(ui.line({ state: finalized.gate && !finalized.gate.pass ? 'error' : 'ok', key: 'plan-new', value: dryRun ? `would create ${full}` : `${full}${finalized.started ? ' (started)' : ''}` }));
@@ -510,11 +511,16 @@ export async function cmdPlanNew(argv, { delivery = false } = {}) {
   return finalized.gate && !finalized.gate.pass ? 1 : 0;
 }
 
-function compactPlanNewOutput(res, delivery = false) {
+function compactPlanNewOutput(res, delivery = false, scope) {
   const ready = Boolean(res.started && res.gate?.pass && res.path);
   const pendingTasks = res.workflow?.plan?.pendingTasks;
+  const testPaths = ready && delivery ? scopedTestPaths(scope) : undefined;
+  const work = testPaths
+    ? 'Run the regression in testPaths before the fix. Confirm it fails for the expected reason, then fix and rerun.'
+    : 'Implement within scope and test the behavior.';
   return {
     pendingTasks,
+    testPaths,
     ...(delivery ? { step: ready ? 'implement' : 'plan' } : {}),
     path: res.path,
     created: res.created,
@@ -525,7 +531,8 @@ function compactPlanNewOutput(res, delivery = false) {
     ...(ready ? {
       nextAction: pendingTasks
         ? 'Implement within scope. Record completed IDs with a progress decision before finishing. Run ae review after edits.'
-        : delivery ? 'Implement within scope. Test the behavior, then use ae_review_prepare with compact true or run ae review.' : 'After tests use ae_review_prepare with compact true or ae review prepare --plan <path> --base HEAD --compact --json. Do not run standalone ae verify before review.',
+        : delivery ? work + ' Use ae_review_prepare with path as plan, base HEAD and compact true, or run ae review.'
+          : 'After tests use ae_review_prepare with compact true or ae review prepare --plan <path> --base HEAD --compact --json. Do not run standalone ae verify before review.',
     } : {}),
   };
 }

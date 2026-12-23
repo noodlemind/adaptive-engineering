@@ -16,7 +16,7 @@ import { resolveCopilotHome } from './paths.mjs';
 import { redactedJson } from './redact.mjs';
 import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources, reviewHash, stableJson, compareText, DOCUMENT_REVIEW_DEFINITIONS, FLOW_REVIEWER } from './review-preparation.mjs';
 import { synthesizeReview, renderReview, FLOW_CLASSES, TEST_FILE } from './review-synthesis.mjs';
-import { relatedImpactFiles, discoverRelatedTestFiles, buildRecommendedTestCmd, selectRelatedTestArgs } from './related-tests.mjs';
+import { relatedImpactFiles, discoverRelatedTestFiles, buildRecommendedTestCmd, selectRelatedTestArgs, scopedTestPaths } from './related-tests.mjs';
 import { loadNamedChecks } from './checks.mjs';
 import { relatedTestRequirements } from './check-readiness.mjs';
 import { isProjectTrusted } from './trust.mjs';
@@ -475,7 +475,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         challenge,
         ...(canConsult ? { decisionAgent: 'For a disputed finding, prepare its exact packet using native-decisions.md. Invoke decision-agent through the host and record the observed verdict.' } : {}),
         relatedTests,
-        ...(missingTestTargets.length ? { missingTestTargets } : {}),
+        ...(missingTestTargets.length ? { missingTestTargets, testPaths: scopedTestPaths(scope.allowed) } : {}),
         ...(recommendedTestCmd ? { recommendedTestCmd } : {}),
         probeHints,
         existingTestFiles: guided && relatedTests.length ? undefined : existingTestFiles,

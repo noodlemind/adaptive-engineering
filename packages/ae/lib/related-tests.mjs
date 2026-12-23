@@ -96,6 +96,12 @@ export function listAllTestFiles(workspace) {
   return walkTestFiles(workspace, 500).filter(file => isSafeRegularRel(workspace, file));
 }
 
+// Suggestions only. Verification resolves targets again from the actual diff.
+export function scopedTestPaths(files = []) {
+  const paths = files.filter(file => TEST_FILE.test(file) && file.length <= 256 && !/[*?\[\]]/.test(file));
+  return paths.length ? paths.slice(0, 4) : undefined;
+}
+
 export function relatedImpactFiles(impact, changedFiles) {
   const changed = new Set(changedFiles);
   return impactDependents(impact).map(row => row.file).filter(file => !changed.has(file)).sort(compareText);

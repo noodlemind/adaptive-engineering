@@ -141,9 +141,13 @@ checks:
     constraints: ['Keep API'], scope: ['src/math.mjs', 'tests/math.test.mjs'], check: 'unit',
   });
   assert.equal(plan.gate.pass, true);
+  assert.deepEqual(plan.testPaths, ['tests/math.test.mjs']);
+  assert.match(plan.nextAction, /before.*fix/i);
+  assert.match(plan.nextAction, /base.*HEAD/);
   fs.writeFileSync(path.join(f.workspace, 'src/math.mjs'), 'export const add = (a,b) => a+b;');
   const review = run(['review']);
   assert.deepEqual(review.missingTestTargets, ready.requiresRelatedTests);
+  assert.deepEqual(review.testPaths, plan.testPaths);
   assert.match(review.nextAction, /regression test/);
   fs.writeFileSync(path.join(f.workspace, 'tests/math.test.mjs'), "import { add } from '../src/math.mjs'; if (add(2,3) !== 5) throw Error('wrong total');");
   const updated = run(['review']);
