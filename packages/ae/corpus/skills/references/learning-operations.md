@@ -27,6 +27,12 @@ Harness requires current passed verification and required review coverage. It re
 
 An `in-progress` or `review` plan can publish after those prerequisites pass. The learning decision precedes plan completion. For merged changes, deleted worktrees or outdated learning, read `<copilot-home>/skills/compound-learnings/references/post-merge-recovery.md`. Reuse the original plan and recover current proof before publication; a remote merge or the conversation is not a substitute for that proof.
 
+### Scoped lessons
+
+When the evidence supports a reusable distinction, a private publication can include `trigger`, `claim`, `applies` and `does_not_apply` together. Use a single line of up to 240 characters for each field. Include the actual source path and supporting observation in the body. Leave task identifiers, expected answers and evaluator details out of the lesson.
+
+A verified episode is a candidate. During consolidation, inspect its `decision_scope` against the episode and the bound sources. Preserve relevant exceptions in a reviewed proposal, and label an inferred rule as `inference`. A stored suggestion never establishes user authority. At orientation, `sourceState` describes source identity only. Check the present contract before relying on the claim.
+
 ### Recall and review feedback
 
 Both decision types accept three optional fields. Omit them when there is nothing to judge; an absent field leaves the decision and its identity unchanged.

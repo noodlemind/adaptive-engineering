@@ -1,3 +1,4 @@
+import { redactSecrets } from './secret-scan.mjs';
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import fs from 'fs';
 import path from 'path';
@@ -875,6 +876,21 @@ export async function computeOrientResult(argv) {
   return { flags, workspace, copilotHome, query, result, read: false };
 }
 
+function compactLearning(learning) {
+  const { id, authority, layer, status, applicability } = learning;
+  const sourceState = applicability?.state || 'unknown';
+  const sources = (applicability?.bindings || []).slice(0, 3).map(binding => inertLine(redactSecrets(binding.path)).slice(0, 200));
+  const taught = authority === 'instruction' || authority === 'correction';
+  const result = { id, status, authority, layer, sourceState, sources, advisory: !taught || sourceState === 'needs-review' };
+  if (sourceState === 'needs-review' || (!taught && sourceState !== 'current')) return result;
+  const text = value => value ? inertLine(redactSecrets(String(value))).slice(0, 240) : undefined;
+  return {
+    ...result,
+    title: text(learning.claimLine || learning.title || learning.claim),
+    trigger: text(learning.trigger), applies: text(learning.applies), does_not_apply: text(learning.does_not_apply),
+  };
+}
+
 function compactOrientResult(result, { workspace, query } = {}) {
   if (!result || typeof result !== 'object') return result;
   const slice = result.slice || null;
@@ -919,7 +935,7 @@ function compactOrientResult(result, { workspace, query } = {}) {
     })() : null,
     ...(workspaceIntel ? { workspaceIntel } : {}),
     ...(plansSrc.length ? { plans: plansSrc.map(p => ({ path: p.path, status: p.status, phase: p.phase ?? null })) } : {}),
-    ...(learningsSrc.length ? { recalledLearnings: learningsSrc.slice(0, 8).map(l => ({ id: l.id, title: l.title || l.claim || null })) } : {}),
+    ...(learningsSrc.length ? { recalledLearnings: learningsSrc.slice(0, 3).map(compactLearning) } : {}),
     ...((slice?.intentSources || result.intentSources || []).length ? { intentSources: slice?.intentSources || result.intentSources } : {}),
     ...(repoDeltaSrc && (repoDeltaSrc.summary || (Array.isArray(repoDeltaSrc.changedFiles) && repoDeltaSrc.changedFiles.length)) ? {
       repoDelta: {

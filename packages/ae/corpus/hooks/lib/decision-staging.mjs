@@ -99,6 +99,13 @@ function observedIntentInput(value) {
   return observed.disposition !== 'amend' || value.action === 'amend' && Boolean(Object.keys(value.changes || {}).length || value.intentSources?.length || value.intentSelection || value.migrateIntent);
 }
 
+export function validLearningScope(value) {
+  if (value.applies === undefined && value.does_not_apply === undefined) return true;
+  return value.decision === 'publish' && (value.scope === undefined || value.scope === 'private')
+    && [value.trigger, value.claim, value.applies, value.does_not_apply].every(field =>
+      line(field) && field.length <= 240 && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(field));
+}
+
 function lifecycleInput(value) {
   if (value.version === 1 && ['full', 'short'].includes(value.format)) return only(value, ['version', 'format', 'slug', 'type', 'title', 'goal', 'acceptance', 'constraints', 'scope', 'check', 'intentSources', 'risk', 'status', 'notes', 'phases', 'outputs', 'skillsUsed', 'verificationRecipe', 'playbook', 'experiment'])
     && line(value.goal) && Array.isArray(value.acceptance) && value.acceptance.length > 0 && value.acceptance.every(nonempty);
@@ -109,9 +116,9 @@ function lifecycleInput(value) {
       && observedIntentInput(value)
       && (authority === undefined || authority && typeof authority === 'object' && !Array.isArray(authority) && only(authority, ['scope', 'basis']) && ['plan-intent', 'domain-intent', 'experiment-intent'].includes(authority.scope) && line(authority.basis));
   }
-  if (['publish', 'no-learning'].includes(value.decision)) return only(value, ['operation', 'decision', 'rationale', 'scope', 'title', 'body', 'category', 'tags', 'trigger', 'claim', 'recalled', 'findings', 'missed'])
+  if (['publish', 'no-learning'].includes(value.decision)) return only(value, ['operation', 'decision', 'rationale', 'scope', 'title', 'body', 'category', 'tags', 'trigger', 'claim', 'applies', 'does_not_apply', 'recalled', 'findings', 'missed'])
     && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.operation || '') && nonempty(value.rationale) && (value.scope === undefined || ['private', 'global', 'ship-set-proposal'].includes(value.scope))
-    && (value.decision === 'no-learning' || nonempty(value.title) && nonempty(value.body)) && (value.tags === undefined || Array.isArray(value.tags) && value.tags.every(value => typeof value === 'string'));
+    && validLearningScope(value) && (value.decision === 'no-learning' || nonempty(value.title) && nonempty(value.body)) && (value.tags === undefined || Array.isArray(value.tags) && value.tags.every(value => typeof value === 'string'));
   // Personal writers validate the canonical text and exact expected digests;
   // authoring the input cannot install or activate that text.
   return value.schema === 1 && only(value, ['schema', 'text', 'expectedDigest', 'expectedSourceDigest']) && typeof value.text === 'string' && Buffer.byteLength(value.text) <= 65536

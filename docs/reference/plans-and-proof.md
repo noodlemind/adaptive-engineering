@@ -17,6 +17,8 @@ For a single entry point, `ae review` can return a short template. Add a traced 
 
 `begin` and `review` can suggest a counterexample when the task involves ranking, retries, source claims or calculations. Use it to test the assumption against the product contract. On a configured host, the existing read-only `decision-agent` can assess a disputed finding using the bound caller and contract. Only the native completion hook can establish the invocation. A finding verdict grants no edit authority.
 
+For a private lesson, the optional fields `trigger`, `claim`, `applies` and `does_not_apply` travel together. The verified episode keeps its proof identity. A separate consolidation decision determines whether to reuse it. `ae begin` shows up to three relevant lessons with source state and exceptions. A changed source requires rechecking the claim, and an inferred lesson never grants permission. A routine task can still end with `no-learning`.
+
 When `terminal` is true, report the receipt. Repeating an identical request against current evidence returns the same completion ID. A changed decision, stale packet or invalid proof blocks replay. After edits, prepare a new review.
 
 MCP clients can use `ae_orient` with `deliver: true`, `ae_plan_new` with `start: true`, `ae_review_prepare` with `compact: true`, and `ae_finish`. Pass the plan, base, and completed decision to `ae_finish`. It runs the same approved checks as `ae_verify`.

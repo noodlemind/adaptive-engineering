@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { applyOps } from '../lib/knowledge/apply.mjs';
-import { ensureStore, listLearnings, parseLearningFrontmatter, repoId, serializeLearning, writeStaleExclusions, commitStore } from '../lib/knowledge/store.mjs';
+import { ensureStore, listLearnings, parseLearningFrontmatter, repoId, serializeLearning, writeStaleExclusions, writeStoreConfig, commitStore } from '../lib/knowledge/store.mjs';
 import { explainLearnings, rankLearnings, retrievalExclusion } from '../lib/knowledge/retrieve.mjs';
 import { listingView, whyView } from '../lib/knowledge/listing.mjs';
 import { buildPromotionOps, PROMOTE_OPS_REL } from '../lib/knowledge/promote.mjs';
@@ -45,6 +45,49 @@ function fixture(t) {
   };
   return { root, workspace, home, dir, put, write, apply };
 }
+
+test('begin carries the scoped claim, source state and exception without treating history as a current check', t => {
+  const c = fixture(t);
+  const binding = c.put('src/store.mjs', 'export const max = 3;\n');
+  const scope = {
+    trigger: 'duplicate delivery', applies: 'retained request identity', does_not_apply: 'independent batch import',
+    applicability_version: 1, source_bindings: [binding], anchors: [binding.path],
+  };
+  c.write('deliveries', scope, 'A lost response may follow a committed effect.\n\nPRIVATE BODY');
+  const begin = (query, workspace = c.workspace) => {
+    const res = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/ae.mjs', import.meta.url)), 'begin', '--query', query, '--workspace', workspace, '--ae-home', c.home, '--no-events'], {
+      cwd: workspace, encoding: 'utf8', env: { ...process.env, HOME: c.root, HARNESS_HOME: c.home },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout).recalledLearnings || [];
+  };
+  const recalled = begin('Avoid duplicate delivery for a retained request identity');
+  assert.equal(recalled.length, 1);
+  assert.equal(recalled[0].title, 'A lost response may follow a committed effect.');
+  assert.equal(recalled[0].applies, scope.applies);
+  assert.equal(recalled[0].does_not_apply, scope.does_not_apply);
+  assert.equal(recalled[0].sourceState, 'current');
+  assert.equal(recalled[0].advisory, true);
+  assert.equal(recalled[0].id, 'runtime/deliveries');
+  assert.deepEqual(recalled[0].sources, ['src/store.mjs']);
+  assert.doesNotMatch(JSON.stringify(recalled), /PRIVATE BODY|passed/);
+  assert.deepEqual(begin('duplicate delivery for independent batch import'), []);
+  assert.deepEqual(begin('write a biography'), []);
+  c.put(binding.path, 'export const max = 7;\n');
+  const [stale] = begin('duplicate delivery');
+  assert.equal(stale.sourceState, 'needs-review');
+  assert.equal(stale.title, undefined, 'a changed source needs revalidation before reusing the claim');
+  const other = path.join(c.root, 'sibling');
+  fs.mkdirSync(other);
+  assert.deepEqual(begin('duplicate delivery', other), []);
+  c.write('staff', { trigger: 'duplicate delivery', authority: 'instruction', episodes: [] }, 'Record the original ticket.');
+  const taught = begin('duplicate delivery').find(row => row.id === 'runtime/staff');
+  assert.equal(taught.title, 'Record the original ticket.');
+  assert.equal(taught.authority, 'instruction');
+  assert.equal(taught.advisory, false);
+  writeStoreConfig(c.workspace, { home: c.home, mode: 'capture-only' });
+  assert.deepEqual(begin('duplicate delivery'), []);
+});
 
 test('learning retrieval checks source bindings live and preserves historical proof', t => {
   const c = fixture(t);

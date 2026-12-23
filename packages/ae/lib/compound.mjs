@@ -1,3 +1,4 @@
+import { validLearningScope } from '../corpus/hooks/lib/decision-staging.mjs';
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import { gitMetadataEnvironment } from '../corpus/hooks/lib/product-diff.mjs';
 import { planRecordRoot, planHome, planTrustHome } from './plan-authority.mjs';
@@ -215,6 +216,7 @@ export function runInsightCompound({ workspace, copilotHome, flags, log = () => 
   if (tags) fmLines.push(`tags: ${tags}`);
   if (flags.trigger) fmLines.push(`trigger: ${yamlQuote(flags.trigger)}`);
   if (flags.claim) fmLines.push(`claim: ${yamlQuote(flags.claim)}`);
+  if (flags.lessonScope) fmLines.push(`applies: ${yamlQuote(flags.lessonScope.applies)}`, `does_not_apply: ${yamlQuote(flags.lessonScope.does_not_apply)}`);
   if (flags.derivedFrom != null) fmLines.push(`derived_from: ${flags.derivedFrom}`);
   // Only the fingerprint of the evidence line is stored; the line itself is
   // never written or shown (see evidence-fingerprint.mjs).
@@ -418,8 +420,9 @@ async function runLearningDecision({ workspace, copilotHome, flags, log }) {
     }
   }
   if (!decision || typeof decision !== 'object' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(decision.operation || '') || !['no-learning', 'publish'].includes(decision.decision)
-    || typeof decision.rationale !== 'string' || !decision.rationale.trim() || (decision.scope && !['private', 'global', 'ship-set-proposal'].includes(decision.scope)) || Object.keys(decision).some(key => !['operation', 'decision', 'rationale', 'scope', 'title', 'body', 'category', 'tags', 'trigger', 'claim', 'recalled', 'findings', 'missed', 'evidence_quote'].includes(key))) throw new Error('Learning decision requires operation, decision, rationale, and a supported publication scope — example: {"operation":"op-1","decision":"no-learning","rationale":"..."} or {"operation":"op-1","decision":"publish","scope":"private","title":"...","body":"...","rationale":"..."}');
+    || typeof decision.rationale !== 'string' || !decision.rationale.trim() || (decision.scope && !['private', 'global', 'ship-set-proposal'].includes(decision.scope)) || Object.keys(decision).some(key => !['operation', 'decision', 'rationale', 'scope', 'title', 'body', 'category', 'tags', 'trigger', 'claim', 'applies', 'does_not_apply', 'recalled', 'findings', 'missed', 'evidence_quote'].includes(key))) throw new Error('Learning decision requires operation, decision, rationale, and a supported publication scope — example: {"operation":"op-1","decision":"no-learning","rationale":"..."} or {"operation":"op-1","decision":"publish","scope":"private","title":"...","body":"...","rationale":"..."}');
   if (decision.decision === 'publish' && (typeof decision.title !== 'string' || !decision.title.trim() || typeof decision.body !== 'string' || !decision.body.trim() || decision.tags !== undefined && (!Array.isArray(decision.tags) || !decision.tags.every(tag => typeof tag === 'string')))) throw new Error('Publication requires authored title, body and optional text tags');
+  if (!validLearningScope(decision)) throw usageError('A scoped private publication requires trigger, claim, applies and does_not_apply as single lines of up to 240 characters each');
   if (decision.evidence_quote !== undefined) {
     // A decision file would leave the evidence line on disk, so a decision
     // carrying one must arrive on stdin.
@@ -471,7 +474,16 @@ async function runLearningDecision({ workspace, copilotHome, flags, log }) {
   const rel = `learning/${operation}.json`;
   const existing = readReviewRecord(recordRoot, rel, { home });
   compatible(existing);
-  const publish = captureDate => runInsightCompound({ workspace, copilotHome, flags: { ...flags, plan: selected.plan.path, title: decision.title, body: decision.body, category: decision.category, tags: Array.isArray(decision.tags) ? decision.tags.join(',') : '', trigger: decision.trigger, claim: decision.claim, evidenceQuote: null, evidenceFingerprint: decision.evidence_sha256 ? { sha256: decision.evidence_sha256, bytes: decision.evidence_bytes } : null, captureDate, operationSuffix: operation.slice(0, 16), publicationScope: decision.scope || 'private' }, log, kind: 'fix', home, authorizedPlan: selected.plan });
+  const publish = captureDate => runInsightCompound({
+    workspace, copilotHome, log, kind: 'fix', home, authorizedPlan: selected.plan,
+    flags: {
+      ...flags, plan: selected.plan.path, title: decision.title, body: decision.body, category: decision.category,
+      tags: Array.isArray(decision.tags) ? decision.tags.join(',') : '', trigger: decision.trigger, claim: decision.claim,
+      lessonScope: decision.applies ? { applies: decision.applies, does_not_apply: decision.does_not_apply } : null,
+      evidenceQuote: null, evidenceFingerprint: decision.evidence_sha256 ? { sha256: decision.evidence_sha256, bytes: decision.evidence_bytes } : null,
+      captureDate, operationSuffix: operation.slice(0, 16), publicationScope: decision.scope || 'private',
+    },
+  });
   if (flags.dryRun) return decision.decision === 'publish' ? { ...publish(existing?.captureDate), dryRun: true } : { pass: true, exitCode: 0, dryRun: true, decision: decision.decision, path: null, indexed: null };
   const pointer = learningPointerRel(selected.plan.path);
   const replay = flags.complete && selected.plan.status === 'done';
