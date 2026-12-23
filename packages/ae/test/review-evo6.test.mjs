@@ -220,6 +220,10 @@ test('guided review accounts for each negative class and binds a unique current 
     { flow_class: 'concurrency', reason: 'This is a pure function.' },
     'dependency-failure', 'old-state', 'abuse', 'cross-boundary',
   ];
+  flow.flow_ledger[1].entry = 'another_function';
+  assert.notEqual(finish(input).status, 0, 'one set of exclusions cannot cover multiple entries');
+  delete flow.flow_ledger[1].entry;
+  flow.flow_ledger[1].input = 'empty flag';
   fs.writeFileSync(file, first + '# changed\n');
   const second = review();
   assert.notEqual(second.id, packet.id);
@@ -231,6 +235,7 @@ test('guided review accounts for each negative class and binds a unique current 
   assert.equal(JSON.parse(done.stdout).terminal, true);
   const record = readReviewRecord(f.workspace, JSON.parse(done.stdout).recordPath, { home: f.home });
   assert.equal(record.flow_ledger.length, 8);
+  assert.equal(record.flow_ledger.find(row => row.flow_class === 'boundary').entry, 'is_enabled');
   assert.equal(record.flow_ledger.find(r => r.flow_class === 'concurrency').observed, 'This is a pure function.');
   assert.equal(record.flow_ledger.find(r => r.flow_class === 'malformed-input').observed, 'The caller validates input.');
   const replay = finish({ ...input, packet: packet.id });

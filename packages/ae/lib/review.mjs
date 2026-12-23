@@ -182,10 +182,16 @@ function inapplicableFlow(flow_class, entry, reason = 'n/a') {
 
 function expandFlowDecisions(result) {
   if (result?.not_applicable === undefined) return result;
-  const { not_applicable: excluded, flow_ledger: rows, ...rest } = result;
-  if (result.reviewer !== FLOW_REVIEWER || !Array.isArray(rows) || !Array.isArray(excluded)
+  const { not_applicable: excluded, flow_ledger: ledger, ...rest } = result;
+  if (result.reviewer !== FLOW_REVIEWER || !Array.isArray(ledger) || !Array.isArray(excluded)
     || excluded.length > FLOW_CLASSES.length - 1) throw usage('Use a not_applicable array on the flow reviewer only');
-  const entry = rows[0]?.entry;
+  const entry = ledger[0]?.entry;
+  // A single-entry template can name the entry once on its positive row.
+  // Never infer inputs, exclusions, verdicts or coverage across distinct entries.
+  const shared = entry && ledger[0].flow_class === 'positive'
+    && ledger.every(row => row && typeof row === 'object' && !Array.isArray(row)
+      && (!Object.hasOwn(row, 'entry') || row.entry === entry));
+  const rows = shared ? ledger.map(row => ({ entry, ...row })) : ledger;
   if (excluded.length && (!entry || rows.some(row => row?.entry !== entry))) {
     throw usage('Use full flow_ledger rows when reviewing more than one entry');
   }
@@ -466,7 +472,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         ...(needsFlowLedger && compactLedger ? {
           flowClasses: FLOW_CLASSES,
           flowLedgerRules: [
-            'Cover all 8 classes for the same entry. Trace applicable classes. List excluded names in not_applicable. Multiple entries require all rows for each.',
+            'Cover all 8 classes for the same entry. Name entry once in the positive row. Vary input on each additional trace. List only untraced class names in not_applicable. Multiple entries require all rows for each.',
             'Use single file:line hops (no ranges). For a gap use test:null. For a defect name the finding.',
             existingTestFiles.length ? `A pass needs an existing test file and case, e.g. "${existingTestFiles[0]}: case".` : 'No test file found. Use a gap for untested flows.',
           ].join(' '),
