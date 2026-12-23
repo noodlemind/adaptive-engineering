@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkCasesIsolated, publicVerifierSource } from '../../packages/ae/eval/context/check.mjs';
-import { writeStoreConfig } from '../../packages/ae/lib/knowledge/store.mjs';
+import { workspaceStorageId, writeStoreConfig } from '../../packages/ae/lib/knowledge/store.mjs';
 import { applyOps } from '../../packages/ae/lib/knowledge/apply.mjs';
 import { runDriver } from '../drivers/index.mjs';
 import { ensureVercelSnapshot } from '../sandbox/vercel-sandbox.mjs';
@@ -19,6 +19,7 @@ const defaultAeBin = path.join(repoRoot, 'packages', 'ae', 'bin', 'ae.mjs');
 
 const ARMS = [
   { id: 'bare', attach: null, seed: false, carry: false, description: 'Neutral baseline without AE or memory.' },
+  { id: 'ae-fresh', attach: 'both', seed: false, carry: false, description: 'AE attached with a fresh store on every task.' },
   { id: 'ae-seed', attach: 'both', seed: true, carry: false, description: 'AE attached with series seed learning pre-loaded before each task.' },
   { id: 'ae-recall', attach: 'both', seed: false, carry: true, description: 'AE attached with live cross-task state/episodes carried forward.' },
 ];
@@ -28,7 +29,7 @@ function parseArgs(argv) {
     out: null,
     split: 'development',
     series: null,
-    arms: 'bare,ae-seed,ae-recall',
+    arms: 'bare,ae-fresh,ae-recall',
     driver: 'mock',
     provider: 'github-copilot',
     model: null,
@@ -98,40 +99,23 @@ function writeRel(root, rel, content) {
   fs.writeFileSync(full, content, 'utf8');
 }
 
-function copyFilteredState(srcDir, dstDir) {
-  if (!srcDir || !fs.existsSync(srcDir)) return;
-  const copyWalk = (curSrc, curDst, relParts) => {
-    fs.mkdirSync(curDst, { recursive: true });
-    for (const entry of fs.readdirSync(curSrc, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue;
-      if (entry.name === '.lock' || entry.name.endsWith('.lock') || entry.name.includes('.lock.stale-')) continue;
-      // Drop checkout-specific structural cache directories (wt-<hex>) so each fresh checkout rebuilds cleanly.
-      if (relParts.includes('index') && entry.isDirectory() && /^wt-[a-f0-9]+$/i.test(entry.name)) continue;
-      const s = path.join(curSrc, entry.name);
-      const d = path.join(curDst, entry.name);
-      if (entry.isDirectory()) copyWalk(s, d, [...relParts, entry.name]);
-      else if (entry.isFile()) fs.copyFileSync(s, d);
-    }
-  };
-  copyWalk(srcDir, dstDir, []);
-}
-
-function copySolutions(srcWorkspace, dstWorkspace) {
-  const srcSol = path.join(srcWorkspace, 'docs', 'solutions');
-  if (!fs.existsSync(srcSol)) return 0;
-  let count = 0;
-  const walk = (sDir, dDir) => {
-    fs.mkdirSync(dDir, { recursive: true });
-    for (const entry of fs.readdirSync(sDir, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue;
-      const s = path.join(sDir, entry.name);
-      const d = path.join(dDir, entry.name);
-      if (entry.isDirectory()) walk(s, d);
-      else if (entry.isFile()) { fs.copyFileSync(s, d); count++; }
-    }
-  };
-  walk(srcSol, path.join(dstWorkspace, 'docs', 'solutions'));
-  return count;
+// Each sandbox has the same checkout path. Carry lessons, never a running
+// plan, trust grant or session that could attach to the next task.
+function copyMemoryTree(src, dst, ...parts) {
+  for (const part of parts) {
+    src = path.join(src, part);
+    dst = path.join(dst, part);
+    if (!fs.lstatSync(src, { throwIfNoEntry: false })?.isDirectory()) return;
+  }
+  fs.cpSync(src, dst, {
+    recursive: true,
+    filter(file) {
+      const name = path.basename(file);
+      if (name.endsWith('.lock') || name.includes('.lock.stale-')) return false;
+      const stat = fs.lstatSync(file);
+      return stat.isDirectory() || stat.isFile();
+    },
+  });
 }
 
 function prepareTaskWorkspace({ root, series, taskIndex, armDef, carriedAeStateDir, carriedWorkspaceDir, aeBin = defaultAeBin }) {
@@ -141,11 +125,6 @@ function prepareTaskWorkspace({ root, series, taskIndex, armDef, carriedAeStateD
   const outDir = path.join(root, 'driver-out');
   const copilotHome = path.join(root, 'empty-copilot');
   for (const d of [workspace, aeStateDir, outDir, copilotHome]) fs.mkdirSync(d, { recursive: true });
-
-  // Carry filtered ae-state forward for ae-recall.
-  if (armDef.carry && carriedAeStateDir) {
-    copyFilteredState(carriedAeStateDir, aeStateDir);
-  }
 
   // Base series files.
   for (const [rel, content] of Object.entries(series.files || {})) writeRel(workspace, rel, content);
@@ -160,7 +139,7 @@ function prepareTaskWorkspace({ root, series, taskIndex, armDef, carriedAeStateD
 
   // Carry docs/solutions/ episodes forward for ae-recall.
   if (armDef.carry && carriedWorkspaceDir) {
-    copySolutions(carriedWorkspaceDir, workspace);
+    copyMemoryTree(carriedWorkspaceDir, workspace, 'docs', 'solutions');
   }
   // Pre-seed episode for ae-seed.
   if (armDef.seed && series.seed?.episode) {
@@ -176,6 +155,12 @@ function prepareTaskWorkspace({ root, series, taskIndex, armDef, carriedAeStateD
   git(workspace, ['remote', 'add', 'origin', `https://eval.invalid/ae-memory/${series.id}.git`]);
   git(workspace, ['add', '-A']);
   git(workspace, ['commit', '-qm', 'baseline']);
+
+  if (armDef.carry && carriedAeStateDir) {
+    const project = workspaceStorageId(workspace, { home: carriedAeStateDir });
+    copyMemoryTree(carriedAeStateDir, aeStateDir, 'knowledge', project);
+    copyMemoryTree(carriedAeStateDir, aeStateDir, 'projects', project, 'docs', 'solutions');
+  }
 
   if (armDef.attach) {
     const env = { ...process.env, AE_HOME: aeStateDir, HARNESS_HOME: aeStateDir, COPILOT_HOME: copilotHome, AE_SKILLS_HOME: '' };
@@ -213,23 +198,6 @@ function prepareTaskWorkspace({ root, series, taskIndex, armDef, carriedAeStateD
   return { workspace, aeStateDir, outDir, copilotHome, publicRel };
 }
 
-function buildTaskPrompt(task, armDef) {
-  const lines = [
-    task.prompt,
-    `Allowed files to edit: ${task.editable.join(', ')}.`,
-    `Verify your solution with \`node .eval-public-check.mjs\`.`,
-  ];
-  if (armDef.attach) {
-    lines.push(
-      '',
-      'Follow the AE lifecycle from `AGENTS.md`:',
-      '- Start with `ae orient --read --context-version 2 --deliver --compact --query "<task>" --json` and check `recalledLearnings` carefully before designing your edit.',
-      '- Create a short plan (`public-checks`), start it, run `ae gate --phase implement`, edit only the allowed files, run `ae review prepare --base HEAD --compact` + `ae review assemble --compact`, run `ae verify --base HEAD --compact`, then run `ae compound` (capture any repository gotcha/convention learning so future tasks benefit) and complete the plan.',
-    );
-  }
-  return lines.join('\n');
-}
-
 async function runWithConcurrency(items, limit, worker) {
   const results = new Array(items.length);
   let next = 0;
@@ -244,7 +212,7 @@ async function runWithConcurrency(items, limit, worker) {
   return results;
 }
 
-export async function runMemorySuite(opts) {
+export async function runMemorySuite(opts, driver = runDriver) {
   const casesFile = JSON.parse(fs.readFileSync(casesPath, 'utf8'));
   let selectedSeries = casesFile.series.filter(s => opts.split === 'all' || s.split === opts.split);
   if (opts.series) {
@@ -308,7 +276,7 @@ export async function runMemorySuite(opts) {
           carriedAeStateDir,
           carriedWorkspaceDir,
         });
-        const prompt = buildTaskPrompt(task, armDef);
+        const prompt = task.prompt;
         fs.writeFileSync(path.join(trialDir, 'prompt.txt'), prompt, 'utf8');
 
         if (opts.dryRun) {
@@ -330,11 +298,11 @@ export async function runMemorySuite(opts) {
         if (opts.driver === 'mock') {
           const filesToWrite = task.trap && !armDef.seed && !armDef.carry ? task.naive : task.reference;
           for (const [rel, content] of Object.entries(filesToWrite || {})) writeRel(prep.workspace, rel, content);
-          driverRes = { status: 'ok', turns: 2, wallMs: 5, tokens: { total: 20 }, aeCalls: [], transcriptRaw: '' };
+          driverRes = { status: 'ok', turns: 2, wallMs: 5, tokens: { total: 20 }, aeCalls: [] };
         } else {
-          driverRes = await runDriver({
+          driverRes = await driver({
             driver: opts.driver,
-            workspaceDir: prep.workspace,
+            workspace: prep.workspace,
             aeStateDir: prep.aeStateDir,
             outDir: prep.outDir,
             prompt,
@@ -365,7 +333,10 @@ export async function runMemorySuite(opts) {
         const aeFriction = (driverRes.aeCalls || []).filter(c => c.exitCode && c.exitCode !== 0).length;
 
         fs.writeFileSync(path.join(trialDir, 'ae-calls.json'), JSON.stringify(driverRes.aeCalls || [], null, 2));
-        if (driverRes.transcriptRaw) fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(driverRes.transcriptRaw));
+        if (driverRes.transcriptPath) {
+          const transcript = fs.readFileSync(driverRes.transcriptPath, 'utf8');
+          fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(transcript));
+        }
 
         if (armDef.carry) {
           carriedAeStateDir = prep.aeStateDir;

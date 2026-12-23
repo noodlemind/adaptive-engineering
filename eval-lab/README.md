@@ -21,6 +21,18 @@ Lives outside `packages/ae/` so `@clype/ae` stays deterministic and zero-LLM-dep
 - **2D Transfer Gate**: Changes promoted on `pi` + primary model must also transfer to a second model family and a second harness (`opencode`).
 - **Meta-Harness Outer Loop**: Stores uncompressed `transcript.jsonl`, `ae-calls.json`, `git.diff`, and `score.json` per trial; always recomputes incumbent and challenger scores from raw metrics under current weights.
 
+## Cross-task memory
+
+Run the same product prompt on bare Pi, AE with a fresh store, and AE with prior lessons. Every task starts in a new checkout. Only the recall arm carries the series' knowledge store and solution episodes. Plan state and trust stay local to the current task. The optional `ae-seed` arm gives the model a prepared lesson and is a separate diagnostic. It cannot demonstrate learning from a prior task.
+
+```bash
+node eval-lab/memory/run.mjs --split held-out --arms bare,ae-fresh,ae-recall \
+  --driver pi --provider github-copilot --model "$MODEL" --isolation vercel-sandbox \
+  --snapshot-id "$SNAPSHOT" --out eval-lab/runs/memory-study
+```
+
+Compare recurrence only when both attempts passed the public and non-trap checks. Inspect recorded retrieval and publication before attributing any improvement to memory.
+
 ## Quick Commands
 
 ### 1. Run Unit Tests & Offline Dry-Run

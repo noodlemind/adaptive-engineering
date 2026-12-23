@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { materializeTwoCommitReviewRepo, runReviewSuite } from '../review/run.mjs';
+import { workspaceStorageId } from '../../packages/ae/lib/knowledge/store.mjs';
 import { runMemorySuite } from '../memory/run.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -101,4 +102,43 @@ test('runMemorySuite supports sequential mock execution and trap recurrence scor
   });
   assert.equal(dryOut.dryRun, true);
   assert.equal(dryOut.rows.length, 24);
+});
+
+test('memory trials use the same product prompt and preserve only recall evidence across tasks', async t => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'ae-memory-driver-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { series } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/ae/eval/memory/cases.json'), 'utf8'));
+  const sample = series.find(s => s.split === 'development');
+  const observations = [];
+  const run = await runMemorySuite({
+    out: path.join(root, 'trials'), series: sample.id, split: sample.split,
+    arms: 'bare,ae-fresh,ae-recall', driver: 'pi', isolation: 'local', repeats: 1, concurrency: 1,
+  }, async ({ workspace, aeStateDir, outDir, prompt }) => {
+    assert.ok(fs.existsSync(path.join(workspace, '.eval-public-check.mjs')));
+    const transcriptPath = path.join(outDir, 'transcript.jsonl');
+    fs.writeFileSync(transcriptPath, '{"type":"agent_end"}\n');
+    const project = workspaceStorageId(workspace, { home: aeStateDir });
+    const paths = [`knowledge/${project}/fact`, `projects/${project}/docs/solutions/lesson.md`,
+      'checkouts/sample/session.json', `projects/${project}/plans/open.md`, 'trust-index/marker', 'knowledge/other/foreign'];
+    const present = paths.filter(rel => fs.existsSync(path.join(aeStateDir, rel))).map(rel => path.basename(rel));
+    observations.push({ prompt, present, attached: fs.existsSync(path.join(workspace, 'AGENTS.md')) });
+    for (const rel of paths) {
+      const file = path.join(aeStateDir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'marker');
+    }
+    return { status: 'ok', transcriptPath, aeCalls: [] };
+  });
+  assert.equal(observations.length, sample.tasks.length * 3);
+  for (const [i, row] of run.rows.entries()) {
+    const task = sample.tasks.find(item => item.id === row.taskId);
+    const carried = row.arm === 'ae-recall' && task !== sample.tasks[0];
+    assert.deepEqual(observations[i], {
+      prompt: task.prompt, attached: row.arm !== 'bare',
+      present: carried ? ['fact', 'lesson.md'] : [],
+    });
+    const dir = path.join(run.out, 'trials', row.trialId);
+    assert.equal(fs.readFileSync(path.join(dir, 'prompt.txt'), 'utf8'), task.prompt);
+    assert.equal(fs.readFileSync(path.join(dir, 'transcript.jsonl'), 'utf8'), '{"type":"agent_end"}\n');
+  }
 });
