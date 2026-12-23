@@ -28,7 +28,8 @@ function explicitTerminalPlan(argv) {
 function deliveryOperation({ command, mutation, terminalEffects, toolName, toolInput, workspace }) {
   if (mutation) return null;
   if (!command) {
-    const tool = /^(?:(?:mcp__ae__|mcp_ae_|ae\/))?ae_(orient|plan_new|plan_update)$/.exec(toolName)?.[1];
+    const tool = /^(?:(?:mcp__ae__|mcp_ae_|ae\/))?ae_(orient|begin|plan_new|plan_update)$/.exec(toolName)?.[1];
+    if (tool === 'begin') return { operation: 'plan-new' };
     if (tool === 'plan_new' || tool === 'plan_update') return { operation: tool.replace('_', '-') };
     return tool === 'orient' && toolInput.deliver === true ? { operation: 'orient', explicitPlan: toolInput.plan } : null;
   }

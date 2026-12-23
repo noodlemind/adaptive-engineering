@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { packageRoot, tempDir } from './helpers/index.mjs';
+import { initGit } from './helpers/cli-fixtures.mjs';
 import { approveProject } from '../lib/trust.mjs';
 import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { harnessControlCommand } from '../corpus/hooks/lib/tool-payload.mjs';
@@ -40,7 +41,7 @@ function fixture(t, { approved = true } = {}) {
       env: { ...process.env, AE_HOME: home, HARNESS_HOME: home, COPILOT_HOME: copilotHome },
       encoding: 'utf8', timeout: 20000,
     });
-    assert.equal(result.status, 0, result.stderr || result.error?.message);
+    assert.equal(result.status, 0, result.stderr || result.error?.message || result.stdout);
     return JSON.parse(result.stdout);
   }
   const prompt = (overrides = {}) => run('corpus/hooks/observe-user-intent.mjs', [], {
@@ -88,8 +89,25 @@ function fixture(t, { approved = true } = {}) {
   const stop = (overrides = {}) => run('corpus/hooks/require-verification.mjs', [], {
     cwd, sessionId, hookEventName: 'agentStop', ...overrides,
   });
-  return { workspace, home, copilotHome, prompt, pre, preOrient, orient, planDecision, createPlan, stop, failed, failedBoth };
+  return { workspace, home, copilotHome, prompt, pre, post, run, preOrient, orient, planDecision, createPlan, stop, failed, failedBoth };
 }
+
+test('a focused MCP start continues the gated work without asking for a second plan', t => {
+  const f = fixture(t);
+  initGit(f.workspace);
+  f.prompt();
+  f.orient('--deliver');
+  const args = { goal: 'Update the example', acceptance: ['Change the text'], constraints: ['Keep the file name'], scope: ['example.txt'], check: 'behavior' };
+  const tool = 'mcp_ae_ae_begin';
+  f.pre(tool, args);
+  const result = f.run('bin/ae.mjs', ['begin', '--file', '-', '--workspace', f.workspace, '--json', '--no-events'], { version: 1, format: 'short', ...args });
+  assert.equal(result.gate.pass, true);
+  f.post(tool, args, result);
+  const next = f.stop();
+  assert.equal(next.decision, 'block');
+  assert.match(next.reason, /unfinished AE plan task/i);
+  assert.equal(f.stop().decision, undefined);
+});
 
 test('explicit Deliver can continue from intake and then from a persisted plan, bounded on unchanged work', t => {
   const f = fixture(t);
