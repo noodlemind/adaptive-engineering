@@ -99,6 +99,54 @@ function fillTemplate(template, existingTest) {
 
 const negativeClasses = ['malformed-input', 'boundary', 'dependency-failure', 'concurrency', 'old-state', 'abuse', 'cross-boundary'];
 
+test('tracked short plans show pending work before finish and never infer progress from edits', t => {
+  const f = fixture(t);
+  const home = ['--ae-home', f.home, '--copilot-home', f.copilotHome];
+  const begin = f.ae(['begin', '--file', '-', ...home], {
+    version: 1, format: 'short', goal: 'Handle env flags', acceptance: ['Recognize true'],
+    constraints: ['Keep existing flags'], scope: ['src/flags.py'], check: 'repo-check',
+    phases: [{ title: 'Flags', tasks: ['Recognize true', 'Exercise both inputs'] }],
+  });
+  assert.equal(begin.status, 0, begin.stderr + begin.stdout);
+  const created = JSON.parse(begin.stdout);
+  assert.deepEqual(created.pendingTasks.ids, ['P1T1', 'P1T2']);
+  assert.match(created.nextAction, /progress/);
+  const args = ['--plan', created.path, ...home];
+  const review = () => JSON.parse(f.ae(['review', ...args]).stdout);
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'def is_enabled(v):\n    return v in ("true", "1")\n');
+  const packet = review();
+  assert.deepEqual(packet.pendingTasks, created.pendingTasks);
+  assert.match(packet.nextAction, /ae_plan_update/);
+  const decision = fillTemplate(packet.assembleTemplate, 'tests/test_flags.py');
+  decision.learning_decision = { operation: 'flags', decision: 'no-learning', rationale: 'Local rule' };
+  const finish = () => f.ae(['finish', ...args, '--file', '-'], decision);
+  const incomplete = finish();
+  assert.notEqual(incomplete.status, 0);
+  assert.deepEqual(JSON.parse(incomplete.stdout).pendingTasks, created.pendingTasks);
+  const progress = (id, expect, tasks) => f.ae(['plan-update', ...args, '--file', '-', '--json', '--compact'],
+    { action: 'progress', version: 1, id, expect, progress: { tasks } });
+  const partial = progress('implemented', created.revision, ['P1T1']);
+  assert.equal(partial.status, 0, partial.stderr + partial.stdout);
+  const value = JSON.parse(partial.stdout);
+  assert.ok(partial.stdout.length < 1500);
+  assert.deepEqual(value.pendingTasks.ids, ['P1T2']);
+  assert.equal(value.pendingTasks.expect, value.revision);
+  assert.notEqual(progress('stale', created.revision, ['P1T2']).status, 0);
+  assert.deepEqual(review().pendingTasks, value.pendingTasks);
+  const completed = progress('tested', value.revision, ['P1T2']);
+  assert.equal(completed.status, 0, completed.stderr + completed.stdout);
+  const ready = review();
+  assert.equal(ready.pendingTasks, undefined);
+  assert.match(ready.nextAction, /ae_finish/);
+  const replay = JSON.parse(progress('implemented', created.revision, ['P1T1']).stdout);
+  assert.equal(replay.current, false);
+  assert.equal(replay.pendingTasks, undefined);
+  decision.packet = ready.assembleTemplate.packet;
+  const done = finish();
+  assert.equal(done.status, 0, done.stderr + done.stdout);
+  assert.equal(JSON.parse(done.stdout).terminal, true);
+});
+
 test('begin and review scale evidence to risk without changing the required checks', t => {
   const f = fixture(t);
   const begin = text => {
@@ -132,6 +180,7 @@ test('guided review accounts for each negative class and binds a unique current 
   const first = 'def is_enabled(v):\n    return v in ("true", "1")\n';
   fs.writeFileSync(file, first);
   const packet = review();
+  assert.equal(packet.pendingTasks, undefined);
   assert.deepEqual(packet.changedLines, ['src/flags.py:2']);
   assert.equal(packet.assembleTemplate.packet, packet.id.slice(0, 16));
   const row = packet.assembleTemplate.results.find(r => r.flow_ledger);

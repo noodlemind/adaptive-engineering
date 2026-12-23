@@ -1091,6 +1091,7 @@ registerCommand({
     flags: [
       { name: '--plan', type: 'string', valueName: 'path', description: 'plan file under the external store or a legacy plan directory', required: true, default: null, tui: 'prompt', choices: 'plan', valueIsLiteral: true },
       { name: '--file', type: 'string', valueName: 'decision.json', description: 'Versioned start, amend, progress, finding, gap or complete decision with expected revision and replay ID, or - to read that JSON from stdin' },
+      { name: '--compact', type: 'boolean', description: 'return a concise progress result with remaining task IDs', default: false, tui: 'cli-only', requires: ['--file'] },
       { name: '--status', type: 'string', valueName: 'name', description: 'open|planned|in-progress|review|done|blocked-capability|needs-info', required: false, default: null, tui: 'prompt' },
       { name: '--activity', type: 'string', valueName: 'line', description: 'append one activity line (repeatable)', required: false, default: null, tui: 'prompt', valueIsLiteral: true },
       { name: '--review-completed', type: 'string', valueName: 'id', description: 'add a reviews.completed id (repeatable)', required: false, default: null, tui: 'prompt' },

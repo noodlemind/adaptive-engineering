@@ -62,6 +62,16 @@ export function renderPlanPhases(phases) {
     return `### Phase ${i + 1}: ${text(phase.title, 'phase title')}\n\n${phase.tasks.map((task, j) => `- [ ] **P${i + 1}T${j + 1}** ${text(task, 'task')} <!-- phase:${i + 1} -->`).join('\n')}`;
   }).join('\n\n');
 }
+function taskId(task, index) {
+  return task.match(/^\*\*([A-Za-z][A-Za-z0-9]*)\*\*/)?.[1] || 'T' + index;
+}
+
+export function pendingPlanTasks(plan, expect = planRevision(plan.text)) {
+  const tasks = [...(plan.sections.plan || '').matchAll(/^-\s*\[([ xX])\]\s+(.+)$/gm)];
+  const ids = tasks.flatMap(([, done, text], i) => done === ' ' ? [taskId(text, i + 1)] : []);
+  if (ids.length) return { expect, count: ids.length, ids: ids.slice(0, 20) };
+}
+
 export function planState(plan) {
   const body = plan.sections.plan || '';
   const tasks = [...body.matchAll(/^-\s*\[([ xX])\]\s+(.+)$/gm)];
@@ -83,7 +93,8 @@ export function planWorkflow(plan, { workspace, missing = [], evaluatedAction = 
       prerequisites: { state: blocked.length ? 'blocked' : 'not-evaluated', missing: blocked },
     };
   });
-  return { version: 1, plan: { path: plan.path, revision, status: plan.status, locked: Boolean(plan.plan_lock), phase: Number(plan.phase) || 0, ...planState(plan) }, mutationAuthority: 'none', observedIntent, actions };
+  const pendingTasks = pendingPlanTasks(plan, revision);
+  return { version: 1, plan: { path: plan.path, revision, status: plan.status, locked: Boolean(plan.plan_lock), phase: Number(plan.phase) || 0, ...planState(plan), ...(pendingTasks && { pendingTasks }) }, mutationAuthority: 'none', observedIntent, actions };
 }
 export function compactPlanWorkflow(workflow) {
   if (!workflow) return workflow;
@@ -98,7 +109,7 @@ function markProgress(body, heading, ids, { tasks = false } = {}) {
   const found = new Set();
   const changed = content.replace(/^(-\s*\[)[ xX](\]\s+)(.+)$/gm, (line, prefix, suffix, task) => {
     index++;
-    const id = task.match(/^\*\*([A-Za-z][A-Za-z0-9]*)\*\*/)?.[1] || (tasks ? `T${index}` : null);
+    const id = tasks ? taskId(task, index) : task.match(/^\*\*([A-Za-z][A-Za-z0-9]*)\*\*/)?.[1];
     if (!ids.includes(id)) return line;
     found.add(id);
     return `${prefix}x${suffix}${task}`;

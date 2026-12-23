@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { runCompound } from './compound.mjs';
 import { planRecordRoot, planHome } from './plan-authority.mjs';
+import { pendingPlanTasks } from './plan-decisions.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseFlags } from './flags.mjs';
@@ -411,6 +412,8 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
     flags.compact = true;
   }
   const plan = flags.plan ? loadPlan(workspace, flags.plan, { home: flags.harnessHome }) : null;
+  const pendingTasks = guided && plan ? pendingPlanTasks(plan) : undefined;
+  const progressAction = 'Before finishing, record only completed IDs via ae_plan_update or ae plan-update --file -. Use version 1, a new id, action "progress", pendingTasks.expect as expect and progress.tasks as a list of IDs.';
   if (flags.plan && !plan) throw usage('Review plan is missing or invalid');
   const copilotHome = resolveCopilotHome(flags.copilotHome);
   if (verb === 'prepare') {
@@ -459,6 +462,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         existingTestFiles: guided && relatedTests.length ? undefined : existingTestFiles,
         failures: packet.preparation?.failures || [],
         flowLedgerRequired: needsFlowLedger,
+        pendingTasks,
         ...(needsFlowLedger && compactLedger ? {
           flowClasses: FLOW_CLASSES,
           flowLedgerRules: [
@@ -474,6 +478,8 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         ...(scope && scope.status !== 'passed' ? {
           scopeViolations: scope.violations, scopeMessage: scope.message,
           nextAction: 'Resolve scope issues or submit an authorized amendment. Refresh the gate before editing, then run ae review.',
+        } : pendingTasks ? {
+          nextAction: progressAction,
         } : compactLedger ? {
           nextAction: 'Resolve gaps. Choose no-learning with rationale, or publish a reusable private lesson with title and body. Submit the filled template as decision to ae_finish or use ae finish --file -.',
         } : guided ? { nextAction: 'Resolve gaps. Submit the template plus learning_decision to ae_finish or use ae finish --file -.' } : {}),
@@ -624,6 +630,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
     } else if (completedSummary && !completedSummary.ok) {
       nextAction = completedSummary.error;
     }
+    if (pendingTasks && verifySummary?.failedChecks?.length === 1 && verifySummary.failedChecks[0].id === 'phase-tasks') nextAction = progressAction;
     if (guided && verifySummary?.outcome === 'failed') verifySummary.nextAction = nextAction;
     const findings = result.findings || [];
     return {
@@ -634,6 +641,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
       persisted: !flags.dryRun,
       coverage: result.coverage,
       missingRequirements,
+      pendingTasks,
       nextAction,
       findingsCount: findings.length,
       criticalCount: findings.filter(f => f.severity === 'P1').length,

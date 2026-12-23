@@ -496,6 +496,7 @@ export async function cmdPlanUpdate(argv) {
       if (!value || value.startsWith('--')) throw usage('plan-update: --workspace requires a path');
       workspace = path.resolve(value);
     } else if (token === '--json') json = true;
+    else if (token === '--compact') json = true;
     else if (token === '--dry-run') dryRun = true;
     else if (token === '--ae-home' || token === '--harness-home' || token === '--copilot-home' || token === '--no-events' || token === '--verbose' || token === '--no-color') {
       if (token !== '--no-events' && token !== '--verbose' && token !== '--no-color') i += 1;
@@ -528,7 +529,14 @@ export async function cmdPlanUpdate(argv) {
     let input;
     try { input = JSON.parse(content); } catch { throw usage('decision file must contain JSON'); }
     const result = updatePlanDecision({ workspace, home, planPath: planArg, input, flags, copilotHome: flags.copilotHome, dryRun });
-    console.log(redactedJson(result));
+    if (flags.compact && result.action === 'progress' && result.status === 'ok' && !dryRun) {
+      const { status, path, action, revision, current, currentRevision, replayed, updated, workflow } = result;
+      console.log(redactedJson({
+        status, path, action, revision, current, currentRevision, replayed, updated: updated && !replayed,
+        pendingTasks: workflow?.plan?.pendingTasks,
+        ...(workflow?.observedIntent?.state === 'pending' && { observedIntent: workflow.observedIntent }),
+      }));
+    } else console.log(redactedJson(result));
     return result.status === 'blocked' ? 1 : 0;
   }
   const full = resolvePlanUpdateFile(workspace, planArg, { home });

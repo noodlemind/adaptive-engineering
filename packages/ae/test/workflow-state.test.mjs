@@ -102,6 +102,7 @@ test('amend and progress return current decisions while stale or replayed work r
   assert.equal(amended.status, 0, amended.stderr + amended.stdout);
   assert.notEqual(amended.value.revision, oldRevision);
   assert.equal(amended.value.workflow.plan.revision, f.revision());
+  assert.deepEqual(amended.value.workflow.plan.pendingTasks, { ids: ['T1'], count: 1, expect: f.revision() });
   assert.equal(amended.value.workflow.actions.find(item => item.action === 'start').arguments.decision.expect, f.revision());
   const stale = f.invoke(['plan-update', '--plan', f.plan, '--file', '-'], { version: 1, id: 'stale-context', action: 'finding', expect: oldRevision, finding: { id: 'stale', text: 'Old intent.' } });
   assert.equal(stale.status, 2);
@@ -117,6 +118,22 @@ test('amend and progress return current decisions while stale or replayed work r
   assert.equal(replay.status, 0, replay.stderr + replay.stdout);
   assert.equal(replay.value.replayed, true);
   assert.equal(replay.value.workflow.plan.revision, f.revision());
+  assert.equal(replay.value.workflow.plan.pendingTasks, undefined);
+  const reopened = f.update('amend', { id: 'reopen-case', rationale: 'The user requested one more case.', changes: {
+    phases: [{ title: 'Revisit', tasks: ['Check the alternative case'] }],
+  } });
+  assert.equal(reopened.status, 0, reopened.stderr + reopened.stdout);
+  assert.deepEqual(reopened.value.workflow.plan.pendingTasks, { ids: ['P1T1'], count: 1, expect: f.revision() });
+  assert.notEqual(reopened.value.workflow.plan.revision, progress.value.revision);
+});
+
+test('pending work keeps original ordinals across completed rows and bounds returned IDs', () => {
+  const plan = { text: 'stored', sections: { plan: ['- [x] Done', ...Array(25).fill('- [ ] Remaining')].join('\n') } };
+  const pending = decisions.pendingPlanTasks(plan);
+  assert.equal(pending.count, 25);
+  assert.equal(pending.ids.length, 20);
+  assert.equal(pending.ids[0], 'T2');
+  assert.equal(pending.ids.at(-1), 'T21');
 });
 
 test('blocked start returns actual missing prerequisites and unchanged revision', t => {

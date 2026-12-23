@@ -23,6 +23,16 @@ When `terminal` is true, report the receipt. Repeating an identical request agai
 
 For MCP delivery, call `ae_orient` with `deliver: true` and `compact: true` for the same evidence guidance and decision challenge as `ae begin`. Use `ae_plan_new` with `start: true` and require `gate.pass` before edits. A short plan needs at least one acceptance criterion and one constraint. Put named checks in `check`. Omit `verificationRecipe` unless an existing verification skill applies. After edits, call `ae_review_prepare` with `compact: true`. Fill in the review and learning decision and pass the plan, base and completed decision to `ae_finish`. It runs the same approved checks as `ae_verify`.
 
+A short plan without phases has no tasks to check off. If you author phases, AE returns `pendingTasks` with the current revision in `expect`, the total remaining count, and up to 20 IDs. Inspect the task text before recording progress. A change to the product never completes a task automatically.
+
+Send only IDs you have completed through `ae_plan_update` with `compact: true` or `ae plan-update --plan <path> --file - --compact --json`. Supply a new operation ID and the exact observed revision. For example, a progress decision can look like this.
+
+```json
+{"version":1,"action":"progress","id":"implemented","expect":"<pendingTasks.expect>","progress":{"tasks":["P1T1"]}}
+```
+
+Use the returned revision for the next decision. A replay with `current: false` describes an older operation. Read current state before proceeding. An amendment may introduce new tasks or require a fresh gate.
+
 ## The plan lifecycle at a glance
 
 ```mermaid

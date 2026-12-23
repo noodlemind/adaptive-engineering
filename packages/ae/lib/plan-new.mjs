@@ -512,7 +512,9 @@ export async function cmdPlanNew(argv, { delivery = false } = {}) {
 
 function compactPlanNewOutput(res, delivery = false) {
   const ready = Boolean(res.started && res.gate?.pass && res.path);
+  const pendingTasks = res.workflow?.plan?.pendingTasks;
   return {
+    pendingTasks,
     ...(delivery ? { step: ready ? 'implement' : 'plan' } : {}),
     path: res.path,
     created: res.created,
@@ -521,7 +523,9 @@ function compactPlanNewOutput(res, delivery = false) {
     status: res.workflow?.plan?.status || null,
     missing: res.missing || [],
     ...(ready ? {
-      nextAction: delivery ? 'Implement within scope, then run ae review.' : `After tests, run ae review prepare --plan ${res.path} --base HEAD --compact --json. Do not run standalone ae verify before review.`,
+      nextAction: pendingTasks
+        ? 'Implement within scope. Record completed IDs with a progress decision before finishing. Run ae review after edits.'
+        : delivery ? 'Implement within scope, then run ae review.' : 'After tests use ae_review_prepare with compact true or ae review prepare --plan <path> --base HEAD --compact --json. Do not run standalone ae verify before review.',
     } : {}),
   };
 }
