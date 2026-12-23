@@ -17,10 +17,28 @@ export function trialPrompt(task) {
   return prompt;
 }
 
-export function gradeOutcome({ status, usageComplete, tokens, maxTokens, changed, raw, terminal, governance }) {
-  const solved = ['ok', 'budget'].includes(status) && usageComplete === true && tokens > 0 && tokens <= maxTokens
+export async function checkReceipt(calls, events, validate) {
+  const successful = step => calls.findLast(c => !c.isError && c.exitCode === 0 && c.deliveryStep === step);
+  const finish = successful('finish');
+  if (!finish) return { terminal: false, validated: false };
+  const result = call => {
+    if (!call) return;
+    const event = events.findLast(e => e.type === 'tool_execution_end' && e.toolCallId === call.id);
+    try { return JSON.parse(event.result.content[0].text); } catch { return undefined; }
+  };
+  const plan = finish.args?.plan || result(successful('implement'))?.path;
+  const record = result(finish)?.completed?.completion;
+  if (typeof plan !== 'string' || !plan.startsWith('/ae-state/projects/') || !/^[a-f0-9]{64}$/.test(record)) {
+    return { terminal: true, validated: false };
+  }
+  const current = await validate(plan);
+  return { terminal: true, validated: current.pass === true && current.record === record, record };
+}
+
+export function gradeOutcome({ status, reason, usageComplete, tokens, maxTokens, changed, raw, terminal, validated, governance }) {
+  const solved = ['ok', 'budget'].includes(status) && reason !== 'time' && usageComplete === true && tokens > 0 && tokens <= maxTokens
     && changed === true && raw === true;
-  return { solved, joint: solved && terminal === true && governance === true };
+  return { solved, joint: solved && terminal === true && validated === true && governance === true };
 }
 
 export function selection(root, count) {

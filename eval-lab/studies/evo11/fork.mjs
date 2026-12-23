@@ -44,7 +44,7 @@ export async function inVm(image, perform) {
   }
 }
 
-export async function attach(vm, image, env, bundle) {
+export async function attach(vm, image, env, bundle, mode = 'both') {
   if (bundle) {
     // Same installed dependency tree as the baseline. The new package never
     // needs the network. Refuse a dependency change instead of silently mixing.
@@ -57,7 +57,7 @@ export async function attach(vm, image, env, bundle) {
     await run(vm, 'rm', ['/tmp/candidate.tgz']);
   }
   const ae = async args => JSON.parse(await run(vm, 'ae', [...args, '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env }));
-  const init = await ae(['init-repo', '--attach', 'both']);
+  const init = await ae(['init-repo', '--attach', mode]);
   await vm.writeFiles([{ path: path.posix.join(init.authority.directory, 'checks.yaml'), content: Buffer.from(image.policy) }]);
   await ae(['trust', 'approve']);
   await run(vm, 'git', ['add', '-A']);
