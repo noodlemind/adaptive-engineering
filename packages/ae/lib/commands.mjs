@@ -1184,6 +1184,7 @@ export async function cmdVerify(argv, ctx = {}) {
     } : {
       outcome: result.outcome,
       failedChecks: result.failedChecks || [],
+      ...(result.blockedChecks ? { blockedChecks: result.blockedChecks } : {}),
       nextAction: result.nextAction ?? null,
       plan: result.plan,
       evidencePath: result.evidencePath,

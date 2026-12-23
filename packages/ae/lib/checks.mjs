@@ -182,16 +182,16 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
 
   const timeoutSeconds = config.timeout_seconds ?? CHECK_TIMEOUT_DEFAULT_SECONDS;
 
-    const home = copilotHome ?? resolveCopilotHome(null);
+  const home = copilotHome ?? resolveCopilotHome(null);
   const cfg = resolveConfig({ copilotHome: home, home: harnessHome, workspace, projectTrusted: isProjectTrusted({ workspace, copilotHome: home, home: harnessHome }) });
-    if (cfg.errors.length) {
-    return finish({
-      status: 'unavailable',
-      reason: 'refusing to run: the harness configuration has errors',
+  if (cfg.errors.length) {
+    const reason = 'refusing to run: the harness configuration has errors';
+    return finish(resultCheck(name, 'unavailable', reason, {
+      reason, configurationError: true,
       hint: `run \`ae config validate\` — first error: ${cfg.errors[0]}`,
-    });
+    }));
   }
-    const allowlisted = cfg.values['checks.env_allowlist'] === true;
+  const allowlisted = cfg.values['checks.env_allowlist'] === true;
   const envReport = allowlisted ? buildChildEnv({ allow: cfg.values['exec.allow_env'] }) : null;
 
   const { controls, networkWrapper, degraded } = resolveControls({

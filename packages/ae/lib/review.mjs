@@ -574,6 +574,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
       evidencePath: verifyRes.evidencePath || null,
       checksPassed: (verifyRes.checks || []).filter(c => c.status === 'passed').length,
       failedChecks: enrichedFailedChecks,
+      ...(verifyRes.blockedChecks ? { blockedChecks: verifyRes.blockedChecks } : {}),
       nextAction: verifyRes.nextAction ?? null,
       scopeViolations: verifyRes.scopeViolations || [],
     };
@@ -622,8 +623,11 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
       const failedNames = (verifySummary.failedChecks || []).map(c => c.id).join(', ') || 'verify';
       const planArg = plan?.path || flags.plan || '<path>';
       const recovery = verifySummary.nextAction || `Fix failing checks (${failedNames}).`;
+      const guidedRecovery = verifySummary.failedChecks?.length
+        ? `Inspect ${failedNames}. Check the unchanged base before attributing a failure to the edit.`
+        : recovery.replace(/,? (?:and |then )?rerun ae verify\.$/, '.');
       nextAction = guided
-        ? `Resolve ${failedNames}. After edits run ae review, then resubmit with ae finish --file -.`
+        ? `${guidedRecovery} After edits run ae review, then resubmit with ae finish --file -.`
         : `${recovery} After edits, re-run ae review prepare --plan ${planArg} --base HEAD --compact --json and ae review assemble --plan ${planArg} --packet latest --base HEAD --verify --complete --compact --file - --json.`;
     } else if (compoundSummary && !compoundSummary.pass) {
       nextAction = compoundSummary.blockedReason || 'Resolve the learning decision.';
@@ -631,7 +635,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
       nextAction = completedSummary.error;
     }
     if (pendingTasks && verifySummary?.failedChecks?.length === 1 && verifySummary.failedChecks[0].id === 'phase-tasks') nextAction = progressAction;
-    if (guided && verifySummary?.outcome === 'failed') verifySummary.nextAction = nextAction;
+    if (guided && verifySummary && verifySummary.outcome !== 'passed') verifySummary.nextAction = nextAction;
     const findings = result.findings || [];
     return {
       status: result.status,

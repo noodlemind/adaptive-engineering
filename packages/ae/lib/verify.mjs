@@ -338,6 +338,8 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
     .filter(c => c.status === 'failed' && c.severity !== 'advisory')
     .map(c => ({ id: c.id, message: c.message }));
   const failedIds = new Set(failedChecks.map(c => c.id));
+  const blockedChecks = checks.filter(c => isGatingCheck(c) && c.status !== 'failed')
+    .map(({ id, status, message }) => ({ id, status, message }));
   const planRef = partial.plan || '<plan>';
   let nextAction = null;
   if (outcome !== 'passed') {
@@ -351,15 +353,20 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
       nextAction = `Run ae review prepare --plan ${planRef} --base HEAD --json and ae review assemble for missing reviewers, then rerun ae verify.`;
     } else if (outcome === 'type-check-only') {
       nextAction = 'Run a named behavioral check covering the changed scope and rerun ae verify.';
+    } else if (checks.some(c => c.configurationError && isGatingCheck(c))) {
+      nextAction = 'Run ae config validate and resolve the configuration error before retrying the check.';
     } else if (outcome === 'inconclusive' && checks.some(c => c.skippedRelatedTests || c.relatedTests?.length === 0 && c.status === 'inconclusive')) {
       nextAction = 'Add a matching test or configure a behavioral fallback with fallback_proof, then rerun ae verify.';
     } else if (failedChecks.length > 0) {
       nextAction = `Fix failing checks (${failedChecks.map(c => c.id).join(', ')}), then rerun ae verify.`;
+    } else if (blockedChecks.length) {
+      nextAction = `Inspect ${blockedChecks[0].id} (${blockedChecks[0].status}) and restore the required evidence before retrying.`;
     }
   }
   const result = {
     outcome,
     failedChecks,
+    ...(blockedChecks.length ? { blockedChecks } : {}),
     nextAction,
     repeatEvidence,
     plan: partial.plan || null,

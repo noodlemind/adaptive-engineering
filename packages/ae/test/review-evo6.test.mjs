@@ -250,6 +250,35 @@ test('guided review surfaces out-of-plan edits before asking for completed resul
   assert.doesNotMatch(packet.nextAction, /ae finish/);
 });
 
+test('inconclusive guided verification identifies an unavailable check without blaming the patch', t => {
+  const f = fixture(t);
+  createStartedPlan(f);
+  const args = ['--ae-home', f.home, '--copilot-home', f.copilotHome];
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'def is_enabled(v):\n    return v == "true"\n');
+  const packet = JSON.parse(f.ae(['review', ...args]).stdout);
+  const input = { ...fillTemplate(packet.assembleTemplate, packet.relatedTests[0]),
+    learning_decision: { operation: 'skip', decision: 'no-learning', rationale: 'Local rule' } };
+  fs.mkdirSync(path.join(f.copilotHome, 'harness'), { recursive: true });
+  const config = path.join(f.copilotHome, 'harness/config.yaml');
+  fs.writeFileSync(config, '"exec.bash_enabled": invalid\n');
+  const result = f.ae(['finish', ...args, '--file', '-'], input);
+  assert.notEqual(result.status, 0);
+  const blocked = JSON.parse(result.stdout);
+  assert.equal(blocked.verify.outcome, 'inconclusive');
+  assert.deepEqual(blocked.verify.failedChecks, []);
+  assert.equal(blocked.verify.blockedChecks[0].id, 'repo-check');
+  assert.equal(blocked.verify.blockedChecks[0].status, 'unavailable');
+  assert.match(blocked.verify.blockedChecks[0].message, /configuration/);
+  assert.match(blocked.nextAction, /ae config validate/);
+  assert.equal(blocked.verify.nextAction, blocked.nextAction);
+  assert.equal(blocked.completed, undefined);
+  assert.equal(blocked.compound, undefined);
+  fs.unlinkSync(config);
+  const retried = f.ae(['finish', ...args, '--file', '-'], input);
+  assert.equal(retried.status, 0, retried.stderr + retried.stdout);
+  assert.equal(JSON.parse(retried.stdout).terminal, true);
+});
+
 test('failed guided verification returns the relevant recovery without a second verify command', t => {
   const f = fixture(t, { exitCode: 1 });
   createStartedPlan(f);
