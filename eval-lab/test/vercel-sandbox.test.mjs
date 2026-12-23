@@ -12,6 +12,7 @@ import {
   loadLocalEnvFiles,
   loadVercelSandboxSdk,
   runInVercelSandbox,
+  runSandboxSolver,
 } from '../sandbox/vercel-sandbox.mjs';
 import { preparePerTrialAuthCopy } from '../docker/run-container.mjs';
 
@@ -272,4 +273,67 @@ test('runInVercelSandbox always stops sandbox when runCommand throws', async t =
     /boom on pi/,
   );
   assert.equal(fake.calls.stop, 1);
+});
+
+test('the solver waits for the same process across a dropped connection and preserves output and exit status', async () => {
+  let launches = 0, waits = 0;
+  const sandbox = {
+    async runCommand(opts) {
+      launches++;
+      assert.equal(opts.detached, true);
+      assert.deepEqual(opts.args, ['-p', 'original']);
+      return {
+        cmdId: 'one', exitCode: null,
+        async wait({ signal }) {
+          assert.equal(signal, opts.signal);
+          if (++waits === 1) throw new Error('Stream ended before command finished');
+          return { stdout: async () => 'complete', stderr: async () => 'details', exitCode: 9 };
+        },
+      };
+    },
+  };
+  const result = await runSandboxSolver(sandbox, { cmd: 'pi', args: ['-p', 'original'], timeoutMs: 5000 });
+  assert.deepEqual(result, { exitCode: 9, stdout: 'complete', stderr: 'details', timedOut: false });
+  assert.equal(launches, 1);
+  assert.equal(waits, 2);
+});
+
+test('a solver deadline stops the command and retains partial usage without starting another attempt', async () => {
+  const calls = [];
+  const controller = new AbortController();
+  const sandbox = {
+    async runCommand() {
+      calls.push('start');
+      return {
+        exitCode: null,
+        async wait({ signal }) {
+          if (!signal.aborted && calls.includes('SIGKILL')) return { exitCode: 137, stdout: 'partial', stderr: '' };
+          controller.abort();
+          signal.throwIfAborted();
+        },
+        async kill(sig) { calls.push(sig); },
+      };
+    },
+  };
+  const result = await runSandboxSolver(sandbox, { cmd: 'pi', signal: controller.signal });
+  assert.deepEqual(calls, ['start', 'SIGKILL']);
+  assert.equal(result.exitCode, 124);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.stdout, 'partial');
+});
+
+test('a missing exit or permanent wait failure is not successful completion', async () => {
+  for (const cause of [null, 'permission denied', 'Stream ended before command finished']) {
+    let waits = 0;
+    const sandbox = { runCommand: async () => ({
+      exitCode: null,
+      async wait() {
+        waits++;
+        if (cause) throw new Error(cause);
+        return { exitCode: null };
+      },
+    }) };
+    await assert.rejects(runSandboxSolver(sandbox, { cmd: 'pi', timeoutMs: 5000 }), new RegExp(cause || 'exit code'));
+    assert.equal(waits, cause?.startsWith('Stream') ? 2 : 1);
+  }
 });

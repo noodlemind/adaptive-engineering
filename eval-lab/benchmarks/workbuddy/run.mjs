@@ -8,6 +8,7 @@ import {
   buildNetworkPolicy,
   checkVercelSandboxAuth,
   cmdOutput,
+  runSandboxSolver,
   ensureVercelSnapshot,
   loadVercelSandboxSdk,
 } from '../../sandbox/vercel-sandbox.mjs';
@@ -460,7 +461,9 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
       ? ['run', '--format', 'json', ...(opts.model ? ['--model', `${opts.provider}/${opts.model}`] : []), prompt]
       : ['-p', '--mode', 'json', '--session-dir', '/eval-out/pi-session', ...(opts.provider ? ['--provider', opts.provider] : []), ...(opts.model ? ['--model', opts.model] : []), prompt];
     const start = Date.now();
-    const agentRes = await runCmd(sandbox, opts.driver === 'opencode' ? 'opencode' : 'pi', args, { env: solverEnv, timeoutMs: opts.maxSeconds * 1000 });
+    const agentRes = await runSandboxSolver(sandbox, {
+      cmd: opts.driver === 'opencode' ? 'opencode' : 'pi', args, env: solverEnv, timeoutMs: opts.maxSeconds * 1000,
+    });
     const wallMs = Date.now() - start;
     const parsedDriver = parseBenchmarkTranscript(opts.driver, agentRes.stdout);
     fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(agentRes.stdout || ''), 'utf8');
@@ -483,7 +486,7 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
       armDef,
     });
     fs.writeFileSync(path.join(trialDir, 'score.json'), JSON.stringify(score, null, 2), 'utf8');
-    return { status: 'ok', wallMs, driver: { turns: parsedDriver.turns, tokens: parsedDriver.tokens, aeCallCount: parsedDriver.aeCalls.length }, score };
+    return { status: agentRes.timedOut ? 'timeout' : 'ok', wallMs, driver: { turns: parsedDriver.turns, tokens: parsedDriver.tokens, aeCallCount: parsedDriver.aeCalls.length }, score };
   } finally {
     authCleanup?.();
     await sandbox.stop?.().catch(() => {});

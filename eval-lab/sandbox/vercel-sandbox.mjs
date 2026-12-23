@@ -117,6 +117,41 @@ export async function cmdOutput(result, streamName) {
   return String(val || '');
 }
 
+// Keep the command handle when the blocking runCommand stream ends early.
+// A second wait observes the same process under the original deadline.
+export async function runSandboxSolver(sandbox, {
+  cmd, args = [], cwd = '/workspace', env = {}, timeoutMs, signal = AbortSignal.timeout(timeoutMs),
+}) {
+  signal.throwIfAborted();
+  const command = await sandbox.runCommand({ cmd, args, cwd, env, detached: true, signal });
+  let result = command;
+  let timedOut = false;
+  if (!Number.isInteger(command.exitCode)) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        result = await command.wait({ signal });
+        break;
+      } catch (err) {
+        if (signal.aborted) {
+          timedOut = true;
+          const cleanup = AbortSignal.timeout(15_000);
+          await command.kill('SIGKILL', { abortSignal: cleanup });
+          result = await command.wait({ signal: cleanup });
+          break;
+        }
+        if (attempt || !/stream ended before command finished|ECONNRESET|fetch failed|socket hang up/i.test(err.message)) throw err;
+      }
+    }
+  }
+  if (!Number.isInteger(result.exitCode)) throw new Error('Sandbox solver ended without an exit code');
+  return {
+    exitCode: timedOut ? 124 : result.exitCode,
+    stdout: await cmdOutput(result, 'stdout'),
+    stderr: await cmdOutput(result, 'stderr'),
+    timedOut,
+  };
+}
+
 async function readRemoteBuffer(sandbox, remotePath) {
   if (typeof sandbox.readFileToBuffer === 'function') {
     try {
@@ -383,12 +418,12 @@ export async function runInVercelSandbox({
       const phaseTimeout = phase.timeoutMs ?? timeoutMs;
       let res;
       try {
-        res = await sandbox.runCommand({
+        res = await runSandboxSolver(sandbox, {
           cmd: phase.command[0],
           args: phase.command.slice(1),
           cwd: '/workspace',
           env: safeEnv,
-          signal: AbortSignal.timeout(phaseTimeout),
+          timeoutMs: phaseTimeout,
         });
       } catch (err) {
         if (err?.name === 'AbortError' || err?.name === 'TimeoutError' || /timeout|timed out|aborted/i.test(err.message)) {
@@ -399,11 +434,14 @@ export async function runInVercelSandbox({
         }
         throw err;
       }
-      const pOut = await cmdOutput(res, 'stdout');
-      const pErr = await cmdOutput(res, 'stderr');
+      const { stdout: pOut, stderr: pErr } = res;
       stdoutCombined += (stdoutCombined ? '\n' : '') + pOut;
       stderrCombined += (stderrCombined ? '\n' : '') + pErr;
-      exitCode = res.exitCode ?? 0;
+      exitCode = res.exitCode;
+      if (res.timedOut) {
+        timedOut = true;
+        break;
+      }
 
       if (phase.mutateFilesAfter && Object.keys(phase.mutateFilesAfter).length > 0) {
         const mutations = Object.entries(phase.mutateFilesAfter).map(([rel, content]) => ({

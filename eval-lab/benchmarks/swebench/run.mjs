@@ -7,6 +7,7 @@ import {
   buildNetworkPolicy,
   checkVercelSandboxAuth,
   cmdOutput,
+  runSandboxSolver,
   ensureVercelSnapshot,
   loadVercelSandboxSdk,
 } from '../../sandbox/vercel-sandbox.mjs';
@@ -310,7 +311,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
     const agentStart = Date.now();
     let agentRes;
     try {
-      agentRes = await runCmd(sandbox, agentCmd.cmd, agentCmd.args, { env, timeoutMs: opts.maxSeconds * 1000 });
+      agentRes = await runSandboxSolver(sandbox, { ...agentCmd, env, timeoutMs: opts.maxSeconds * 1000 });
     } catch (err) {
       agentRes = { exitCode: 124, stdout: '', stderr: String(err?.message || err) };
     }
