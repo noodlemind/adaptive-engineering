@@ -89,7 +89,6 @@ export async function dispatchEvalSuite(opts, evalOut) {
     limit: opts.limit ?? null,
     brokerCredentials: true,
     maxSeconds: 480,
-    maxTurns: 40,
     maxPassToPass: 20,
     verifiedOnly: true,
   };
@@ -179,6 +178,14 @@ export function targetResults(results, { arm, driver, suite, dryRun }, evalOut) 
   }
   // Synthetic Harvey and WorkBuddy trials send no prompt. Deliver records even mock prompts.
   const synthetic = (dryRun || driver === 'mock') && ['harvey-lab', 'workbuddy'].includes(suite);
+  const live = !dryRun && ['pi', 'opencode'].includes(driver) && suite !== 'deliver';
+  if (live) {
+    const tokens = rows.map(row => row.driver?.tokens?.total);
+    if (rows.some(row => row.status === 'dry-run') || tokens.some(total => !Number.isSafeInteger(total) || total <= 0)
+        || Math.round(tokens.reduce((sum, total) => sum + total, 0) / rows.length) !== rawMetrics.meanTotalTokens) {
+      throw new Error('Incomplete or inconsistent token usage in live trials');
+    }
+  }
   const byTask = new Map();
   const byTrial = new Map();
   for (const row of results.rows) {
@@ -194,7 +201,10 @@ export function targetResults(results, { arm, driver, suite, dryRun }, evalOut) 
     byTrial.set(row.trialId, digest);
   }
   const promptDigests = trialIds.map(id => synthetic ? null : byTrial.get(id));
-  return { rawMetrics, trialIds, promptDigests };
+  return {
+    rawMetrics: { ...rawMetrics, validTrials: rows.length, evidence: live ? 'external' : 'diagnostic' },
+    trialIds, promptDigests,
+  };
 }
 
 async function main() {
@@ -216,14 +226,14 @@ async function main() {
       id: iterId,
       name: 'baseline',
       parent: null,
-      promoted: true,
+      promoted: false,
       suite: opts.suite,
       hypothesis: 'Initial AE baseline before optimization',
       targetArm: opts.arm,
       score,
       rawMetrics,
     }, null, 2), 'utf8');
-    const history = [{ id: iterId, name: 'baseline', promoted: true, score, rawMetrics, hypothesis: 'Initial baseline' }];
+    const history = [{ id: iterId, name: 'baseline', promoted: false, score, rawMetrics, hypothesis: 'Initial baseline' }];
     const frontier = {
       schema: 'meta-harness-frontier-v1',
       settings,

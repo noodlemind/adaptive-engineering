@@ -437,6 +437,8 @@ export async function runTbenchSuite(opts) {
       validTrials: valid.length,
       providerErrors: sub.filter(r => r.status === 'provider-error').length,
       setupErrors: sub.filter(r => r.status === 'setup-error').length,
+      denseCriterionRate: Number(mean(r => r.score.reward).toFixed(4)),
+      groundingPassRate: Number(mean(r => (r.score.grounding.passed ? 1 : 0)).toFixed(4)),
       rawAllPassRate: Number(mean(r => (r.score.rawAllPass ? 1 : 0)).toFixed(4)),
       gatedAllPassRate: Number(mean(r => (r.score.gatedAllPass ? 1 : 0)).toFixed(4)),
       governancePassRate: Number(mean(r => (r.score.governance.passed ? 1 : 0)).toFixed(4)),

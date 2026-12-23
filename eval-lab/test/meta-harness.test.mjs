@@ -79,6 +79,9 @@ test('study refuses a missing arm and mismatched candidate settings before evalu
   assert.equal(matched.status, 0, matched.stderr);
   const updated = JSON.parse(fs.readFileSync(frontierPath));
   assert.equal(updated.history.length, 2);
+  assert.equal(updated.history[0].promoted, false);
+  assert.equal(updated.history[1].promoted, false);
+  assert.equal(updated.currentRawMetrics.evidence, 'diagnostic');
   assert.ok(updated.trialIds.length);
   assert.match(updated.promptDigests[0], /^[a-f0-9]{64}$/);
   const changed = structuredClone(updated);
@@ -126,6 +129,40 @@ test('a higher blended score cannot buy a drop in completion or governance', () 
     assert.equal(decision.promoted, false, metric);
     assert.match(decision.reason, new RegExp(metric));
   }
+});
+
+test('promotion requires external results, intact quality and a material gain at bounded cost', () => {
+  const base = {
+    validTrials: 20, evidence: 'external', meanTotalTokens: 100000, denseCriterionRate: 0.7,
+    rawAllPassRate: 0.6, gatedAllPassRate: 0.5, governancePassRate: 0.95,
+    groundingPassRate: 1, passToPassRate: 1,
+  };
+  const decide = (change, incumbent = base) => evaluatePromotion({
+    incumbentRawMetrics: incumbent, challengerRawMetrics: { ...incumbent, ...change },
+  });
+  assert.equal(decide({ meanTotalTokens: 300000, denseCriterionRate: 0.712 }).promoted, false);
+  assert.equal(decide({ denseCriterionRate: 0.8 }).promoted, false);
+  assert.equal(decide({ meanTotalTokens: 115001, gatedAllPassRate: 0.55 }).promoted, false);
+  assert.equal(decide({ meanTotalTokens: 115000, gatedAllPassRate: 0.55 }).promoted, true);
+  assert.equal(decide({ meanTotalTokens: 50000 }).promoted, true);
+  assert.equal(decide({ meanTotalTokens: 85000 }).promoted, true);
+  assert.equal(decide({ meanTotalTokens: 85001 }).promoted, false);
+  assert.equal(decide({ meanTotalTokens: 50000, denseCriterionRate: 0.69 }).promoted, false);
+  assert.equal(decide({ meanTotalTokens: 50000 }, { ...base, rawAllPassRate: 0, gatedAllPassRate: 0 }).promoted, false);
+  for (const bad of [
+    { evidence: 'diagnostic' }, { evidence: undefined }, { validTrials: 0 }, { validTrials: 19 },
+    { validTrials: undefined }, { meanTotalTokens: null }, { meanTotalTokens: 0 }, { meanTotalTokens: NaN },
+    { rawAllPassRate: undefined }, { passToPassRate: null }, { governancePassRate: 1.2 },
+    { denseCriterionRate: Infinity }, { gatedAllPassRate: 0.95 },
+  ]) assert.equal(decide({ gatedAllPassRate: 0.55, ...bad }).promoted, false, JSON.stringify(bad));
+});
+
+test('a live run cannot use zero or missing tokens to improve a mean', () => {
+  const input = { summary: { bare: { meanTotalTokens: 100 } }, rows: [
+    { arm: 'bare', trialId: 'a', score: {}, status: 'ok', driver: { tokens: { total: 200 } } },
+    { arm: 'bare', trialId: 'b', score: {}, status: 'timeout', driver: { tokens: { total: 0 } } },
+  ] };
+  assert.throws(() => targetResults(input, { arm: 'bare', driver: 'pi', suite: 'workbuddy' }, ''), /usage/i);
 });
 
 test('evaluatePromotion rejects grounding regression even when score rises', () => {

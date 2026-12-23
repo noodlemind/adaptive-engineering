@@ -134,10 +134,12 @@ node eval-lab/deliver/run.mjs \
 
 The external benchmark scorers require successful orientation, plan creation, the implement gate, review assembly and verification in order. A successful combined command can satisfy multiple steps. Deliver requires orientation, planning, gating, verification and compounding. The scorer measures recorded command outcomes. It cannot authenticate independent reviewer work. Missing results, dry-run commands and failed calls do not earn credit.
 
-`evaluate` inherits the settings saved by `init`. A different target arm, model, driver, split, repeat count or runtime configuration requires a new study. Start a fresh baseline for older studies without saved settings and trial IDs. Keep failed setup and provider trials visible in the run output and rerun them before comparing. The loop rejects incomplete or mismatched target trials and blocks promotion when grounding, governance, raw or gated completion, or regression-test pass rates drop. Use matched live runs for performance claims. Mock runs only exercise the evaluation code.
+`evaluate` inherits the settings saved by `init`. Start a fresh study when you change the target arm, model, driver, split, repeat count or runtime configuration. Keep setup and provider failures visible. The loop checks trial IDs, prompts, sample counts and usage. Mock, dry-run and local Deliver fixture results serve as diagnostics only.
+
+A candidate can advance on matched live external tasks if dense quality, grounding, governance, raw and gated completion and applicable regression-test rates all hold or improve. At least one solution must pass externally. Mean tokens may grow by at most 15%. Within that limit the candidate must improve raw or gated completion by at least `--min-delta` (default 0.01 absolute) or reduce mean tokens by at least 15%. These thresholds guide development. They do not establish statistical significance. The blended score and Pareto frontier remain exploratory.
 
 ```bash
-node eval-lab/meta-harness/loop.mjs init --study eval-lab/runs/opt-study --driver pi --provider github-copilot --model <model>
+node eval-lab/meta-harness/loop.mjs init --study eval-lab/runs/opt-study --suite swebench --arms bare,ae-both --driver pi --provider github-copilot --model <model>
 node eval-lab/meta-harness/query.mjs failures --study eval-lab/runs/opt-study --iter iter-000-baseline
 # Proposer reads eval-lab/meta-harness/PROPOSER_SKILL.md, makes 1 change, writes pending_eval.json
 node eval-lab/meta-harness/loop.mjs evaluate --study eval-lab/runs/opt-study --pending /path/to/pending_eval.json

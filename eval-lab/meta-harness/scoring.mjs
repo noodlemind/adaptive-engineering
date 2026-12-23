@@ -31,26 +31,37 @@ export function evaluatePromotion({
   const challengerScore = computeBlendedScore(challengerRawMetrics, weights);
   const delta = Number((challengerScore - incumbentScore).toFixed(6));
 
-  const regressions = ['groundingPassRate', 'governancePassRate', 'rawAllPassRate', 'gatedAllPassRate', 'passToPassRate']
-    .filter(key => Number.isFinite(incumbentRawMetrics?.[key]) &&
-      (!Number.isFinite(challengerRawMetrics?.[key]) || challengerRawMetrics[key] < incumbentRawMetrics[key] - 1e-9));
-  const groundingRegressed = regressions.includes('groundingPassRate');
-  const promoted = !regressions.length && delta >= minDelta;
-  const reason = regressions.length
-    ? `Rejected: missing or regressed ${regressions.join(', ')}`
-    : promoted
-      ? `Challenger cleared minDelta (${delta.toFixed(4)} >= ${minDelta})`
-      : `Rejected: delta ${delta.toFixed(4)} < minDelta ${minDelta}`;
+  const before = incumbentRawMetrics ?? {};
+  const after = challengerRawMetrics ?? {};
+  const rates = ['denseCriterionRate', 'groundingPassRate', 'governancePassRate', 'rawAllPassRate', 'gatedAllPassRate'];
+  if ('passToPassRate' in before || 'passToPassRate' in after) rates.push('passToPassRate');
+  const validRate = value => Number.isFinite(value) && value >= 0 && value <= 1;
+  const regressions = rates.filter(key =>
+    !validRate(before[key]) || !validRate(after[key]) || after[key] < before[key]);
+  const measured = [before, after].every(m => m.evidence === 'external'
+    && Number.isSafeInteger(m.validTrials) && m.validTrials > 0
+    && Number.isFinite(m.meanTotalTokens) && m.meanTotalTokens > 0
+    && m.gatedAllPassRate <= Math.min(m.rawAllPassRate, m.governancePassRate, m.groundingPassRate));
+  const ratio = measured ? after.meanTotalTokens / before.meanTotalTokens : null;
+  const gain = Math.max(after.rawAllPassRate - before.rawAllPassRate, after.gatedAllPassRate - before.gatedAllPassRate);
+  let rejection;
+  if (regressions.length) rejection = 'missing or regressed ' + regressions.join(', ');
+  else if (!measured || before.validTrials !== after.validTrials) rejection = 'matched, live external trials with complete usage required';
+  else if (!validRate(minDelta) || !Number.isFinite(delta)) rejection = 'invalid scoring configuration';
+  else if (ratio > 1.15) rejection = 'mean tokens increased more than 15%';
+  else if (!after.rawAllPassRate) rejection = 'no externally correct solutions';
+  else if (!(gain > 0 && gain + 1e-9 >= minDelta) && ratio > 0.85) rejection = 'no material completion or efficiency gain';
 
   return {
-    promoted,
+    promoted: !rejection,
     incumbentScore,
     challengerScore,
     delta,
     minDelta,
-    groundingRegressed,
+    tokenRatio: ratio,
+    groundingRegressed: regressions.includes('groundingPassRate'),
     weights: { ...DEFAULT_WEIGHTS, ...weights },
-    reason,
+    reason: rejection ? 'Rejected: ' + rejection : ratio <= 0.85 ? 'Lower token use at preserved quality' : 'Higher completion within budget',
   };
 }
 
