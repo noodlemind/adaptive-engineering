@@ -59,7 +59,7 @@ function validateArguments(definition, args) {
 function invocation(definition, args) {
   if (definition.command === 'status' && args.trustOnly) return { argv: ['trust', 'status', '--dry-run'], stdin: '' };
   const argv = [definition.command];
-  if (definition.verb) argv.push(definition.verb);
+  if (definition.verb && !(definition.name === 'ae_review_prepare' && args.compact)) argv.push(definition.verb);
   if (args.compact) argv.push('--compact');
   if (args.start) argv.push('--start', '--compact');
   if (definition.command === 'orient') {

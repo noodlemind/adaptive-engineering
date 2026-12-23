@@ -42,7 +42,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
     'This repository uses Adaptive Engineering (AE) for governed delivery. AE stays external to the repo; do not copy corpus files into product directories.',
     '',
     '### Task modes (name one before acting)',
-    '- **Deliver (default)**: required whenever files must be created or modified, OR whenever the workspace contains unimplemented stubs, TODOs, failing tests, or a README/spec expecting code or generated deliverables (reports, memos, JSON/CSV/DOCX outputs) — even if the prompt is phrased as an analysis or question. Complete the full AE lifecycle below.',
+    '- **Deliver (default)**: required whenever files must be created or modified, OR whenever the workspace contains unimplemented stubs, TODOs, failing tests, or a README/spec expecting code or generated deliverables (reports, memos, JSON/CSV/DOCX outputs) — even if the prompt is phrased as an analysis or question. Use the delivery steps below.',
     '- **Answer**: purely read-only direct reply when no stub, bug, or artifact deliverable exists. No edits, no plan.',
     '- **Investigate**: purely read-only evidence-backed report when no stub, bug, or artifact deliverable exists. No edits.',
     '- **Review**: independent assessment against a diff and criteria. No edits.',
@@ -64,16 +64,16 @@ export function renderAgentsAttachmentBlock({ mode }) {
     lines.push(
       '### Deliver with the CLI when AE tools are unavailable',
       'Run each `ae` command standalone. Preserve the exit status. Never pipe, truncate or chain its output.',
-      '1. Run `ae begin --query "<task>"`. Check sources, specs, documents and tests. Reproduce the issue. If a challenge applies, use an example that would disprove your assumption. For docxHint inspect XML changes and comments.',
+      '1. Run `ae begin --query "<task>"`. Use the returned trust, checks and guidance. Inspect relevant sources and tests. Test any challenge with a counterexample. For docxHint inspect XML changes and comments.',
       '2. Before editing, send a plan with exact source and test paths and a named check from checkReadiness.checks. Require gate.pass true.',
       '```sh',
       "ae begin --file - <<'EOF'",
       '{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"<check-id>"}',
       'EOF',
       '```',
-      '3. Fix the root cause/origin. Run `ae review` after edits. Inspect callers and run FULL related test files. Resolve gaps. Repeat review if the diff changes.',
+      '3. Fix the root cause/origin. Run `ae review` after edits. Check affected callers and FULL related test files. Resolve gaps. Repeat review only if evidence changes.',
       "4. Submit the filled assembleTemplate with `ae finish --file - <<'EOF'` and close EOF on its own line. Complete reviewers only from actual review. Add top-level learning_decision, e.g. {\"operation\":\"lesson-1\",\"decision\":\"no-learning\",\"rationale\":\"...\"}.",
-      'Finish verifies, records learning and completes the active plan. When terminal is true, report immediately. Otherwise follow nextAction. Short plans need no progress bookkeeping.',
+      'Finish verifies, records learning and completes the active plan. When terminal is true, report immediately. Otherwise follow nextAction. Reuse current trust, check and gate results. Short plans need no progress updates.',
       '',
     );
   }

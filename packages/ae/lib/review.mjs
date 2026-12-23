@@ -7,7 +7,7 @@ import { parseFlags } from './flags.mjs';
 import { positionalsOf } from './positionals.mjs';
 import { loadPlan } from './plan-parse.mjs';
 import { createEvidenceBinding, proofPolicyDigest, readEvidence, validateEvidence } from './evidence.mjs';
-import { collectChangedFiles } from './plan-scope.mjs';
+import { collectChangedFiles, validatePlanScope } from './plan-scope.mjs';
 import { readFileNoFollow, writeFileContained, readBoundedInput } from './fs-safe.mjs';
 import { readSession, writeSession } from './session.mjs';
 import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, stripRuntimePrefix } from './project-layout.mjs';
@@ -17,7 +17,7 @@ import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refre
 import { synthesizeReview, renderReview, FLOW_CLASSES, TEST_FILE } from './review-synthesis.mjs';
 import { relatedImpactFiles, discoverRelatedTestFiles, buildRecommendedTestCmd } from './related-tests.mjs';
 import { discoverCapabilities, discoveryPolicy } from './capability-catalog.mjs';
-import { decisionChallenge } from './decision-challenge.mjs';
+import { decisionChallenge, evidenceGuidance } from './decision-challenge.mjs';
 import * as nativeSpecialists from './native-specialist-observation.mjs';
 
 export const REVIEW_VERBS = Object.freeze(['prepare', 'assemble']);
@@ -114,6 +114,10 @@ export function prepareReview({ workspace, plan, base = null, copilotHome, kind 
   if (existing) {
     if (packetHash(existing) !== id) throw usage('Stored review packet is invalid');
     if (selectedDocument && (stableJson(scope) !== stableJson(packetScopeNow(workspace, plan, existing, copilotHome)) || !preparationIsCurrent(workspace, existing.preparation, { plan, home, copilotHome }))) throw usage('Review scope changed during preparation');
+    const latest = `reviews/latest-packet/${reviewKey(plan)}.json`;
+    if (!dryRun && readReviewRecord(recordRoot, latest, { home: recordHome })?.id !== id) {
+      publishReviewRecord(recordRoot, latest, { id }, { home: recordHome });
+    }
     return existing;
   }
   if (JSON.stringify(scope) !== JSON.stringify(packetScopeNow(workspace, plan, packet, copilotHome)) || !preparationIsCurrent(workspace, prepared.preparation, { plan, home, copilotHome })) throw usage('Review scope changed during preparation');
@@ -171,37 +175,37 @@ function discoverExistingTestFiles(workspace, maxFiles = 10) {
   return found;
 }
 
-function buildAssembleTemplate(packet) {
+function inapplicableFlow(flow_class, entry) {
+  return { flow_class, entry, input: 'n/a', path: [], expected: 'n/a', observed: 'n/a', verdict: 'not-applicable', test: null, finding: null };
+}
+
+function expandFlowDecisions(result) {
+  if (result?.not_applicable === undefined) return result;
+  const { not_applicable: excluded, flow_ledger: rows, ...rest } = result;
+  if (result.reviewer !== FLOW_REVIEWER || !Array.isArray(rows) || !Array.isArray(excluded)
+    || excluded.length > FLOW_CLASSES.length - 1 || new Set(excluded).size !== excluded.length
+    || excluded.some(name => !FLOW_CLASSES.includes(name) || name === 'positive' || rows.some(row => row?.flow_class === name))) {
+    throw usage('not_applicable must list distinct, untraced negative flow classes for the flow reviewer');
+  }
+  const entry = rows[0]?.entry;
+  if (excluded.length && (!entry || rows.some(row => row?.entry !== entry))) {
+    throw usage('Use full flow_ledger rows when reviewing more than one entry');
+  }
+  return { ...rest, flow_ledger: [...rows, ...excluded.map(name => inapplicableFlow(name, entry))] };
+}
+
+function buildAssembleTemplate(packet, compactLedger) {
   const needsFlowLedger = packet.kind !== 'document' && packet.required.includes(FLOW_REVIEWER) && touchesSource(packet.scope?.changedFiles);
   const sampleFile = (packet.scope?.changedFiles || []).find(f => !PROSE_OR_MEDIA.test(String(f))) || '<file>';
   const results = packet.required.map(reviewer => {
     const entry = { reviewer, status: 'pending', findings: [], residual_risks: [], testing_gaps: [] };
     if (reviewer === FLOW_REVIEWER && needsFlowLedger) {
-      entry.flow_ledger = FLOW_CLASSES.map(flow_class => (
-        flow_class === 'positive'
-          ? {
-              flow_class,
-              entry: '<entry>',
-              input: '<case>',
-              path: [`${sampleFile}:1`],
-              expected: '<expected>',
-              observed: '<observed>',
-              verdict: 'gap',
-              test: null,
-              finding: null,
-            }
-          : {
-              flow_class,
-              entry: '<entry>',
-              input: 'n/a',
-              path: [],
-              expected: 'n/a',
-              observed: 'n/a',
-              verdict: 'not-applicable',
-              test: null,
-              finding: null,
-            }
-      ));
+      entry.flow_ledger = [{
+        flow_class: 'positive', entry: '<entry>', input: '<case>', path: [`${sampleFile}:1`],
+        expected: '<expected>', observed: '<observed>', verdict: 'gap', test: null, finding: null,
+      }];
+      if (compactLedger) entry.not_applicable = [];
+      else entry.flow_ledger.push(...FLOW_CLASSES.slice(1).map(name => inapplicableFlow(name, '<entry>')));
     }
     return entry;
   });
@@ -296,7 +300,7 @@ export function reviewReadinessEvidence({ workspace, home, copilotHome, planPath
   } catch (error) { return { ready: false, binding: { plan: plan.path }, failures: [...new Set([...failures, error.message])] }; }
 }
 
-function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd) {
+function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd, guided) {
   const changedList = Array.isArray(packet.scope?.changedFiles) ? packet.scope.changedFiles : [];
   const changed = new Set(changedList);
   const impactFiles = impact.slice(0, 8);
@@ -309,10 +313,10 @@ function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd
   const hints = [];
   const uneditedRelated = relatedTests.filter(f => !changed.has(f));
   const checkTargets = [...new Set([...impactFiles, ...uneditedRelated])].slice(0, 4);
-  if (recommendedTestCmd) {
+  if (!guided && recommendedTestCmd) {
     const callers = impactFiles.length ? `Check callers for contract drift in ${impactFiles.slice(0, 3).join(', ')}. ` : '';
     hints.push(`${callers}Run the FULL related test file(s) with ${recommendedTestCmd}`.slice(0, 200));
-  } else if (checkTargets.length) {
+  } else if (!guided && checkTargets.length) {
     hints.push(`Run related/dependent test(s) and check callers for contract drift: ${checkTargets.join(', ')}.`.slice(0, 160));
   }
   const symptomGuardAdded = /(?:\breturn\s+None\b|\bexcept\b[\s\S]{0,60}?\b(?:pass|return\s+None)\b|\.has\(|\bisinstance\(|sum\(\s*1\s+for\b|workaround|recognizes)/i.test(addedLines);
@@ -347,7 +351,7 @@ function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd
   if (hints.length < 4 && /\b(async|await|Promise|lock|mutex|thread|retry|timeout)\b/.test(diff)) {
     hints.push('Check rejection/cancellation, retry idempotency, and ordering.');
   }
-  return { impactFiles, probeHints: hints.slice(0, 4), addedLines };
+  return { impactFiles, probeHints: hints.slice(0, guided ? 2 : 4), addedLines };
 }
 
 export async function reviewResultOf(argv, { delivery = false } = {}) {
@@ -375,17 +379,28 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
     const packet = prepareReview({ workspace, plan, home: flags.harnessHome, base: flags.base, copilotHome, kind: flags.domain || 'code', reviewers: flags.reviewers || [], files: flags.files, maxBytes: argv.some(a => a.startsWith('--max-bytes')) ? flags.maxBytes : 16384, dryRun: flags.dryRun });
     const packetPath = `reviews/packets/${packet.id}.json`;
     if (flags.compact) {
-      const { needsFlowLedger, template } = buildAssembleTemplate(packet);
+      const compactLedger = guided && !packet.adaptive?.independentReview;
+      const { needsFlowLedger, template } = buildAssembleTemplate(packet, compactLedger);
+      if (compactLedger) {
+        const prefix = packet.id.slice(0, 16);
+        const match = resolvePacketId({ recordRoot: planRecordRoot(workspace, plan), recordHome: planHome(workspace, plan, flags.harnessHome), plan, rawPacketId: prefix });
+        if (match === packet.id) template.packet = prefix;
+      }
       const changedFiles = packet.scope?.changedFiles || [];
       const impact = relatedImpactFiles(packet.preparation?.impact, changedFiles);
       const relatedTests = discoverRelatedTestFiles(workspace, changedFiles, impact);
       const recommendedTestCmd = buildRecommendedTestCmd(workspace, relatedTests);
-      const discoveredTests = discoverExistingTestFiles(workspace);
+      const discoveredTests = guided && relatedTests.length ? [] : discoverExistingTestFiles(workspace);
       const existingTestFiles = [...new Set([...relatedTests, ...discoveredTests])].slice(0, 10);
-      const { impactFiles, probeHints, addedLines } = compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd);
+      const { impactFiles, probeHints, addedLines } = compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd, guided);
       const challenge = decisionChallenge(plan?.sections.acceptanceText, plan?.title, changedFiles.join('\n'), addedLines);
+      const guidance = guided && evidenceGuidance([plan?.title, plan?.sections.acceptanceText, addedLines].join('\n'), {
+        challenge, callers: impactFiles.filter(file => !TEST_FILE.test(file)), changedFiles,
+        proseOnly: changedFiles.length > 0 && !touchesSource(changedFiles),
+      });
       const canConsult = challenge && packet.adaptive && readSession(workspace, { home: flags.harnessHome })?.sessionId
         && discoveryPolicy({ workspace, home: flags.harnessHome, copilotHome }).policy?.grants?.decision;
+      const scope = guided ? validatePlanScope({ workspace, plan, base: flags.base }) : null;
       const testPrefix = existingTestFiles.length === 0
         ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap", test:null. '
         : `Existing test files: ${existingTestFiles.join(', ')}. `;
@@ -396,20 +411,27 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         required: packet.required,
         changedFiles,
         impactFiles,
+        ...(guided ? { guidance } : {}),
         challenge,
         ...(canConsult ? { decisionAgent: 'For a disputed finding, prepare its exact packet using native-decisions.md. Invoke decision-agent through the host and record the observed verdict.' } : {}),
         relatedTests,
         ...(recommendedTestCmd ? { recommendedTestCmd } : {}),
         probeHints,
-        existingTestFiles,
+        existingTestFiles: guided && relatedTests.length ? undefined : existingTestFiles,
         failures: packet.preparation?.failures || [],
         flowLedgerRequired: needsFlowLedger,
-        ...(needsFlowLedger ? {
+        ...(needsFlowLedger && compactLedger ? {
+          flowClasses: FLOW_CLASSES,
+          flowLedgerRules: 'Cover every class per entry. Add rows for applicable cases and list the rest in not_applicable (single entry only). Use file:line hops. pass needs test "existing/test/file: case", gap uses null, defect names a finding.',
+        } : needsFlowLedger ? {
           flowLedgerRules: `${testPrefix}verdict must be pass|defect|gap|not-applicable (same entry across all 8 flow_classes; path hops are single <file>:<line>, no ranges; "pass" requires test:"<existing-test-file>: <case>", "gap" uses test:null, "not-applicable" uses path:[] & test:null, finding:null unless "defect").`,
         } : {}),
         assembleInstructions: 'Replace placeholders with observed flows and set each reviewer status to completed only after review.',
         assembleTemplate: template,
-        ...(guided ? { nextAction: 'Resolve gaps and submit the completed template with learning_decision via ae finish --file -.' } : {}),
+        ...(scope && scope.status !== 'passed' ? {
+          scopeViolations: scope.violations, scopeMessage: scope.message,
+          nextAction: 'Resolve scope issues or submit an authorized amendment. Refresh the gate before editing, then run ae review.',
+        } : guided ? { nextAction: 'Resolve gaps. Submit the template plus learning_decision via ae finish --file -.' } : {}),
       };
     }
     return { ...packet, packetPath, persisted: !flags.dryRun };
@@ -438,7 +460,9 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
   const inputPacketId = reviewPayload && typeof reviewPayload === 'object' && typeof reviewPayload.packet === 'string'
     ? resolvePacketId({ recordRoot, recordHome, plan, rawPacketId: reviewPayload.packet })
     : null;
-  if (delivery && !ID.test(reviewPayload?.packet || '')) throw usage('Use the packet ID returned by ae review');
+  if (delivery && (!/^[a-f0-9]{16,64}$/.test(reviewPayload?.packet || '') || !ID.test(inputPacketId || ''))) {
+    throw usage('Use the unique packet ID returned by ae review');
+  }
   if (flagPacketId && inputPacketId && inputPacketId !== flagPacketId) {
     throw usage('--packet must match input.packet');
   }
@@ -446,6 +470,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
   const normalizedInput = reviewPayload && typeof reviewPayload === 'object' && !Array.isArray(reviewPayload) && effectivePacketId
     ? { ...reviewPayload, packet: effectivePacketId }
     : reviewPayload;
+  if (delivery && Array.isArray(normalizedInput?.results)) normalizedInput.results = normalizedInput.results.map(expandFlowDecisions);
   // Loaded on demand: decision-agent already imports this module, and only assembly with verifications reads it.
   let verificationFor;
   if (normalizedInput?.verifications !== undefined) {
@@ -539,17 +564,22 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
     if (result.status === 'blocked') {
       const flowErr = reviewerErrors.some(e => e.reviewer === FLOW_REVIEWER && e.errors.some(m => /flow_ledger/i.test(m)));
       const names = [...new Set([...missingReviewers, ...reviewerErrors.map(e => e.reviewer).filter(Boolean)])];
-      nextAction = `Fix and resubmit ae review assemble --packet ${result.packet} --compact for: ${names.join(', ') || 'failed entries'}${flowErr ? ' (ensure spec-flow-analyzer flow_ledger covers all 8 flow_classes with valid file:line hops and test paths)' : ''}.`;
+      nextAction = guided
+        ? `Correct the reported errors for ${names.join(', ') || 'the missing reviews'} and resubmit via ae finish --file -.`
+        : `Fix and resubmit ae review assemble --packet ${result.packet} --compact for: ${names.join(', ') || 'failed entries'}${flowErr ? ' (ensure spec-flow-analyzer flow_ledger covers all 8 flow_classes with valid file:line hops and test paths)' : ''}.`;
     } else if (verifySummary && verifySummary.outcome !== 'passed') {
       const failedNames = (verifySummary.failedChecks || []).map(c => c.id).join(', ') || 'verify';
       const planArg = plan?.path || flags.plan || '<path>';
       const recovery = verifySummary.nextAction || `Fix failing checks (${failedNames}).`;
-      nextAction = `${recovery} After edits, re-run ae review prepare --plan ${planArg} --base HEAD --compact --json and ae review assemble --plan ${planArg} --packet latest --base HEAD --verify --complete --compact --file - --json.`;
+      nextAction = guided
+        ? `Resolve ${failedNames}. After edits run ae review, then resubmit with ae finish --file -.`
+        : `${recovery} After edits, re-run ae review prepare --plan ${planArg} --base HEAD --compact --json and ae review assemble --plan ${planArg} --packet latest --base HEAD --verify --complete --compact --file - --json.`;
     } else if (compoundSummary && !compoundSummary.pass) {
       nextAction = compoundSummary.blockedReason || 'Resolve the learning decision.';
     } else if (completedSummary && !completedSummary.ok) {
       nextAction = completedSummary.error;
     }
+    if (guided && verifySummary?.outcome === 'failed') verifySummary.nextAction = nextAction;
     const findings = result.findings || [];
     return {
       status: result.status,

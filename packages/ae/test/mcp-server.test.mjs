@@ -220,6 +220,8 @@ checks:
   fs.writeFileSync(path.join(f.workspace, 'README.md'), '# Hello\n');
   const args = { plan: created.path, base: 'HEAD' };
   const review = await call('ae_review_prepare', { ...args, compact: true });
+  assert.equal(review.guidance.kind, 'prose');
+  assert.equal(review.flowLedgerRequired, false);
   const decision = { ...review.assembleTemplate, learning_decision: { operation: 'lesson', decision: 'no-learning', rationale: 'One greeting' } };
   const blocked = await call('ae_finish', { ...args, decision }, true);
   assert.equal(blocked.status, 'blocked');

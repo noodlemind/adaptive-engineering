@@ -28,3 +28,23 @@ export function decisionChallenge(...evidence) {
     if (match) return { kind: match.kind, question: match.question };
   }
 }
+
+export function evidenceGuidance(intent, { challenge, changedFiles = [], callers = [], proseOnly = false } = {}) {
+  const text = String(intent || '').replace(/[_-]/g, ' ');
+  if (challenge?.kind === 'grounding' || /\b(?:research|source analysis|legal memo)\b|证据来源/i.test(text)) {
+    return { kind: 'sources', evidence: 'Map material claims to source passages and note conflicting evidence.' };
+  }
+  if (challenge?.kind === 'recovery' || /\b(?:payments?|charge[sd]?|refunds?|permissions?|authentication|authorization|migration|irreversible|data loss|delete records)\b|支付|退款|权限|不可逆/i.test(text)) {
+    return { kind: 'consequential', evidence: 'State the invariant. Check failure and recovery with independent evidence.' };
+  }
+  if (/\b(?:architecture|redesign|module boundaries|service boundaries|rearchitect)\b|架构/i.test(text)) {
+    return { kind: 'architecture', evidence: 'Compare alternatives and map dependency boundaries before settling on a plan.' };
+  }
+  if (proseOnly || (!changedFiles.length && /\b(?:typo|readme|documentation|proofread)\b|错别字/i.test(text))) {
+    return { kind: 'prose', evidence: 'Check the changed text, links and examples in context.' };
+  }
+  if (callers.length || /\b(?:shared library|public api|backward compatibility|breaking change)\b|公共接口|向后兼容/i.test(text)) {
+    return { kind: 'shared', evidence: 'Trace affected callers and check compatibility against existing behavior.' };
+  }
+  return { kind: 'focused', evidence: 'Reproduce the behavior and verify the smallest regression case.' };
+}

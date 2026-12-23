@@ -31,7 +31,7 @@ import { runGate, publishGateSession } from './gate.mjs';
 import { runIndexKnowledge } from './index-knowledge.mjs';
 import { configuredVSCodeSettingsPaths, configureVSCodeSettings, preserveVSCodeHomes } from './vscode-settings.mjs';
 import { parseQueryFromArgv } from './argv.mjs';
-import { decisionChallenge } from './decision-challenge.mjs';
+import { decisionChallenge, evidenceGuidance } from './decision-challenge.mjs';
 import { readEvents, summarizeEvents, writeEvent } from './events.mjs';
 import { usageFields } from './token-meter.mjs';
 import { installHarnessBin } from './install-harness-bin.mjs';
@@ -941,7 +941,8 @@ export async function beginOrientation(argv) {
   const context = compactOrientResult(result, { workspace, query });
   const { workflow, trust, checkReadiness, coverage, workspaceIntel: intel = {} } = context;
   const pending = workflow?.observedIntent?.state === 'pending';
-  let nextAction = 'Inspect relevant files and reproduce the issue. Submit the scoped plan with ae begin --file -.';
+  const challenge = decisionChallenge(query, intel.docxHint);
+  let nextAction = 'Inspect relevant files. Use the trust and check results above and send the scoped plan with ae begin --file -.';
   if (coverage?.renderBarrier) nextAction = 'Resolve the context barrier before planning. Inspect ae orient --read --context-version 2.';
   else if (pending) nextAction = 'Reconcile the pending intent with ae plan-update before editing.';
   else if (!checkReadiness?.ready) nextAction = checkReadiness?.message || 'Inspect ae checks list --json before planning.';
@@ -956,7 +957,7 @@ export async function beginOrientation(argv) {
     sources: (intel.candidateFiles || []).slice(0, 5).map(item => item.file),
     tests: (intel.testFiles || []).slice(0, 5),
     specs: intel.specFiles, documents: intel.documentFiles, docxHint: intel.docxHint, runtimes: intel.runtimes,
-    recalledLearnings: context.recalledLearnings, challenge: decisionChallenge(query, intel.docxHint), nextAction,
+    recalledLearnings: context.recalledLearnings, challenge, guidance: evidenceGuidance(query, { challenge }), nextAction,
   });
   return 0;
 }

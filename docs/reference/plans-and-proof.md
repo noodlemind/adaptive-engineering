@@ -11,6 +11,10 @@ What a plan records, how the implement gate and `ae verify` decide, and how hook
 3. Run `ae review` after the last edit. Inspect the affected files, collect the required reviews and resolve findings. The command uses the active checkout plan and compares against `HEAD`. Specify `--plan` or `--base` to select another plan or base.
 4. Send the filled review template, including its packet ID and a top-level `learning_decision`, to `ae finish --file -`. Use the same plan and base. AE assembles the review, runs the trusted checks, and records learning and completion only on success.
 
+The `guidance` field recommends how much evidence to collect. For a local fix, reproduce the problem. For a shared API, inspect its callers. For a consequential change, check recovery as well as the successful path. Required reviewers and named checks still apply.
+
+For a single entry point, `ae review` can return a short template. Add a traced row for each applicable class to `flow_ledger`. Put the remaining class names in that reviewer's `not_applicable` array. A positive case always needs a trace. Every class in `flowClasses` must be accounted for. With several entry points or independent provider results, use full rows for each entry. Keep the packet reference exactly as supplied. AE resolves a short reference only when unique and checks the full current packet before accepting the review.
+
 `begin` and `review` can suggest a counterexample when the task involves ranking, retries, source claims or calculations. Use it to test the assumption against the product contract. On a configured host, the existing read-only `decision-agent` can assess a disputed finding using the bound caller and contract. Only the native completion hook can establish the invocation. A finding verdict grants no edit authority.
 
 When `terminal` is true, report the receipt. Repeating an identical request against current evidence returns the same completion ID. A changed decision, stale packet or invalid proof blocks replay. After edits, prepare a new review.

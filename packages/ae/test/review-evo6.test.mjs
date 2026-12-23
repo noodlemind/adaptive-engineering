@@ -75,6 +75,7 @@ function fillTemplate(template, existingTest) {
   for (const r of out.results) {
     r.status = 'completed';
     if (Array.isArray(r.flow_ledger)) {
+      if (r.not_applicable) r.not_applicable = [...negativeClasses];
       r.flow_ledger = r.flow_ledger.map(row => ({
         ...row,
         entry: 'is_enabled',
@@ -94,6 +95,109 @@ function fillTemplate(template, existingTest) {
   }
   return out;
 }
+
+const negativeClasses = ['malformed-input', 'boundary', 'dependency-failure', 'concurrency', 'old-state', 'abuse', 'cross-boundary'];
+
+test('begin and review scale evidence to risk without changing the required checks', t => {
+  const f = fixture(t);
+  const begin = text => {
+    const res = f.ae(['begin', '--query', text, '--ae-home', f.home, '--copilot-home', f.copilotHome]);
+    assert.equal(res.status, 0, res.stderr);
+    const data = JSON.parse(res.stdout);
+    assert.deepEqual(data.checkReadiness.checks, ['repo-check']);
+    return data.guidance.kind;
+  };
+  assert.equal(begin('Correct a typo in README.md'), 'prose');
+  assert.equal(begin('Fix the local parser'), 'focused');
+  assert.equal(begin('Change a public API used by several clients'), 'shared');
+  assert.equal(begin('Redesign module boundaries'), 'architecture');
+  assert.equal(begin('Avoid duplicate payments on retry'), 'consequential');
+  assert.equal(begin('Extract material claims from source documents'), 'sources');
+  createStartedPlan(f);
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'def retry_payment():\n    return charge()\n');
+  const review = JSON.parse(f.ae(['review', '--ae-home', f.home, '--copilot-home', f.copilotHome]).stdout);
+  assert.equal(review.guidance.kind, 'consequential');
+  assert.equal(review.flowLedgerRequired, true);
+  assert.ok(review.required.includes('spec-flow-analyzer'));
+});
+
+test('guided review accounts for each negative class and binds a unique current packet', t => {
+  const f = fixture(t);
+  const plan = createStartedPlan(f);
+  const args = ['--plan', plan, '--ae-home', f.home, '--copilot-home', f.copilotHome];
+  const file = path.join(f.workspace, 'src/flags.py');
+  const review = () => JSON.parse(f.ae(['review', ...args]).stdout);
+  const finish = input => f.ae(['finish', ...args, '--file', '-'], input);
+  const first = 'def is_enabled(v):\n    return v in ("true", "1")\n';
+  fs.writeFileSync(file, first);
+  const packet = review();
+  assert.equal(packet.assembleTemplate.packet, packet.id.slice(0, 16));
+  const row = packet.assembleTemplate.results.find(r => r.flow_ledger);
+  assert.equal(row.flow_ledger.length, 1);
+  assert.deepEqual(row.not_applicable, []);
+  assert.deepEqual(packet.flowClasses, ['positive', ...negativeClasses]);
+  const input = { ...fillTemplate(packet.assembleTemplate, packet.relatedTests[0]),
+    learning_decision: { operation: 'skip', decision: 'no-learning', rationale: 'Covered by the specification' } };
+  const flow = input.results.find(r => r.flow_ledger);
+  flow.not_applicable = negativeClasses.slice(1);
+  const incomplete = finish(input);
+  assert.notEqual(incomplete.status, 0);
+  assert.match(JSON.parse(incomplete.stdout).nextAction, /ae finish --file -/);
+  assert.match(incomplete.stdout, /missing flow classes: malformed-input/);
+  for (const bad of ['all', ['extra'], ['positive'], ['boundary', 'boundary']]) {
+    flow.not_applicable = bad;
+    assert.notEqual(finish(input).status, 0);
+  }
+  flow.not_applicable = negativeClasses;
+  for (const id of ['latest', packet.id.slice(0, 8), 'f'.repeat(16)]) {
+    assert.notEqual(finish({ ...input, packet: id }).status, 0);
+  }
+  flow.flow_ledger.push({ ...flow.flow_ledger[0], flow_class: 'boundary' });
+  assert.notEqual(finish(input).status, 0);
+  flow.not_applicable = negativeClasses.filter(name => name !== 'boundary');
+  fs.writeFileSync(file, first + '# changed\n');
+  const second = review();
+  assert.notEqual(second.id, packet.id);
+  assert.notEqual(finish(input).status, 0);
+  fs.writeFileSync(file, first);
+  assert.equal(review().id, packet.id);
+  const done = finish(input);
+  assert.equal(done.status, 0, done.stderr || done.stdout);
+  assert.equal(JSON.parse(done.stdout).terminal, true);
+  const replay = finish({ ...input, packet: packet.id });
+  assert.equal(replay.status, 0, replay.stderr || replay.stdout);
+  assert.equal(JSON.parse(replay.stdout).completed.completion, JSON.parse(done.stdout).completed.completion);
+});
+
+test('guided review surfaces out-of-plan edits before asking for completed results', t => {
+  const f = fixture(t);
+  createStartedPlan(f);
+  fs.writeFileSync(path.join(f.workspace, 'src/unrelated.py'), 'raise RuntimeError()\n');
+  const res = f.ae(['review', '--ae-home', f.home, '--copilot-home', f.copilotHome]);
+  assert.equal(res.status, 0, res.stderr);
+  const packet = JSON.parse(res.stdout);
+  assert.deepEqual(packet.scopeViolations, ['src/unrelated.py']);
+  assert.match(packet.nextAction, /scope.*amendment.*ae review/);
+  assert.doesNotMatch(packet.nextAction, /ae finish/);
+});
+
+test('failed guided verification returns the relevant recovery without a second verify command', t => {
+  const f = fixture(t, { exitCode: 1 });
+  createStartedPlan(f);
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'def is_enabled(v):\n    return bool(v)\n');
+  const args = ['--ae-home', f.home, '--copilot-home', f.copilotHome];
+  const packet = JSON.parse(f.ae(['review', ...args]).stdout);
+  const input = { ...fillTemplate(packet.assembleTemplate, packet.relatedTests[0]),
+    learning_decision: { operation: 'skip', decision: 'no-learning', rationale: 'Trivial change' } };
+  const result = f.ae(['finish', ...args, '--file', '-'], input);
+  assert.notEqual(result.status, 0);
+  const r = JSON.parse(result.stdout);
+  assert.equal(r.verify.outcome, 'failed');
+  assert.match(r.nextAction, /ae review.*ae finish --file -/);
+  assert.doesNotMatch(r.nextAction, /ae verify|ae review assemble/);
+  assert.equal(r.verify.nextAction, r.nextAction);
+  assert.notEqual(r.terminal, true);
+});
 
 test('begin, review and finish manage the active plan without bypassing its gate or review packet', t => {
   const f = fixture(t);
