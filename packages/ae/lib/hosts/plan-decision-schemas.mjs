@@ -22,19 +22,23 @@ const CHANGES = record({
 });
 
 export function planCreationDecisionSchema() {
-  const common = {
-    version: { const: 1 }, slug: NAME, goal: LINE, acceptance: list(LINE), constraints: list(LINE, 0), scope: list(LINE),
-    check: LINE, intentSources: list(LINE, 0), status: { enum: ['open', 'planned', 'in-progress', 'needs-info'] },
-    notes: NOTES, phases: PHASES,
-    verificationRecipe: { ...LINE, description: 'Optional path to an existing verification SKILL.md. Omit when using a named check alone.' },
-    playbook: { enum: PLAYBOOKS, description: 'Omit unless following a specific bundled playbook.' },
+  const full = {
+    type: { enum: ['feat', 'fix', 'docs', 'refactor', 'chore'] }, title: LINE,
+    risk: { enum: ['green', 'amber', 'red'] }, outputs: list(LINE), skillsUsed: list(NAME),
   };
-  const required = ['version', 'format', 'goal', 'acceptance'];
-  return { type: 'object', oneOf: [
-    record({ ...common, format: { const: 'short' }, constraints: list(LINE) }, [...required, 'constraints']),
-    record({ ...common, format: { const: 'full' }, type: { enum: ['feat', 'fix', 'docs', 'refactor', 'chore'] }, title: LINE,
-      phases: { ...PHASES, description: 'For an executable full delivery, author the implementation and verification tasks that cover the acceptance criteria.' },
-      risk: { enum: ['green', 'amber', 'red'] }, outputs: list(LINE), skillsUsed: list(NAME) }, required),
+  const shared = record({
+    version: { const: 1 }, format: { enum: ['short', 'full'] }, slug: NAME, goal: LINE, acceptance: list(LINE),
+    constraints: list(LINE, 0), scope: list(LINE), check: LINE, intentSources: list(LINE, 0),
+    status: { enum: ['open', 'planned', 'in-progress', 'needs-info'] }, notes: NOTES,
+    phases: { ...PHASES, description: 'Omit for focused short plans. Each task requires explicit progress before completion.' },
+    verificationRecipe: { ...LINE, description: 'Existing verification SKILL.md only. Omit for a named check.' },
+    playbook: { enum: PLAYBOOKS, description: 'Only for a selected playbook.' },
+    ...full,
+  }, ['version', 'format', 'goal', 'acceptance']);
+  const fullOnly = Object.fromEntries(Object.keys(full).map(key => [key, false]));
+  return { ...shared, oneOf: [
+    { properties: { format: { const: 'short' }, constraints: { minItems: 1 }, ...fullOnly }, required: ['constraints'] },
+    { properties: { format: { const: 'full' } } },
   ] };
 }
 

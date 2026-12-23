@@ -131,16 +131,22 @@ test('plan tools advertise creation formats and action-specific decision shapes'
   const creation = tools.find(tool => tool.name === 'ae_plan_new').inputSchema.properties.decision;
   assert.deepEqual(creation.oneOf.map(shape => shape.properties.format.const), ['short', 'full']);
   const [short, full] = creation.oneOf;
-  assert.deepEqual(short.required, ['version', 'format', 'goal', 'acceptance', 'constraints']);
+  assert.equal(creation.additionalProperties, false);
+  assert.deepEqual(creation.required, ['version', 'format', 'goal', 'acceptance']);
+  assert.deepEqual(short.required, ['constraints']);
   assert.equal(short.properties.constraints.minItems, 1);
-  assert.deepEqual(full.required, ['version', 'format', 'goal', 'acceptance']);
-  for (const shape of creation.oneOf) {
-    assert.equal(shape.additionalProperties, false);
-    assert.match(shape.properties.verificationRecipe.description, /SKILL\.md/);
-    assert.ok(shape.properties.playbook.enum.includes('bug-fix'));
-    assert.equal(shape.properties.playbook.enum.includes('quick-fix'), false);
-    assert.equal(shape.properties.experiment, undefined);
+  assert.equal(full.required, undefined);
+  for (const name of ['type', 'title', 'risk', 'outputs', 'skillsUsed']) {
+    assert.equal(short.properties[name], false);
+    assert.ok(creation.properties[name]);
   }
+  assert.match(creation.properties.verificationRecipe.description, /SKILL\.md/);
+  assert.ok(creation.properties.playbook.enum.includes('bug-fix'));
+  assert.equal(creation.properties.playbook.enum.includes('quick-fix'), false);
+  assert.equal(creation.properties.experiment, undefined);
+  assert.match(creation.properties.phases.description, /progress/);
+  assert.match(tools.find(tool => tool.name === 'ae_orient').description, /query/);
+  assert.ok(JSON.stringify(creation).length < 3000, 'Do not duplicate shared fields in the two plan formats');
   const update = tools.find(tool => tool.name === 'ae_plan_update').inputSchema.properties.decision;
   assert.deepEqual(update.oneOf.map(shape => shape.properties.action.const), ['start', 'amend', 'progress', 'finding', 'gap', 'complete', 'convert']);
   const action = name => update.oneOf.find(shape => shape.properties.action.const === name);

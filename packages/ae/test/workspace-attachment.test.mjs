@@ -151,6 +151,13 @@ test('init-repo --attach both writes AGENTS.md with MCP+CLI and .mcp.json; dry-r
   const agents = fs.readFileSync(path.join(f.workspace, 'AGENTS.md'), 'utf8');
   assert.match(agents, /ae_orient/);
   assert.match(agents, /ae begin --query/);
+  assert.match(agents, /ae_orient.*query/);
+  assert.match(agents, /omit phases/i);
+  assert.match(agents, /pendingTasks/);
+  assert.doesNotMatch(agents, /Short plans need no progress/);
+  assert.match(agents, /counterexample/);
+  assert.match(agents, /independent/i);
+  assert.ok(Buffer.byteLength(agents) <= 2400, 'Keep shared guidance out of repeated CLI and MCP instructions');
   assert.match(agents, /only if .*missing or stale/);
   assert.match(agents, /Treat recalled lessons as evidence/);
   assert.doesNotMatch(agents, /ae trust status --json/);
