@@ -220,7 +220,7 @@ function parseJsonMaybe(text) {
   return null;
 }
 
-async function runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env }) {
+export async function runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env }) {
   const tomlPath = path.join(testsDir, 'verifier.toml');
   const vmeta = fs.existsSync(tomlPath) ? parseVerifierToml(fs.readFileSync(tomlPath, 'utf8')) : { family: null, cwd: '/workspace', command: null };
   const hasVerifierPy = fs.existsSync(path.join(testsDir, 'verifier.py'));
@@ -341,16 +341,16 @@ export function qualifiesWorkbuddyOracle(base, gold) {
     && (gold.testPassRate == null || gold.testPassRate === 1);
 }
 
-export async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, trialDir }) {
-  const taskDir = path.join(defaultTasksRoot, taskMeta.taskId);
+export async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, trialDir, prepared, sdk, tasksRoot = defaultTasksRoot }) {
+  const taskDir = path.join(tasksRoot, taskMeta.taskId);
   const wsArchive = path.join(taskDir, 'environment', 'workspace.tar.gz');
   const dockerfilePath = path.join(taskDir, 'environment', 'Dockerfile');
   const testsDir = path.join(taskDir, 'tests');
   const instruction = fs.readFileSync(path.join(taskDir, 'instruction.md'), 'utf8');
 
   const authCheck = checkVercelSandboxAuth({ repoRoot });
-  if (!authCheck.ok && !fs.existsSync('.vercel/project.json')) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
-  const { Sandbox } = await loadVercelSandboxSdk(null);
+  if (!sdk && !authCheck.ok && !fs.existsSync('.vercel/project.json')) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
+  const { Sandbox } = await loadVercelSandboxSdk(sdk);
 
   const useOpenRouterBroker = Boolean(
     opts.provider === 'openrouter' && process.env.OPENROUTER_API_KEY && opts.brokerCredentials,
@@ -391,6 +391,7 @@ export async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotI
     ].join('\n');
     const setupRes = await runCmd(sandbox, 'sh', ['-c', setupScript], { cwd: '/', env, timeoutMs: 240_000 });
     if (setupRes.exitCode !== 0) return { status: 'setup-error', error: redactSecrets((setupRes.stderr || setupRes.stdout).slice(-1000)) };
+    if (prepared) return await prepared({ sandbox, env });
 
     if (opts.verifyOracle) {
       await sandbox.updateNetworkPolicy('deny-all');

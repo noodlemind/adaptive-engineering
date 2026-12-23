@@ -152,7 +152,7 @@ function buildAgentCommand({ driver, provider, model, prompt }) {
   return { cmd: 'pi', args };
 }
 
-export async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, trialDir }) {
+export async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, trialDir, prepared }) {
   const repoEnv = getRepoEnv(instance.repo);
   const f2p = instance.FAIL_TO_PASS || [];
   const p2p = (instance.PASS_TO_PASS || []).slice(0, opts.maxPassToPass);
@@ -160,7 +160,7 @@ export async function runSingleInstance({ instance, armDef, opts, snapshotId, sd
   const testCmd = buildTestCommand(instance.repo, allTests, instance.test_patch);
 
   const authCheck = checkVercelSandboxAuth({ repoRoot });
-  if (!authCheck.ok && !fs.existsSync('.vercel/project.json')) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
+  if (!sdk && !authCheck.ok && !fs.existsSync('.vercel/project.json')) throw new Error(`Vercel Sandbox auth missing: ${authCheck.hint}`);
   const { Sandbox } = await loadVercelSandboxSdk(sdk);
 
   const useOpenRouterBroker = Boolean(
@@ -229,6 +229,8 @@ export async function runSingleInstance({ instance, armDef, opts, snapshotId, sd
         wallMs: Date.now() - startedAt,
       };
     }
+
+    if (prepared) return await prepared({ sandbox, env });
 
     // 2. Oracle verification mode: confirm base fails F2P and gold patch passes 100%.
     if (opts.verifyOracle) {
