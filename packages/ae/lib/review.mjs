@@ -403,7 +403,10 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
   if (guided) {
     if (verb === 'prepare' && (flags.verify || flags.complete || flags.packet || flags.files)) throw usage('Use ae finish --file - to submit review results');
     if (flags.plan === null) flags.plan = readSession(workspace, { home: flags.harnessHome })?.activePlan;
-    if (!flags.plan) throw usage('No active delivery plan. Specify --plan <path>.');
+    if (!flags.plan) {
+      const standalone = verb === 'prepare' ? ' For standalone review, run ae review prepare.' : '';
+      throw usage('No active delivery plan. Specify --plan <path>.' + standalone);
+    }
     flags.base ??= 'HEAD';
     flags.compact = true;
   }

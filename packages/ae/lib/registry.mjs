@@ -780,7 +780,7 @@ registerCommand({
   verbs: REVIEW_VERBS.map(verb => ({ verb, summary: verb === 'prepare' ? 'Capture current review scope' : 'Validate and record collected results' })),
   usage: '[prepare|assemble] [--plan <plan>] [--packet <id> --file <path>]',
   args: { positionals: [{ name: 'verb', required: false, description: 'Default to compact preparation for the active plan' }], flags: [
-    { name: '--plan', type: 'string', valueName: 'plan', description: 'Plan whose work is reviewed (omit for standalone)' },
+    { name: '--plan', type: 'string', valueName: 'plan', description: 'Override the active plan. For standalone review, run ae review prepare without --plan.' },
     { name: '--domain', type: 'string', valueName: 'code|document', description: 'Review criteria set (default: code)' },
     { name: '--reviewer', type: 'string', valueName: 'id', description: 'Additional specialist (repeatable)' },
     { name: '--max-bytes', type: 'string', valueName: 'bytes', description: 'Per-section packet byte budget, 1024 to 131072 (default: 16384)' },

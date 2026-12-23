@@ -219,6 +219,25 @@ test('failed guided verification returns the relevant recovery without a second 
   assert.notEqual(r.terminal, true);
 });
 
+test('review help distinguishes the active plan from explicit standalone preparation', t => {
+  const f = fixture(t);
+  const opts = ['--ae-home', f.home, '--copilot-home', f.copilotHome];
+  const help = f.ae(['help', 'review']);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /active plan/i);
+  assert.match(help.stdout, /ae review prepare.*standalone|standalone.*ae review prepare/i);
+
+  const guided = f.ae(['review', ...opts]);
+  assert.equal(guided.status, 2);
+  assert.match(guided.stderr + guided.stdout, /ae review prepare/);
+  const standalone = f.ae(['review', 'prepare', '--json', ...opts]);
+  assert.equal(standalone.status, 0, standalone.stderr);
+  assert.equal(JSON.parse(standalone.stdout).plan, null);
+  const finish = f.ae(['finish', '--file', '-', ...opts], {});
+  assert.equal(finish.status, 2);
+  assert.doesNotMatch(finish.stderr + finish.stdout, /ae review prepare/);
+});
+
 test('begin, review and finish manage the active plan without bypassing its gate or review packet', t => {
   const f = fixture(t);
   const call = (args, input) => f.ae([...args, '--ae-home', f.home, '--copilot-home', f.copilotHome], input);
