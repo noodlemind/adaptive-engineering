@@ -371,6 +371,16 @@ test('invalid CLI JSON is an error even when its process exits successfully', as
   assert.match(JSON.parse(response.result.content[0].text).error, /complete JSON/);
 });
 
+async function waitForChildPid(file) {
+  // The fixture creates the file before writing. An empty read would target process group 0.
+  for (let tries = 0; tries < 100; tries++) {
+    const pid = fs.existsSync(file) && Number(fs.readFileSync(file, 'utf8'));
+    if (Number.isSafeInteger(pid) && pid > 0) return pid;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.fail('The test CLI did not publish its PID');
+}
+
 test('cancellation stops a running CLI while ping remains responsive', async t => {
   const f = fixture(t), fakePackage = path.join(f.root, 'fake');
   fs.mkdirSync(path.join(fakePackage, 'bin'), { recursive: true });
@@ -380,9 +390,7 @@ test('cancellation stops a running CLI while ping remains responsive', async t =
   const c = client(t, { ...f, packageRoot: fakePackage });
   await c.init();
   const call = c.request('tools/call', { name: 'ae_status', arguments: {} });
-  for (let tries = 0; !fs.existsSync(pidFile) && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.ok(fs.existsSync(pidFile));
-  const pid = +fs.readFileSync(pidFile, 'utf8');
+  const pid = await waitForChildPid(pidFile);
   c.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: call.id, reason: 'test' } });
   assert.equal((await call.response).error.code, -32800);
   assert.deepEqual((await c.request('ping').response).result, {});
@@ -398,9 +406,7 @@ test('closing the MCP connection reaps a still-running CLI', async t => {
   const c = client(t, { ...f, packageRoot: fakePackage });
   await c.init();
   c.send({ jsonrpc: '2.0', id: 999, method: 'tools/call', params: { name: 'ae_status', arguments: {} } });
-  for (let tries = 0; !fs.existsSync(pidFile) && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.ok(fs.existsSync(pidFile));
-  const pid = +fs.readFileSync(pidFile, 'utf8');
+  const pid = await waitForChildPid(pidFile);
   c.child.stdin.end();
   const outcome = await c.exited;
   assert.equal(outcome.code, 0, outcome.stderr);
@@ -497,9 +503,7 @@ test('Windows EOF cleanup launches the verified system taskkill instead of the r
   const c = client(t, { ...f, packageRoot: fakePackage }, { observeSpawns: observations, cwd: f.workspace });
   await c.init();
   c.send({ jsonrpc: '2.0', id: 999, method: 'tools/call', params: { name: 'ae_status', arguments: {} } });
-  for (let tries = 0; !fs.existsSync(pidFile) && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.ok(fs.existsSync(pidFile));
-  const pid = +fs.readFileSync(pidFile, 'utf8');
+  const pid = await waitForChildPid(pidFile);
   c.child.stdin.end();
   const outcome = await c.exited;
   assert.equal(outcome.code, 0, outcome.stderr);
