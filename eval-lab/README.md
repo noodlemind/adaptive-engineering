@@ -1,5 +1,7 @@
 # AE Eval Lab (Harness-Agnostic Deliver Suite + Meta-Harness Loop)
 
+The [EVO10 report](reports/evo10.md) compares Pi with and without AE on coding and document tasks. It includes matched task outcomes, token use, solver time and the results of separate decision and memory tests.
+
 ## Matched prompts
 
 Give all arms the original task text. Harvey also specifies the shared document and deliverable paths. AE guidance comes from workspace attachment. Do not append lifecycle instructions or supply evaluator answers. SWE-bench and WorkBuddy classify compilation fallbacks as type checks.
