@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { benchmarkArms, connectSandboxPi } from '../arms.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,11 +22,6 @@ const repoRoot = path.resolve(__dirname, '../../..');
 const defaultCachePath = path.join(repoRoot, 'eval-lab', '.cache', 'datasets', 'swebench-verified.json');
 const defaultSplitsPath = path.join(__dirname, 'splits.json');
 const defaultVerifiedPath = path.join(__dirname, 'verified-instances.json');
-
-const ARMS = [
-  { id: 'bare', attach: null, description: 'Control: neutral harness without AE.' },
-  { id: 'ae-both', attach: 'both', description: 'AE attached via AGENTS.md + .mcp.json + external plugin.' },
-];
 
 function parseArgs(argv) {
   const opts = {
@@ -292,6 +288,12 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
     }
 
     // 4. Upload ephemeral Copilot auth copy if using github-copilot.
+    if (armDef.piDirect) {
+      const server = await connectSandboxPi(sandbox);
+      if (!server.connected) return { status: 'setup-error', error: 'Pi did not expose the AE delivery tools' };
+      fs.writeFileSync(path.join(trialDir, 'pi-mcp.json'), JSON.stringify(server, null, 2));
+    }
+
     if (opts.provider === 'github-copilot') {
       const srcAuth = path.join(os.homedir(), '.pi', 'agent', 'auth.json');
       if (fs.existsSync(srcAuth)) {
@@ -407,13 +409,7 @@ export async function runSweBenchSuite(opts) {
   if (opts.limit !== null) splitList = splitList.slice(0, opts.limit);
   if (!splitList.length) throw new Error(`No SWE-bench instances matched split=${opts.split}`);
 
-  const selectedArms = opts.verifyOracle
-    ? [{ id: 'oracle', attach: null }]
-    : opts.arms.split(',').map(id => {
-        const found = ARMS.find(a => a.id === id.trim());
-        if (!found) throw new Error(`Unknown arm: ${id}`);
-        return found;
-      });
+  const selectedArms = benchmarkArms(opts);
 
   const outRoot = path.resolve(opts.out);
   if (fs.existsSync(outRoot)) throw new Error(`Output directory already exists: ${outRoot}`);

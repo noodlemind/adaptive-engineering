@@ -81,12 +81,15 @@ export function parsePiJsonlEvents(rawText) {
             const args = block.arguments || block.input || {};
             const tc = { id: block.id || null, name, args };
             toolCalls.push(tc);
-            if (name.startsWith('ae_') || (name === 'bash' && isAeCommand(args.command))) {
+            const native = /^mcp__ae__(ae_\w+)$/.exec(name);
+            const aeName = native?.[1] ?? (name.startsWith('ae_') ? name : null);
+            if (aeName || (name === 'bash' && isAeCommand(args.command))) {
               aeCalls.push({
                 id: tc.id,
-                kind: name.startsWith('ae_') ? 'mcp' : 'cli',
-                command: name.startsWith('ae_') ? name : args.command,
-                args: name.startsWith('ae_') ? args : null,
+                kind: aeName ? 'mcp' : 'cli',
+                command: aeName || args.command,
+                ...(native ? { nativeTool: name } : {}),
+                args: aeName ? args : null,
                 exitCode: null,
                 isError: false,
                 outputSnippet: '',
@@ -114,7 +117,7 @@ export function parsePiJsonlEvents(rawText) {
     const res = call.id ? toolResultById.get(call.id) : null;
     if (res) {
       call.isError = res.isError;
-      Object.assign(call, deliveryReceipt(res.output));
+      Object.assign(call, deliveryReceipt(res.output, call.nativeTool));
       call.outputSnippet = res.outputText.slice(0, 600);
       if (res.isError) call.exitCode = 1;
       else call.exitCode = 0;

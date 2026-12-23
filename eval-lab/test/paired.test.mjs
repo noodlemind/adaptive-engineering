@@ -58,10 +58,10 @@ test('retain contradictory receipts for audit and count an unfinished final tool
   assert.equal(trace.afterTokens, 12);
 });
 
-function fixture(t) {
+function fixture(t, treatment = 'ae-both') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-paired-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const job = { task: 'feature', benchmark: 'bench', split: 'dev', model, repeat: 1, name: 'a', arms: ['bare', 'ae-both'] };
+  const job = { task: 'feature', benchmark: 'bench', split: 'dev', model, repeat: 1, name: 'a', arms: ['bare', treatment] };
   const plan = JSON.stringify({ provider, jobs: [job] });
   fs.writeFileSync(path.join(root, 'plan.json'), plan);
   const snapshotId = 'pinned';
@@ -120,6 +120,30 @@ test('refuse unmatched prompts, snapshot drift, and plan edits', t => {
   assert.throws(() => collectPairs(root), /snapshot/);
   fs.appendFileSync(path.join(root, 'plan.json'), '\n');
   assert.throws(() => collectPairs(root), /plan/);
+});
+
+test('native Pi exposure requires a host receipt and is distinct from tool invocation', t => {
+  const { root, write } = fixture(t, 'ae-pi-direct');
+  write('a', [['bare', 'ok'], ['ae-pi-direct', 'ok']]);
+  assert.throws(() => collectPairs(root), /exposure/);
+  const server = { connected: true, exposure: 'direct', tools: ['ae_finish'], setupMs: 20 };
+  fs.writeFileSync(path.join(root, 'a/trials/ae-pi-direct/pi-mcp.json'), JSON.stringify(server));
+  const stats = summarizePairs(collectPairs(root).first);
+  assert.equal(stats.ae.nativeAvailable, 1);
+  assert.equal(stats.ae.nativeUsed, 0);
+  assert.equal(stats.ae.nativeSetupMs, 20);
+});
+
+test('replacements cannot turn missing usage into zero-cost retries', t => {
+  const { root, write } = fixture(t);
+  write('a', [['bare', 'ok'], ['ae-both', 'setup-error']]);
+  fs.writeFileSync(path.join(root, 'a/trials/ae-both/transcript.jsonl'), '');
+  write('a-retry', [['ae-both', 'ok']]);
+  const stats = summarizePairs(collectPairs(root).recovered);
+  assert.equal(stats.ae.unknownUsage, 1);
+  assert.equal(stats.ae.perSolve, null);
+  assert.equal(stats.ae.recordedPerSolve, 20);
+  assert.equal(stats.ae.estimatePerSolve, null);
 });
 
 test('count independent tasks separately from repetitions', t => {

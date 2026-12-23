@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { benchmarkArms, connectSandboxPi } from '../arms.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,11 +21,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
 const defaultTasksRoot = path.join(repoRoot, 'eval-lab', '.cache', 'datasets', 'harvey-labs', 'tasks');
 const defaultSplitsPath = path.join(__dirname, 'splits.json');
-
-const ARMS = [
-  { id: 'bare', attach: null, description: 'Control: neutral harness without AE.' },
-  { id: 'ae-both', attach: 'both', description: 'AE attached via AGENTS.md + .mcp.json + external plugin.' },
-];
 
 function parseArgs(argv) {
   const opts = {
@@ -182,6 +178,12 @@ async function runSingleLabTask({ taskMeta, armDef, opts, snapshotId, trialDir }
       await runCmd(sandbox, 'sh', ['-c', 'git add -A && (git diff --cached --quiet || git commit -qm ae-attach)'], { env });
     }
 
+    if (armDef.piDirect) {
+      const server = await connectSandboxPi(sandbox);
+      if (!server.connected) return { status: 'setup-error', error: 'Pi did not expose the AE delivery tools' };
+      fs.writeFileSync(path.join(trialDir, 'pi-mcp.json'), JSON.stringify(server, null, 2));
+    }
+
     if (opts.provider === 'github-copilot') {
       const srcAuth = path.join(os.homedir(), '.pi', 'agent', 'auth.json');
       if (fs.existsSync(srcAuth)) {
@@ -279,11 +281,7 @@ export async function runHarveyLabSuite(opts) {
   if (opts.limit !== null) list = list.slice(0, opts.limit);
   if (!list.length) throw new Error(`No Harvey LAB tasks matched split=${opts.split}`);
 
-  const selectedArms = opts.arms.split(',').map(id => {
-    const found = ARMS.find(a => a.id === id.trim());
-    if (!found) throw new Error(`Unknown arm: ${id}`);
-    return found;
-  });
+  const selectedArms = benchmarkArms(opts);
 
   const outRoot = path.resolve(opts.out);
   if (fs.existsSync(outRoot)) throw new Error(`Output directory already exists: ${outRoot}`);

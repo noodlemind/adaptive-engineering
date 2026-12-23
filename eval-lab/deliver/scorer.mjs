@@ -81,6 +81,7 @@ export function evaluateGovernance({ arm, aeCalls = [], profile = 'deliver' }) {
     cmd: lifecycleCommand(c),
     deliveryStep: c.deliveryStep,
     mcpGate: c.command === 'ae_gate',
+    nativePlan: c.nativeTool === 'mcp__ae__ae_plan_new',
     args: c.args,
     isError: Boolean(c.isError || (Number.isInteger(c.exitCode) && c.exitCode !== 0)),
     exitCode: c.exitCode,
@@ -95,7 +96,8 @@ export function evaluateGovernance({ arm, aeCalls = [], profile = 'deliver' }) {
     if (!flags.oriented) continue;
     if (verb === 'plan-new' || (verb === 'begin' && call.deliveryStep !== 'orient')) {
       flags.planLocked = ok && (verb === 'plan-new' || call.deliveryStep === 'implement');
-      flags.gated = flags.planLocked && (verb === 'begin' || options.includes('--start') || call.args?.start === true);
+      flags.gated = flags.planLocked && (verb === 'begin' || options.includes('--start') || call.args?.start === true)
+        && (!call.nativePlan || call.deliveryStep === 'implement');
       flags.reviewed = flags.verified = flags.compounded = flags.completed = false;
     }
     if (!flags.planLocked) continue;

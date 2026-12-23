@@ -21,13 +21,27 @@ Lives outside `packages/ae/` so `@clype/ae` stays deterministic and zero-LLM-dep
 - **2D Transfer Gate**: Changes promoted on `pi` + primary model must also transfer to a second model family and a second harness (`opencode`).
 - **Meta-Harness Outer Loop**: Stores uncompressed `transcript.jsonl`, `ae-calls.json`, `git.diff`, and `score.json` per trial; always recomputes incumbent and challenger scores from raw metrics under current weights.
 
+## Pi with GitHub Copilot
+
+Use Pi's existing GitHub Copilot sign-in for both bare and AE runs. OpenCode is needed only for the separate cross-harness comparison. A sign-in failure before inference cannot measure task quality.
+
+A root `.mcp.json` configures the workspace. [Pi reads its own MCP configuration](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md). To measure structured calls, select `ae-pi-direct` in the WorkBuddy, SWE-bench, Harvey LAB or Terminal-Bench sandbox runner. This adds the same attachment as `ae-both`, then registers AE with direct exposure in that trial's disposable Pi profile. It leaves the host profile unchanged. The runner checks connectivity and saves the tool list in `pi-mcp.json`. Only observed tool results count toward the workflow score.
+
+```bash
+node eval-lab/benchmarks/workbuddy/run.mjs --split dev --arms bare,ae-pi-direct \
+  --driver pi --provider github-copilot --model "$MODEL" --snapshot-id "$SNAPSHOT" \
+  --repeats 2 --out eval-lab/runs/pi-direct
+```
+
+Keep the arm label when comparing studies. The ordinary `ae-both` arm still measures workspace attachment alone. A connected server provides no evidence of invocation or native editor qualification.
+
 ## Audit paired Pi trials
 
 `node eval-lab/analysis/paired.mjs <study-directory>` reads a frozen study and prints its comparison as JSON. Each job in `plan.json` identifies the benchmark, split, task, model, repeat and arm order. `pin.json` records the plan's SHA-256 and snapshot. Save the two-arm runner output under the job name. Use a separate directory ending in `-retry` for infrastructure replacements only.
 
 The audit checks the live Pi user messages, provider, model, snapshot and token counts. It keeps the first attempts separate from recovered pairs. The raw score measures product success. The gated score follows the benchmark's rules. The strict count requires every recorded lifecycle step through completion. The receipt audit checks internal consistency, while hidden tests assess the product independently.
 
-Cost per solve includes failed attempts and the recorded usage of replaced runs. Pi cost estimates can differ from provider billing. Median time measures the agent run. The descriptive 95% bootstrap interval samples whole tasks with all their repeats and models together. A null interval means the sample cannot estimate variability.
+Cost per solve includes failed attempts and the recorded usage of replaced runs. If a connection drops after a prompt is sent and no usage is recovered, `perSolve` is null. The recorded amount is a lower bound. Pi cost estimates can differ from provider billing. Median time measures the agent run. The descriptive 95% bootstrap interval samples whole tasks with all their repeats and models together. A null interval means the sample cannot estimate variability.
 
 ## Cross-task memory
 

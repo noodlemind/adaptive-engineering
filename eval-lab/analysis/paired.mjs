@@ -60,6 +60,7 @@ export function tracePi(raw, { provider, model }) {
   return {
     tokens: tokens.total, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite, input: tokens.input, output: tokens.output,
     turns, userPrompts, estimate, billed, calls: aeCalls.length, receipts, badReceipts, afterCalls,
+    nativeCalls: aeCalls.filter(c => c.nativeTool).length,
     afterTokens: sum(work, m => m.after ? m.tokens : 0), stop: last?.stop, providerErrors: providerErrors.length,
   };
 }
@@ -80,7 +81,14 @@ function trial(root, row, job, provider, prompts) {
   const entry = { status: row.status, promptSha256, transcriptSha256: raw ? hash(raw) : null, ms: row.wallMs ?? null, ...trace };
   if (!row.score) {
     assert.ok(['setup-error', 'provider-error', 'judge-error'].includes(row.status), 'unscored product attempt');
+    entry.unknownUsage = !trace.tokens && Boolean(promptSha256);
     return entry;
+  }
+  if (row.arm === 'ae-pi-direct') {
+    const file = path.join(dir, 'pi-mcp.json');
+    const server = fs.existsSync(file) && read(file);
+    assert.ok(server.connected && server.exposure === 'direct' && server.tools.includes('ae_finish'), 'missing Pi exposure receipt');
+    entry.nativeSetupMs = server.setupMs;
   }
   assert.ok(['ok', 'timeout'].includes(row.status) && promptSha256 && trace.tokens > 0, 'missing live trial');
   assert.deepEqual(trace.userPrompts, [promptSha256], 'unexpected live prompt or intervention');
@@ -125,6 +133,7 @@ export function collectPairs(root) {
         const outcome = trial(dir, row, job, provider, prompts);
         const prior = attempts[row.arm];
         if (prior) {
+          outcome.unknownUsage = prior.unknownUsage || outcome.unknownUsage;
           outcome.retryTokens = prior.tokens;
           outcome.retryEstimate = prior.estimate;
           outcome.retryMs = prior.ms;
@@ -133,7 +142,8 @@ export function collectPairs(root) {
         if (outcome.raw === undefined) invalid.push({ folder, arm: row.arm, ...outcome });
       }
     };
-    assert.deepEqual([...arms].sort(), ['ae-both', 'bare'], 'expected matched arms');
+    const treatment = arms.find(arm => arm !== 'bare');
+    assert.ok(arms.length === 2 && arms.includes('bare') && ['ae-both', 'ae-pi-direct'].includes(treatment), 'expected matched arms');
     load(name, arms);
     const missing = arms.filter(arm => attempts[arm].raw === undefined);
     const retry = name + '-retry';
@@ -142,7 +152,8 @@ export function collectPairs(root) {
       load(retry, missing);
     }
     pair.bare = attempts.bare;
-    pair.ae = attempts['ae-both'];
+    pair.treatment = treatment;
+    pair.ae = attempts[treatment];
     if (!missing.length) first.push(pair);
     if (arms.every(arm => attempts[arm].raw !== undefined)) recovered.push(pair);
     else unmatched.push(pair);
@@ -177,7 +188,8 @@ function armStats(rows) {
   const tokens = total('tokens') + total('retryTokens');
   const times = rows.map(r => r.ms).sort((a, b) => a - b);
   const middle = Math.floor(times.length / 2);
-  const priced = rows.every(r => r.estimate !== null && (!r.retryTokens || r.retryEstimate !== null));
+  const unknownUsage = total('unknownUsage');
+  const priced = !unknownUsage && rows.every(r => r.estimate !== null && (!r.retryTokens || r.retryEstimate !== null));
   const estimate = priced ? total('estimate') + total('retryEstimate') : null;
   const gaps = {};
   for (const r of rows) {
@@ -191,7 +203,10 @@ function armStats(rows) {
     meanTokens: ratio(total('tokens'), rows.length), meanWithoutCacheReads: ratio(total('tokens') - total('cacheRead'), rows.length),
     meanTurns: ratio(total('turns'), rows.length), meanFriction: ratio(total('friction'), rows.length),
     medianMs: (times[middle] + times[Math.floor((times.length - 1) / 2)]) / 2,
-    tokens, retryTokens: total('retryTokens'), perSolve: ratio(tokens, raw),
+    tokens, retryTokens: total('retryTokens'), unknownUsage, recordedPerSolve: ratio(tokens, raw),
+    perSolve: unknownUsage ? null : ratio(tokens, raw),
+    nativeAvailable: rows.filter(r => Number.isFinite(r.nativeSetupMs)).length, nativeSetupMs: total('nativeSetupMs'),
+    nativeUsed: rows.filter(r => r.nativeCalls > 0).length, nativeCalls: total('nativeCalls'),
     estimate, estimatePerSolve: estimate === null ? null : ratio(estimate, raw),
     interrupted: rows.filter(r => r.stop !== 'stop').length,
     providerErrors: total('providerErrors'), zeroCalls: rows.filter(r => !r.calls).length,

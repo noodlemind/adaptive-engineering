@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { benchmarkArms, connectSandboxPi } from '../arms.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,11 +23,6 @@ const repoRoot = path.resolve(__dirname, '../../..');
 const defaultDatasetDir = path.join(repoRoot, 'eval-lab', '.cache', 'datasets', 'terminal-bench-2');
 const defaultSplitsPath = path.join(__dirname, 'splits.json');
 const defaultVerifiedPath = path.join(__dirname, 'verified-instances.json');
-
-const ARMS = [
-  { id: 'bare', attach: null, description: 'Control: neutral harness without AE.' },
-  { id: 'ae-both', attach: 'both', description: 'AE attached via AGENTS.md + .mcp.json + external plugin.' },
-];
 
 function parseArgs(argv) {
   const opts = {
@@ -289,6 +285,13 @@ async function runSingleTask({ taskMeta, armDef, opts, snapshotId, sdk, trialDir
     }
 
     // Ephemeral Copilot auth copy if needed.
+    if (armDef.piDirect) {
+      if (!aeAttached) return { status: 'setup-error', error: 'AE workspace attachment required for direct Pi' };
+      const server = await connectSandboxPi(sandbox, finalWorkdir);
+      if (!server.connected) return { status: 'setup-error', error: 'Pi did not expose the AE delivery tools' };
+      fs.writeFileSync(path.join(trialDir, 'pi-mcp.json'), JSON.stringify(server, null, 2));
+    }
+
     if (opts.provider === 'github-copilot') {
       const srcAuth = path.join(os.homedir(), '.pi', 'agent', 'auth.json');
       if (fs.existsSync(srcAuth)) {
@@ -375,13 +378,7 @@ export async function runTbenchSuite(opts) {
   if (opts.limit !== null) list = list.slice(0, opts.limit);
   if (!list.length) throw new Error(`No Terminal-Bench tasks matched split=${opts.split}`);
 
-  const selectedArms = opts.verifyOracle
-    ? [{ id: 'oracle', attach: null }]
-    : opts.arms.split(',').map(id => {
-        const found = ARMS.find(a => a.id === id.trim());
-        if (!found) throw new Error(`Unknown arm: ${id}`);
-        return found;
-      });
+  const selectedArms = benchmarkArms(opts);
 
   const outRoot = path.resolve(opts.out);
   if (fs.existsSync(outRoot)) throw new Error(`Output directory already exists: ${outRoot}`);
