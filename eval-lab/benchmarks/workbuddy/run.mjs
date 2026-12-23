@@ -129,6 +129,15 @@ export function parseDockerfileSetupCommands(dockerfileText) {
   return commands;
 }
 
+export function workbuddyPythonRuntime(inheritedPath) {
+  const searchPath = inheritedPath?.trim();
+  if (!searchPath || /[\r\n\0]/.test(searchPath)) throw new Error('Sandbox PATH unavailable');
+  return {
+    env: { VIRTUAL_ENV: '/opt/venv', PATH: `/opt/venv/bin:${searchPath}`, PYTHONDONTWRITEBYTECODE: '1' },
+    command: ['/opt/venv/bin/python', '-m', 'pytest', '-q', '--maxfail=5'],
+  };
+}
+
 export function scoreWorkbuddyResult({
   exitCode = 0,
   testPassRate = null,
@@ -415,13 +424,16 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
       };
     }
 
+    const pathResult = await runCmd(sandbox, 'printenv', ['PATH']);
+    const python = workbuddyPythonRuntime(pathResult.stdout);
+    const solverEnv = { ...env, ...python.env };
     if (armDef.attach) {
       const initRes = await runCmd(sandbox, 'ae', ['init-repo', '--workspace', '/workspace', '--ae-home', '/ae-state', '--attach', armDef.attach, '--json'], { env });
       if (initRes.exitCode !== 0) {
         return { status: 'setup-error', error: `ae init-repo failed: ${redactSecrets((initRes.stderr || initRes.stdout).slice(-600))}` };
       }
       const initData = JSON.parse(initRes.stdout);
-      const checkCmd = ['/opt/venv/bin/pytest', '-q', '--maxfail=5'];
+      const checkCmd = python.command;
       const fallbackCmd = ['/opt/venv/bin/python', '-m', 'compileall', '-q', '.'];
       const checksYaml = `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(checkCmd)}\n    related_tests: py\n    max_related_tests: 2\n    fallback_command: ${JSON.stringify(fallbackCmd)}\n    fallback_proof: type-check\n    timeout_seconds: 90\n    proof: behavior\n`;
       await sandbox.writeFiles([{ path: path.posix.join(initData.authority.directory, 'checks.yaml'), content: Buffer.from(checksYaml, 'utf8') }]);
@@ -447,7 +459,7 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
       ? ['run', '--format', 'json', ...(opts.model ? ['--model', `${opts.provider}/${opts.model}`] : []), prompt]
       : ['-p', '--mode', 'json', '--session-dir', '/eval-out/pi-session', ...(opts.provider ? ['--provider', opts.provider] : []), ...(opts.model ? ['--model', opts.model] : []), prompt];
     const start = Date.now();
-    const agentRes = await runCmd(sandbox, opts.driver === 'opencode' ? 'opencode' : 'pi', args, { env, timeoutMs: opts.maxSeconds * 1000 });
+    const agentRes = await runCmd(sandbox, opts.driver === 'opencode' ? 'opencode' : 'pi', args, { env: solverEnv, timeoutMs: opts.maxSeconds * 1000 });
     const wallMs = Date.now() - start;
     const parsedDriver = parseBenchmarkTranscript(opts.driver, agentRes.stdout);
     fs.writeFileSync(path.join(trialDir, 'transcript.jsonl'), redactSecrets(agentRes.stdout || ''), 'utf8');

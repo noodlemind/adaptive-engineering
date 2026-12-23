@@ -6,6 +6,7 @@ import {
   parseVerifierToml,
   rewriteVerifierCommand,
   scoreWorkbuddyResult,
+  workbuddyPythonRuntime,
 } from '../benchmarks/workbuddy/run.mjs';
 
 test('governance needs an implement gate and assembled review even if verify succeeds', () => {
@@ -31,6 +32,15 @@ test('a passing verifier cannot turn failed AE calls into governance credit', ()
   assert.equal(result.gatedAllPass, false);
   assert.equal(result.governance.friction.nonZeroExits, 3);
 });
+test('the solver uses its virtual environment for project imports and installed console scripts', () => {
+  const runtime = workbuddyPythonRuntime('/runtime/bin:/usr/bin:/bin\n');
+  assert.deepEqual(runtime.command, ['/opt/venv/bin/python', '-m', 'pytest', '-q', '--maxfail=5']);
+  assert.equal(runtime.env.VIRTUAL_ENV, '/opt/venv');
+  assert.equal(runtime.env.PATH, '/opt/venv/bin:/runtime/bin:/usr/bin:/bin');
+  assert.equal(runtime.env.PYTHONDONTWRITEBYTECODE, '1');
+  assert.throws(() => workbuddyPythonRuntime(''), /PATH/);
+});
+
 test('parseVerifierToml extracts family, cwd, and multiline command', () => {
   const toml = [
     'schema_version = "workbuddy.code_lite.verifier.v1"',
