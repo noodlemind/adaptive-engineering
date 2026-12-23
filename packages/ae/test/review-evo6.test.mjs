@@ -149,6 +149,25 @@ test('begin returns a failed gate without granting implementation on an untruste
   assert.equal(JSON.parse(res.stdout).gate.pass, false);
 });
 
+test('begin and review surface a discriminating example only when relevant to the decision', t => {
+  const f = fixture(t);
+  const command = args => JSON.parse(f.ae([...args, '--ae-home', f.home, '--copilot-home', f.copilotHome]).stdout);
+  const orient = query => command(['begin', '--query', query]);
+  assert.equal(orient('Fix a spelling error in README').challenge, undefined);
+  const selection = orient('Choose the closest matching option when two candidates compete').challenge;
+  assert.equal(selection.kind, 'selection');
+  assert.match(selection.question, /opposite|different/);
+  assert.match(selection.question, /tie/i);
+  assert.equal(orient('Retry a failed write after a timeout').challenge.kind, 'recovery');
+  assert.equal(orient('Summarize material claims from the attached documents').challenge.kind, 'grounding');
+  assert.equal(orient('Compute conversion rates and totals by audience').challenge.kind, 'calculation');
+  createStartedPlan(f);
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'def preferred(items):\n    return max(items, key=lambda item: item.priority)\n');
+  const review = command(['review']);
+  assert.equal(review.challenge.kind, 'selection');
+  assert.equal(review.decisionAgent, undefined);
+});
+
 test('review prepare --compact surfaces relatedTests and evo6 diff-triggered probeHints', t => {
   const f = fixture(t);
   const plan = createStartedPlan(f);

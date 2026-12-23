@@ -64,7 +64,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
     lines.push(
       '### Deliver with the CLI when AE tools are unavailable',
       'Run each `ae` command standalone. Preserve the exit status. Never pipe, truncate or chain its output.',
-      '1. Run `ae begin --query "<task>"`. Check the suggested sources, specs, documents and tests. Reproduce the issue. For docxHint inspect XML changes and comments.',
+      '1. Run `ae begin --query "<task>"`. Check sources, specs, documents and tests. Reproduce the issue. If a challenge applies, use an example that would disprove your assumption. For docxHint inspect XML changes and comments.',
       '2. Before editing, send a plan with exact source and test paths and a named check from checkReadiness.checks. Require gate.pass true.',
       '```sh',
       "ae begin --file - <<'EOF'",

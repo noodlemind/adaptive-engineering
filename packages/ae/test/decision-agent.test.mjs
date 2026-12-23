@@ -29,9 +29,47 @@ function authorize(f, verdict = 'allow') {
   return { prepared, receipt: recordDecision({ ...f, input: { schema: 1, requestId: prepared.requestId } }) };
 }
 
+test('native judgment challenges a contested rule without creating authority or a second decision', t => {
+  const f = fixture(t, { types: ['finding'] });
+  const { action, ...input } = f.input;
+  f.input = { ...input, type: 'finding', intent: 'Check which candidate takes precedence.',
+    finding: { packet: 'a'.repeat(64), id: 'b'.repeat(64), file: 'script.mjs', line: 1, severity: 'P2', title: 'Ties depend on traversal order' } };
+  const first = prepareDecision(f);
+  assert.equal(first.packet.challenge.kind, 'selection');
+  assert.match(first.packet.challenge.question, /tie/i);
+  assert.equal(prepareDecision(f).requestId, first.requestId);
+  assert.throws(() => recordDecision({ ...f, input: { schema: 1, requestId: first.requestId } }), /observ/i);
+  const { receipt } = authorize(f, 'revise');
+  assert.equal(receipt.verdict, 'revise');
+  assert.equal(receipt.authorized, false);
+  assert.equal(inspectDecisionAction({ ...f, sessionId: 'session-1', action }).authorized, false);
+  assert.throws(() => prepareDecision({ ...f, input: { ...f.input, challenge: { kind: 'other' } } }), /unsupported|unknown/);
+});
+
+test('decision-agent can read bound evidence and cannot execute the proposed action', () => {
+  const agent = fs.readFileSync(new URL('../corpus/agents/decision-agent.agent.md', import.meta.url), 'utf8');
+  assert.match(agent, /tools: \["read"\]/);
+  assert.match(agent, /Read only\. Never edit, run commands, delegate or widen scope/);
+  assert.doesNotMatch(agent, /Do not edit, execute tools/);
+  assert.match(agent, /For a finding, read each bound source/);
+});
+
+test('decision challenges distinguish finding reachability from action scope', t => {
+  const f = fixture(t, { types: ['action', 'finding'] });
+  const { action, ...input } = f.input;
+  const finding = { packet: 'a'.repeat(64), id: 'c'.repeat(64), file: 'script.mjs', line: 1, severity: 'P2', title: 'Invalid input reaches the writer' };
+  const check = prepareDecision({ ...f, input: { ...input, type: 'finding', finding } });
+  assert.equal(check.packet.challenge.kind, 'reachability');
+  const changed = prepareDecision({ ...f, input: { ...input, action, intent: 'Check the approved scope of this action.' } });
+  assert.equal(changed.packet.challenge.kind, 'scope');
+  assert.equal(changed.packet.action.tool, 'Bash');
+  assert.equal(inspectDecisionAction({ ...f, sessionId: 'session-1', action }).authorized, false);
+});
+
 test('a native decision packet binds an exact action and permits only its recorded separate verdict', t => {
   const f = fixture(t), { prepared, receipt } = authorize(f);
   assert.equal(prepared.packet.type, 'action');
+  assert.equal(prepared.packet.challenge, undefined);
   assert.equal(prepared.packet.modelExecution, 'host-native');
   assert.equal(receipt.verdict, 'allow');
   assert.equal(receipt.authorized, true);

@@ -16,7 +16,8 @@ import { redactedJson } from './redact.mjs';
 import { reviewPreparation, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources, reviewHash, stableJson, compareText, DOCUMENT_REVIEW_DEFINITIONS, FLOW_REVIEWER } from './review-preparation.mjs';
 import { synthesizeReview, renderReview, FLOW_CLASSES, TEST_FILE } from './review-synthesis.mjs';
 import { relatedImpactFiles, discoverRelatedTestFiles, buildRecommendedTestCmd } from './related-tests.mjs';
-import { discoverCapabilities } from './capability-catalog.mjs';
+import { discoverCapabilities, discoveryPolicy } from './capability-catalog.mjs';
+import { decisionChallenge } from './decision-challenge.mjs';
 import * as nativeSpecialists from './native-specialist-observation.mjs';
 
 export const REVIEW_VERBS = Object.freeze(['prepare', 'assemble']);
@@ -346,7 +347,7 @@ function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd
   if (hints.length < 4 && /\b(async|await|Promise|lock|mutex|thread|retry|timeout)\b/.test(diff)) {
     hints.push('Check rejection/cancellation, retry idempotency, and ordering.');
   }
-  return { impactFiles, probeHints: hints.slice(0, 4) };
+  return { impactFiles, probeHints: hints.slice(0, 4), addedLines };
 }
 
 export async function reviewResultOf(argv, { delivery = false } = {}) {
@@ -381,7 +382,10 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
       const recommendedTestCmd = buildRecommendedTestCmd(workspace, relatedTests);
       const discoveredTests = discoverExistingTestFiles(workspace);
       const existingTestFiles = [...new Set([...relatedTests, ...discoveredTests])].slice(0, 10);
-      const { impactFiles, probeHints } = compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd);
+      const { impactFiles, probeHints, addedLines } = compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd);
+      const challenge = decisionChallenge(plan?.sections.acceptanceText, plan?.title, changedFiles.join('\n'), addedLines);
+      const canConsult = challenge && packet.adaptive && readSession(workspace, { home: flags.harnessHome })?.sessionId
+        && discoveryPolicy({ workspace, home: flags.harnessHome, copilotHome }).policy?.grants?.decision;
       const testPrefix = existingTestFiles.length === 0
         ? 'NO test files exist in this workspace (existingTestFiles: []): use verdict:"gap", test:null. '
         : `Existing test files: ${existingTestFiles.join(', ')}. `;
@@ -392,6 +396,8 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         required: packet.required,
         changedFiles,
         impactFiles,
+        challenge,
+        ...(canConsult ? { decisionAgent: 'For a disputed finding, prepare its exact packet using native-decisions.md. Invoke decision-agent through the host and record the observed verdict.' } : {}),
         relatedTests,
         ...(recommendedTestCmd ? { recommendedTestCmd } : {}),
         probeHints,

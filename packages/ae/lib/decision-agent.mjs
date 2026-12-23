@@ -9,6 +9,7 @@ import * as review from './review.mjs';
 import { normalizeCapabilityTools } from './capability-catalog.mjs';
 import { loadPlan } from './plan-parse.mjs';
 import { planContractText } from './work-contract.mjs';
+import { decisionChallenge } from './decision-challenge.mjs';
 import { normalizeToolPayload, toolMutationSucceeded, harnessControlCommand, TERMINAL_TOOLS } from '../corpus/hooks/lib/tool-payload.mjs';
 import { decisionInputStaging } from '../corpus/hooks/lib/decision-staging.mjs';
 import { hydrateArchivedDecision, decisionTask, compactDecisions, latestArchivedReadiness, pendingArchivedReadiness, readinessIndexHealth, archiveFaults, READINESS_SWEEP_INTERVAL_MS, MAX_SWEEP_RECORDS } from './decision-archive.mjs';
@@ -310,6 +311,14 @@ export function prepareDecision(options) {
     action, context: bounded(input.context || {}, 'decision context'), capability: input.capability ? capabilityValue(input.capability) : null,
     planPath: input.planPath === undefined ? null : text(input.planPath, 'planPath', 4096), ...(finding ? { finding } : {}), modelExecution: 'host-native', authority: 'Recommendation within standing user consent; no new permissions granted',
     sourceCoverage: 'Explicit selected files only; external effects and undeclared script dependencies are not inferred', budgets: policy.budgets };
+  if (packet.type === 'finding' || packet.type === 'readiness') {
+    const challenge = decisionChallenge(finding?.title, packet.context.criterion, intent);
+    if (challenge) packet.challenge = challenge;
+    else if (finding) packet.challenge = { kind: 'reachability', question: 'Can a supported input reach this line through a real caller? Check guards and trace the observable effect.' };
+  }
+  if (packet.type === 'action' && /\b(?:scope|approved|authorized|amendment|out of bounds)\b/i.test(intent)) {
+    packet.challenge = { kind: 'scope', question: 'Which approval covers each target and effect? A defect can be real while its repair still needs an amendment.' };
+  }
   if (packet.type === 'memory') {
     packet.memory = memoryValue(input.memory);
     if (typeof packet.context.memoryContent !== 'string' || `sha256-${hash(packet.context.memoryContent)}` !== packet.memory.contentDigest) throw fail('memory content must contain the exact serialized publication in context.memoryContent');

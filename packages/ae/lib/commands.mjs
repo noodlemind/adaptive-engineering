@@ -31,6 +31,7 @@ import { runGate, publishGateSession } from './gate.mjs';
 import { runIndexKnowledge } from './index-knowledge.mjs';
 import { configuredVSCodeSettingsPaths, configureVSCodeSettings, preserveVSCodeHomes } from './vscode-settings.mjs';
 import { parseQueryFromArgv } from './argv.mjs';
+import { decisionChallenge } from './decision-challenge.mjs';
 import { readEvents, summarizeEvents, writeEvent } from './events.mjs';
 import { usageFields } from './token-meter.mjs';
 import { installHarnessBin } from './install-harness-bin.mjs';
@@ -955,7 +956,7 @@ export async function beginOrientation(argv) {
     sources: (intel.candidateFiles || []).slice(0, 5).map(item => item.file),
     tests: (intel.testFiles || []).slice(0, 5),
     specs: intel.specFiles, documents: intel.documentFiles, docxHint: intel.docxHint, runtimes: intel.runtimes,
-    recalledLearnings: context.recalledLearnings, nextAction,
+    recalledLearnings: context.recalledLearnings, challenge: decisionChallenge(query, intel.docxHint), nextAction,
   });
   return 0;
 }
