@@ -138,6 +138,16 @@ test('guided review accounts for each negative class and binds a unique current 
   assert.equal(row.flow_ledger.length, 1);
   assert.deepEqual(row.not_applicable, []);
   assert.deepEqual(packet.flowClasses, ['positive', ...negativeClasses]);
+  assert.match(packet.flowLedgerRules, /no ranges/);
+  assert.match(packet.flowLedgerRules, /same entry/);
+  assert.match(packet.flowLedgerRules, /all 8/);
+  assert.match(packet.flowLedgerRules, /tests\/test_flags\.py/);
+  assert.match(packet.nextAction, /ae finish --file -/);
+  const lesson = packet.assembleTemplate.learning_decision;
+  assert.match(lesson.operation, /^[a-z0-9-]+$/);
+  assert.match(lesson.decision, /publish/);
+  assert.match(lesson.decision, /no-learning/);
+  assert.equal(lesson.rationale, '');
   const input = { ...fillTemplate(packet.assembleTemplate, packet.relatedTests[0]),
     learning_decision: { operation: 'skip', decision: 'no-learning', rationale: 'Covered by the specification' } };
   const flow = input.results.find(r => r.flow_ledger);

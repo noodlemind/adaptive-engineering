@@ -21,7 +21,7 @@ For a private lesson, the optional fields `trigger`, `claim`, `applies` and `doe
 
 When `terminal` is true, report the receipt. Repeating an identical request against current evidence returns the same completion ID. A changed decision, stale packet or invalid proof blocks replay. After edits, prepare a new review.
 
-MCP clients can use `ae_orient` with `deliver: true`, `ae_plan_new` with `start: true`, `ae_review_prepare` with `compact: true`, and `ae_finish`. Pass the plan, base, and completed decision to `ae_finish`. It runs the same approved checks as `ae_verify`.
+For MCP delivery, call `ae_orient` with `deliver: true` and `compact: true` for the same evidence guidance and decision challenge as `ae begin`. Use `ae_plan_new` with `start: true` and require `gate.pass` before edits. A short plan needs at least one acceptance criterion and one constraint. Put named checks in `check`. Omit `verificationRecipe` unless an existing verification skill applies. After edits, call `ae_review_prepare` with `compact: true`. Fill in the review and learning decision and pass the plan, base and completed decision to `ae_finish`. It runs the same approved checks as `ae_verify`.
 
 ## The plan lifecycle at a glance
 

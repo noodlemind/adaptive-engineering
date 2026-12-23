@@ -891,7 +891,7 @@ function compactLearning(learning) {
   };
 }
 
-function compactOrientResult(result, { workspace, query } = {}) {
+function compactOrientResult(result, { workspace, query, deliver = false } = {}) {
   if (!result || typeof result !== 'object') return result;
   const slice = result.slice || null;
   const trustSrc = slice?.trust || result.trust || null;
@@ -909,8 +909,10 @@ function compactOrientResult(result, { workspace, query } = {}) {
       // Advisory intelligence must never break orient.
     }
   }
+  const challenge = deliver && decisionChallenge(query, workspaceIntel?.docxHint);
   return {
     schema: result.schema || null,
+    ...(deliver ? { challenge, guidance: evidenceGuidance(query, { challenge }) } : {}),
     contextId: result.contextId || null,
     task: result.task || (result.activePlan ? { plan: result.activePlan.path, contractDigest: null } : null),
     workflow: workflowSrc ? {
@@ -954,10 +956,9 @@ function compactOrientResult(result, { workspace, query } = {}) {
 
 export async function beginOrientation(argv) {
   const { flags, workspace, query, result } = await computeOrientResult(['--read', '--context-version', '2', '--deliver', '--json', ...argv]);
-  const context = compactOrientResult(result, { workspace, query });
+  const context = compactOrientResult(result, { workspace, query, deliver: true });
   const { workflow, trust, checkReadiness, coverage, workspaceIntel: intel = {} } = context;
   const pending = workflow?.observedIntent?.state === 'pending';
-  const challenge = decisionChallenge(query, intel.docxHint);
   let nextAction = 'Inspect relevant files. Use the trust and check results above and send the scoped plan with ae begin --file -.';
   if (coverage?.renderBarrier) nextAction = 'Resolve the context barrier before planning. Inspect ae orient --read --context-version 2.';
   else if (pending) nextAction = 'Reconcile the pending intent with ae plan-update before editing.';
@@ -973,7 +974,7 @@ export async function beginOrientation(argv) {
     sources: (intel.candidateFiles || []).slice(0, 5).map(item => item.file),
     tests: (intel.testFiles || []).slice(0, 5),
     specs: intel.specFiles, documents: intel.documentFiles, docxHint: intel.docxHint, runtimes: intel.runtimes,
-    recalledLearnings: context.recalledLearnings, challenge, guidance: evidenceGuidance(query, { challenge }), nextAction,
+    recalledLearnings: context.recalledLearnings, challenge: context.challenge, guidance: context.guidance, nextAction,
   });
   return 0;
 }
@@ -981,7 +982,9 @@ export async function beginOrientation(argv) {
 export async function cmdOrient(argv) {
   const computed = await computeOrientResult(argv);
   if (computed.read) {
-    emitJson(computed.flags, computed.flags.compact ? compactOrientResult(computed.result, { workspace: computed.workspace, query: computed.query }) : computed.result);
+    emitJson(computed.flags, computed.flags.compact ? compactOrientResult(computed.result, {
+      workspace: computed.workspace, query: computed.query, deliver: computed.flags.deliver,
+    }) : computed.result);
     return 0;
   }
   const { flags, workspace, query, result } = computed;

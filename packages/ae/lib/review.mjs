@@ -420,6 +420,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         const prefix = packet.id.slice(0, 16);
         const match = resolvePacketId({ recordRoot: planRecordRoot(workspace, plan), recordHome: planHome(workspace, plan, flags.harnessHome), plan, rawPacketId: prefix });
         if (match === packet.id) template.packet = prefix;
+        template.learning_decision = { operation: `lesson-${prefix}`, decision: '<publish|no-learning>', rationale: '' };
       }
       const changedFiles = packet.scope?.changedFiles || [];
       const impact = relatedImpactFiles(packet.preparation?.impact, changedFiles);
@@ -457,7 +458,11 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         flowLedgerRequired: needsFlowLedger,
         ...(needsFlowLedger && compactLedger ? {
           flowClasses: FLOW_CLASSES,
-          flowLedgerRules: 'For ONE entry use the same entry in every row. Trace each applicable class and list others by name in not_applicable. For multiple entries give all rows per entry. Use file:line hops. pass requires test "existing/test/file: case", gap uses null, defect names a finding.',
+          flowLedgerRules: [
+            'Cover all 8 classes for the same entry. Trace applicable classes. List excluded names in not_applicable. Multiple entries require all rows for each.',
+            'Use single file:line hops (no ranges). For a gap use test:null. For a defect name the finding.',
+            existingTestFiles.length ? `A pass needs an existing test file and case, e.g. "${existingTestFiles[0]}: case".` : 'No test file found. Use a gap for untested flows.',
+          ].join(' '),
         } : needsFlowLedger ? {
           flowLedgerRules: `${testPrefix}verdict must be pass|defect|gap|not-applicable (same entry across all 8 flow_classes; path hops are single <file>:<line>, no ranges; "pass" requires test:"<existing-test-file>: <case>", "gap" uses test:null, "not-applicable" uses path:[] & test:null, finding:null unless "defect").`,
         } : {}),
@@ -466,7 +471,9 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         ...(scope && scope.status !== 'passed' ? {
           scopeViolations: scope.violations, scopeMessage: scope.message,
           nextAction: 'Resolve scope issues or submit an authorized amendment. Refresh the gate before editing, then run ae review.',
-        } : guided ? { nextAction: 'Resolve gaps. Submit the template plus learning_decision via ae finish --file -.' } : {}),
+        } : compactLedger ? {
+          nextAction: 'Resolve gaps. Choose no-learning with rationale, or publish a reusable private lesson with title and body. Submit the filled template as decision to ae_finish or use ae finish --file -.',
+        } : guided ? { nextAction: 'Resolve gaps. Submit the template plus learning_decision to ae_finish or use ae finish --file -.' } : {}),
       };
     }
     return { ...packet, packetPath, persisted: !flags.dryRun };

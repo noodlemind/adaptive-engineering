@@ -129,12 +129,18 @@ test('stdio lifecycle negotiates explicit legacy versions and lists bounded type
 test('plan tools advertise creation formats and action-specific decision shapes', () => {
   const tools = describeMcpTools();
   const creation = tools.find(tool => tool.name === 'ae_plan_new').inputSchema.properties.decision;
-  assert.deepEqual(creation.oneOf.map(shape => shape.properties.format.const), ['full', 'short']);
+  assert.deepEqual(creation.oneOf.map(shape => shape.properties.format.const), ['short', 'full']);
+  const [short, full] = creation.oneOf;
+  assert.deepEqual(short.required, ['version', 'format', 'goal', 'acceptance', 'constraints']);
+  assert.equal(short.properties.constraints.minItems, 1);
+  assert.deepEqual(full.required, ['version', 'format', 'goal', 'acceptance']);
   for (const shape of creation.oneOf) {
-    assert.deepEqual(shape.required, ['version', 'format', 'goal', 'acceptance']);
     assert.equal(shape.additionalProperties, false);
+    assert.match(shape.properties.verificationRecipe.description, /SKILL\.md/);
+    assert.ok(shape.properties.playbook.enum.includes('bug-fix'));
+    assert.equal(shape.properties.playbook.enum.includes('quick-fix'), false);
+    assert.equal(shape.properties.experiment, undefined);
   }
-  assert.equal(creation.oneOf[1].properties.experiment, undefined);
   const update = tools.find(tool => tool.name === 'ae_plan_update').inputSchema.properties.decision;
   assert.deepEqual(update.oneOf.map(shape => shape.properties.action.const), ['start', 'amend', 'progress', 'finding', 'gap', 'complete', 'convert']);
   const action = name => update.oneOf.find(shape => shape.properties.action.const === name);
@@ -212,6 +218,12 @@ checks:
   };
   const context = await call('ae_orient', { deliver: true, query: 'Document the greeting', compact: true });
   assert.deepEqual(context.checkReadiness.checks, ['greeting']);
+  const selection = await call('ae_orient', { deliver: true, query: 'Select the best match among competing candidates', compact: true });
+  assert.equal(selection.challenge.kind, 'selection');
+  assert.match(selection.challenge.question, /two plausible rules/);
+  assert.equal(selection.guidance.kind, 'focused');
+  const answer = await call('ae_orient', { query: 'Select the best match among competing candidates', compact: true });
+  assert.equal(answer.challenge, undefined);
   const created = await call('ae_plan_new', { start: true, decision: {
     version: 1, format: 'short', slug: 'greeting', goal: 'Document the greeting',
     acceptance: ['Include Hello'], constraints: ['Keep it brief'], scope: ['README.md'], check: 'greeting',
@@ -222,6 +234,9 @@ checks:
   const review = await call('ae_review_prepare', { ...args, compact: true });
   assert.equal(review.guidance.kind, 'prose');
   assert.equal(review.flowLedgerRequired, false);
+  assert.match(review.nextAction, /ae_finish/);
+  assert.match(review.assembleTemplate.learning_decision.operation, /^lesson-/);
+  assert.notEqual(review.assembleTemplate.learning_decision.decision, 'no-learning');
   const decision = { ...review.assembleTemplate, learning_decision: { operation: 'lesson', decision: 'no-learning', rationale: 'One greeting' } };
   const blocked = await call('ae_finish', { ...args, decision }, true);
   assert.equal(blocked.status, 'blocked');
