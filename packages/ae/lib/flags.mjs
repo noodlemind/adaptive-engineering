@@ -132,6 +132,7 @@ export function parseFlags(argv) {
     strictIntent: false,
     allowInplace: false,
     noEvents: false,
+    requireExisting: false,
     plan: null,
     base: null,
     enforcement: null,
@@ -261,6 +262,7 @@ export function parseFlags(argv) {
     else if (a === '--force-knowledge-reset') flags.preserveKnowledge = false;
     else if (a === '--force-profile') flags.forceProfile = true;
     else if (a === '--configure-vscode') flags.configureVsCode = true;
+    else if (a === '--require-existing') flags.requireExisting = true;
     else if (a === '--configure-path') flags.configurePath = true;
     else if (a.startsWith('--autonomy=')) flags.autonomy = a.split('=')[1];
     else if (a === '--autonomy') flags.autonomy = scan[++i];

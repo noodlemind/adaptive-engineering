@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { authorityBin } from './authority-bin.mjs';
 import { runtimeHome, runtimeCopilotHome } from './runtime-identity.mjs';
-import { normalizeToolPayload } from './tool-payload.mjs';
+import { filesystemPath, hasParentTraversal, hostSessionIdentity, normalizeToolPayload } from './tool-payload.mjs';
 
 const STDIN_WAIT = new Int32Array(new SharedArrayBuffer(4));
 
@@ -50,8 +50,8 @@ async function authority(payload) {
   const options = { home: runtimeHome(), workspace: normalizeToolPayload(payload).workspace, copilotHome: runtimeCopilotHome(), skillsHome: process.env.AE_SKILLS_HOME };
   const snapshot = catalog.discoveryPolicy(options), policy = decision.decisionPolicyFromDiscovery(snapshot);
   if (snapshot.configured) {
-    const ids = [payload.session_id, payload.sessionId].filter(value => value !== undefined && value !== null), actual = ids[0];
-    if (ids.some(value => value !== actual) || typeof actual !== 'string' || !actual.trim() || actual.length > 200 || /[\u0000-\u001f\u007f]/.test(actual)) throw new Error('Observed native session identity is missing, conflicting or invalid');
+    const identity = hostSessionIdentity(payload), actual = identity.id;
+    if (!identity.valid || !actual) throw new Error('Observed native session identity is missing, conflicting or invalid');
     const stateHome = path.resolve(options.home || runtimeHome());
     const full = session.sessionPath(options.workspace, { home: stateHome });
     const relative = path.relative(stateHome, full);
@@ -67,7 +67,7 @@ async function authority(payload) {
     }
     if (previous?.sessionId !== actual && !session.writeSession(options.workspace, { ...(previous || {}), sessionId: actual }, false, { home: stateHome })) throw new Error('Observed native session could not be retained');
   }
-  return { decision, root, options: { ...options, policy, configured: snapshot.configured, resolveAgent: id => catalog.resolveCapability({ ...options, kind: 'agent', id, taskId: payload.session_id || payload.sessionId || 'native-delegation' }) } };
+  return { decision, root, options: { ...options, policy, configured: snapshot.configured, resolveAgent: id => catalog.resolveCapability({ ...options, kind: 'agent', id, taskId: hostSessionIdentity(payload).id || 'native-delegation' }), resolveSkill: id => catalog.resolveCapability({ ...options, kind: 'skill', id, taskId: hostSessionIdentity(payload).id || 'native-delegation' }) } };
 }
 
 export async function observeNativeDecision(payload) {
@@ -98,8 +98,9 @@ export async function nativeSkillSources(payload) {
   const catalog = await import(pathToFileURL(path.join(root, 'lib/capability-catalog.mjs')).href);
   const options = { home: runtimeHome(), workspace: normalized.workspace, copilotHome: runtimeCopilotHome(), skillsHome: process.env.AE_SKILLS_HOME };
   if (!catalog.discoveryPolicy(options).configured) return null;
-  const targets = normalized.targets.map(target => path.resolve(normalized.workspace, target));
+  if (normalized.targets.some(hasParentTraversal)) return [];
+  const targets = normalized.targets.map(target => path.resolve(normalized.workspace, filesystemPath(target)));
   const named = normalized.toolInput.skill || normalized.toolInput.skillName || normalized.toolInput.name;
   return catalog.discoverCapabilities({ ...options, onboarding: false, limit: 2000 }).resources
-    .filter(resource => resource.kind === 'skill' && (targets.includes(resource.path) || !targets.length && resource.id === named)).map(resource => resource.path);
+    .filter(resource => resource.kind === 'skill' && (targets.some(target => process.platform === 'win32' ? target.toLowerCase() === String(resource.path).toLowerCase() : target === resource.path) || !targets.length && resource.id === named)).map(resource => resource.path);
 }

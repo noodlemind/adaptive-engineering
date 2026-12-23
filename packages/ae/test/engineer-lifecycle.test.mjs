@@ -21,7 +21,10 @@ test('the engineer agent drops the numbered delivery checklist', () => {
   assert.match(source, /\*\*Deliver\*\*/);
   assert.match(source, /\*\*Review\*\*/);
   assert.match(source, /create-primitive\/SKILL\.md/);
+  assert.match(source, /performance-engineering\.md/);
   assert.match(source, /adaptive-lifecycle\.md/);
+  const contract = fs.readFileSync(path.join(packageRoot, 'corpus/skills/engineer/references/contract.md'), 'utf8');
+  assert.match(contract, /performance-engineering\.md/);
   const lifecycle = fs.readFileSync(path.join(packageRoot, 'corpus/skills/engineer/references/adaptive-lifecycle.md'), 'utf8');
   assert.match(lifecycle, /direct authorization or a matching standing grant/);
   assert.match(lifecycle, /verdict cannot grant trust, broaden a user grant/);

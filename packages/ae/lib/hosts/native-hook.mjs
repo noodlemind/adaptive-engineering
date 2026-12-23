@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { readBoundedInput } from '../fs-safe.mjs';
 import { canonicalizeStateHome } from '../../corpus/hooks/lib/runtime-identity.mjs';
 import { windowsPowerShellExecutable } from '../../corpus/hooks/lib/git-executable.mjs';
-import { FILE_MUTATION_TOOLS, READ_ONLY_TOOLS, TERMINAL_TOOLS } from '../../corpus/hooks/lib/tool-payload.mjs';
+import { FILE_MUTATION_TOOLS, READ_ONLY_TOOLS, TERMINAL_TOOLS, hostSessionIdentity } from '../../corpus/hooks/lib/tool-payload.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const HOSTS = new Set(['claude-code', 'codex', 'cursor']);
@@ -80,8 +80,15 @@ function normalize(raw, host, event) {
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error('Native hook payload requires an absolute workspace cwd');
   const workspace = fs.realpathSync.native(cwd);
   if (raw.workspace && fs.realpathSync.native(raw.workspace) !== workspace) throw new Error('Native hook payload has conflicting workspace identities');
-  const result = { ...raw, workspace, cwd: workspace, session_id: raw.session_id || raw.conversation_id || null,
+  const identity = hostSessionIdentity(raw);
+  const keepInvalidIdentity = event === 'stop' || event === 'post';
+  if (!identity.valid && !keepInvalidIdentity) throw new Error('Native hook payload has an invalid session identity');
+  const result = { ...raw, workspace, cwd: workspace,
     ...(event === 'agent-stop' ? { hook_event_name: raw.hook_event_name || 'SubagentStop' } : {}) };
+  if (identity.valid || !keepInvalidIdentity) {
+    for (const key of ['session_id', 'sessionId', 'conversation_id', 'conversationId']) delete result[key];
+    if (identity.id) result.session_id = identity.id;
+  }
   if (!['pre', 'post'].includes(event)) return result;
   if (typeof raw.tool_name !== 'string' || !raw.tool_name || !raw.tool_input || typeof raw.tool_input !== 'object' || Array.isArray(raw.tool_input)) throw new Error('Native tool event requires tool_name and object tool_input');
   for (const field of ['working_directory', 'workdir', 'cwd']) {

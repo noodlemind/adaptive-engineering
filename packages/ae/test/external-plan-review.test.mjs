@@ -5,10 +5,11 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { initGit } from './helpers/cli-fixtures.mjs';
+import { initGit, writeVersionedPlan } from './helpers/cli-fixtures.mjs';
 import { runHarness } from './helpers/cli.mjs';
 import { planFromText, loadPlan } from '../lib/plan-parse.mjs';
-import { readReviewFile, preparationIsCurrent } from '../lib/review-preparation.mjs';
+import { readReviewFile, preparationIsCurrent, selectedDocumentSources, refreshDocumentSources } from '../lib/review-preparation.mjs';
+import { prepareReview, assembleReview } from '../lib/review.mjs';
 
 const clean = reviewer => ({ reviewer, status: 'completed', findings: [], residual_risks: [], testing_gaps: [] });
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -186,4 +187,50 @@ test('external plan bytes above the excerpt limit still invalidate document pack
   const assembled = f.assemble(packet);
   assert.equal(assembled.status, 2, assembled.stderr + assembled.stdout);
   assert.match(assembled.stderr + assembled.stdout, /stale|changed/);
+});
+
+test('in-process document review uses the selected custom home for an external plan', t => {
+  const f = fixture(t);
+  const prior = { AE_HOME: process.env.AE_HOME, HARNESS_HOME: process.env.HARNESS_HOME, COPILOT_HOME: process.env.COPILOT_HOME };
+  delete process.env.AE_HOME;
+  delete process.env.HARNESS_HOME;
+  delete process.env.COPILOT_HOME;
+  t.after(() => {
+    if (prior.AE_HOME === undefined) delete process.env.AE_HOME; else process.env.AE_HOME = prior.AE_HOME;
+    if (prior.HARNESS_HOME === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = prior.HARNESS_HOME;
+    if (prior.COPILOT_HOME === undefined) delete process.env.COPILOT_HOME; else process.env.COPILOT_HOME = prior.COPILOT_HOME;
+  });
+  const cliPacket = f.prepare();
+  const refs = selectedDocumentSources(f.ws, [f.plan], { home: f.home });
+  assert.equal(refs[0]?.origin, 'project-plan', JSON.stringify(refs));
+  assert.equal(refreshDocumentSources(f.ws, cliPacket.scope.files, { home: f.home })[0]?.state, 'regular');
+  const packet = prepareReview({ workspace: f.ws, home: f.home, copilotHome: path.join(f.dir, 'copilot'), kind: 'document', files: [f.plan], base: 'HEAD' });
+  assert.equal(packet.kind, 'document');
+  const assembled = assembleReview({ workspace: f.ws, home: f.home, copilotHome: path.join(f.dir, 'copilot'), packetId: packet.id, input: { packet: packet.id, results: packet.required.map(clean) } });
+  assert.equal(assembled.coverage.complete, true, JSON.stringify(assembled.coverage));
+});
+
+test('in-process plan-bound document review uses explicit home for a custom-home plan file', t => {
+  const f = fixture(t);
+  const prior = { AE_HOME: process.env.AE_HOME, HARNESS_HOME: process.env.HARNESS_HOME, COPILOT_HOME: process.env.COPILOT_HOME };
+  delete process.env.AE_HOME;
+  delete process.env.HARNESS_HOME;
+  delete process.env.COPILOT_HOME;
+  t.after(() => {
+    if (prior.AE_HOME === undefined) delete process.env.AE_HOME; else process.env.AE_HOME = prior.AE_HOME;
+    if (prior.HARNESS_HOME === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = prior.HARNESS_HOME;
+    if (prior.COPILOT_HOME === undefined) delete process.env.COPILOT_HOME; else process.env.COPILOT_HOME = prior.COPILOT_HOME;
+  });
+  const repoPlanPath = writeVersionedPlan(f.ws, { name: '2026-07-13-docs-local-review.md' });
+  const unbound = loadPlan(f.ws, repoPlanPath);
+  assert.ok(unbound);
+  const packet = prepareReview({ workspace: f.ws, plan: unbound, home: f.home, copilotHome: path.join(f.dir, 'copilot'), kind: 'document', files: [f.plan], base: 'HEAD' });
+  assert.equal(packet.kind, 'document');
+  assert.equal(packet.plan, repoPlanPath);
+  const assembled = assembleReview({ workspace: f.ws, plan: unbound, home: f.home, copilotHome: path.join(f.dir, 'copilot'), packetId: packet.id, input: { packet: packet.id, results: packet.required.map(clean) } });
+  assert.equal(assembled.coverage.complete, true, JSON.stringify(assembled.coverage));
+
+  const bound = loadPlan(f.ws, repoPlanPath, { home: f.home });
+  const boundPacket = prepareReview({ workspace: f.ws, plan: bound, home: f.home, copilotHome: path.join(f.dir, 'copilot'), kind: 'document', files: [f.plan], base: 'HEAD' });
+  assert.equal(boundPacket.kind, 'document');
 });

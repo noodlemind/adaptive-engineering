@@ -10,7 +10,7 @@ import { normalizeCapabilityTools } from './capability-catalog.mjs';
 import { loadPlan } from './plan-parse.mjs';
 import { planContractText } from './work-contract.mjs';
 import { decisionChallenge } from './decision-challenge.mjs';
-import { normalizeToolPayload, toolMutationSucceeded, harnessControlCommand, TERMINAL_TOOLS } from '../corpus/hooks/lib/tool-payload.mjs';
+import { hasParentTraversal as selectorHasParentTraversal, hostSessionIdentity, normalizeToolPayload, toolMutationSucceeded, harnessControlCommand, TERMINAL_TOOLS, filesystemPath as hookFilesystemPath } from '../corpus/hooks/lib/tool-payload.mjs';
 import { decisionInputStaging } from '../corpus/hooks/lib/decision-staging.mjs';
 import { hydrateArchivedDecision, decisionTask, compactDecisions, latestArchivedReadiness, pendingArchivedReadiness, readinessIndexHealth, archiveFaults, READINESS_SWEEP_INTERVAL_MS, MAX_SWEEP_RECORDS } from './decision-archive.mjs';
 
@@ -24,13 +24,17 @@ const DEFAULT_BUDGETS = Object.freeze({ maxDecisions: 24, maxRepairs: 3, maxAcqu
 // Finding verification has its own counter, matching the most verifications one assembly accepts, so
 // verifying a large review never spends the task's action, memory or readiness decisions.
 export const MAX_FINDING_DECISIONS = 64;
-const LOCAL_INSPECTION = new Set(['read', 'Read', 'read_file', 'readFile', 'copilot_readFile', 'read_skill', 'readSkill', 'grep_search', 'file_search', 'list_dir', 'semantic_search', 'list_code_usages', 'get_errors', 'get_changed_files', 'get_search_view_results', 'test_search', 'open_file', 'codebase', 'search', 'usages', 'changes', 'problems', 'terminalLastCommand', 'get_terminal_output', 'think', 'todos']);
+const LOCAL_INSPECTION = new Set(['read', 'Read', 'read_file', 'readFile', 'copilot_readFile', 'read_skill', 'readSkill', 'skill', 'grep_search', 'file_search', 'list_dir', 'semantic_search', 'list_code_usages', 'get_errors', 'get_changed_files', 'get_search_view_results', 'test_search', 'open_file', 'codebase', 'search', 'usages', 'changes', 'problems', 'terminalLastCommand', 'get_terminal_output', 'think', 'todos']);
 const NATIVE_LOCAL_INSPECTION = new Set([...LOCAL_INSPECTION, 'ReadFile', 'Glob', 'Grep', 'ListDir', 'view', 'glob', 'grep', 'rg']);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = message => Object.assign(new Error(`Decision agent: ${message}`), { code: 'E_TARGET', exit: 1, hint: 'Inspect the decision packet and standing discovery consent; never supply an approved flag.' });
 const stable = value => JSON.stringify(value, (_, v) => object(v) ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v);
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : stable(value)).digest('hex');
-const within = (root, candidate) => candidate === root || candidate.startsWith(root + path.sep);
+const foldPath = value => process.platform === 'win32' ? String(value).toLowerCase() : value;
+const within = (root, candidate) => {
+  const left = foldPath(root), right = foldPath(candidate);
+  return right === left || right.startsWith(left + path.sep);
+};
 const nativeToolName = value => value === 'task' || value === 'Task' ? 'Agent' : value;
 
 function sameAlias(payload, keys) {
@@ -39,15 +43,18 @@ function sameAlias(payload, keys) {
 }
 
 function aliasesAgree(payload) {
-  for (const keys of [['session_id', 'sessionId'], ['hook_event_name', 'hookEventName']]) {
+  if (!hostSessionIdentity(payload).valid) return false;
+  for (const keys of [['hook_event_name', 'hookEventName']]) {
     const values = keys.map(key => payload[key]).filter(value => value !== undefined && value !== null);
     if (values.length > 1 && !values.every(value => value === values[0])) return false;
   }
   const names = ['tool_name', 'toolName'].map(key => payload[key]).filter(value => value !== undefined).map(value => nativeToolName(normalizeToolPayload({ tool_name: value }).toolName));
   if (names.some(value => value !== names[0])) return false;
   try {
-    const inputs = ['tool_input', 'toolArgs', 'toolInput'].map(key => payload[key]).filter(value => value !== undefined && value !== null).map(value => typeof value === 'string' ? JSON.parse(value) : value);
-    return inputs.every(value => stable(value) === stable(inputs[0]));
+    const rawInputs = ['tool_input', 'toolArgs', 'toolInput'].filter(key => Object.hasOwn(payload, key) && payload[key] !== undefined).map(key => payload[key]);
+    if (rawInputs.some(value => value === null)) return false;
+    const inputs = rawInputs.map(value => typeof value === 'string' ? JSON.parse(value) : value);
+    return inputs.every(value => object(value) && stable(value) === stable(inputs[0]));
   } catch { return false; }
 }
 
@@ -421,7 +428,7 @@ function outputObject(value) {
 export function observeDecisionInvocation(options) {
   const payload = options.payload || {}, normalized = normalizeToolPayload(payload);
   if (!aliasesAgree(payload)) return { observed: false, reason: 'Native event aliases conflict' };
-  const sessionId = sameAlias(payload, ['session_id', 'sessionId']);
+  const sessionId = hostSessionIdentity(payload).id;
   const event = sameAlias(payload, ['hook_event_name', 'hookEventName']);
   const subagentStop = event === 'SubagentStop' || event === 'subagentStop' || !event && typeof payload.agentName === 'string' && typeof payload.response === 'string' && payload.stopReason === 'end_turn';
   const tool = subagentStop ? 'SubagentStop' : nativeToolName(payload.ae_native_tool_name || payload.tool_name || payload.toolName);
@@ -782,10 +789,377 @@ export function guardDecisionTool(options) {
     // Native read/dispatch controls remain available so the judge can inspect a
     // request and Engineer can obtain a verdict without recursive authorization.
     if (localInspection(nativeTool, normalized)) {
+      const skillTools = new Set(['skill', 'read_skill', 'readSkill']);
+      const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+      const denySkill = { permissionDecision: 'deny', permissionDecisionReason: 'Named skill is not an included current resource', continue: false };
+      const splitTopLevel = (text, separator) => {
+        const parts = [];
+        let current = '';
+        let index = 0;
+        const posix = process.platform !== 'win32';
+        while (index < text.length) {
+          const ch = text[index];
+          if (posix && ch === '\\' && index + 1 < text.length) {
+            current += ch + text[index + 1];
+            index += 2;
+            continue;
+          }
+          if (ch === '[') {
+            current += ch;
+            index += 1;
+            if (text[index] === '!' || text[index] === '^') current += text[index++];
+            if (text[index] === ']') current += text[index++];
+            while (index < text.length && text[index] !== ']') current += text[index++];
+            if (index < text.length && text[index] === ']') current += text[index++];
+            continue;
+          }
+          if (ch === separator) {
+            parts.push(current);
+            current = '';
+            index += 1;
+            continue;
+          }
+          current += ch;
+          index += 1;
+        }
+        parts.push(current);
+        return parts;
+      };
+      const posixSelector = target => {
+        const text = String(target);
+        const posix = process.platform !== 'win32';
+        let out = '';
+        let index = 0;
+        while (index < text.length) {
+          const ch = text[index];
+          if (ch === '[') {
+            out += ch;
+            index += 1;
+            if (text[index] === '!' || text[index] === '^') out += text[index++];
+            if (text[index] === ']') out += text[index++];
+            while (index < text.length && text[index] !== ']') out += text[index++];
+            if (index < text.length && text[index] === ']') out += text[index++];
+            continue;
+          }
+          if (ch === '\\') {
+            if (index + 1 >= text.length) {
+              out += posix ? '\\' : '/';
+              index += 1;
+              continue;
+            }
+            if (posix) {
+              out += text[index + 1];
+              index += 2;
+            } else {
+              out += '/';
+              index += 1;
+            }
+            continue;
+          }
+          out += ch;
+          index += 1;
+        }
+        return out;
+      };
+      const segments = target => splitTopLevel(posixSelector(target), '/');
+      const hasParentTraversal = target => selectorHasParentTraversal(target) || segments(target).includes('..');
+      const usablePath = value => typeof value === 'string' && value.length > 0 && value === value.trim();
+      const decodeSelector = target => {
+        let value = posixSelector(target);
+        if (/^file:/i.test(value)) {
+          const cut = value.search(/[?#]/);
+          if (cut >= 0) value = value.slice(0, cut);
+          try { value = fileURLToPath(value).replaceAll('\\', '/'); }
+          catch {
+            try { value = decodeURIComponent(value.replace(/^file:\/\//i, '/')); }
+            catch { return value; }
+          }
+        } else if (/%[0-9A-Fa-f]{2}/.test(value)) {
+          try { value = decodeURIComponent(value); }
+          catch { return value; }
+        }
+        return posixSelector(value).replace(/(^|\/)SKILL\.md[?#].*$/i, '$1SKILL.md');
+      };
+      const findBrace = text => {
+        const posix = process.platform !== 'win32';
+        let start = -1;
+        let index = 0;
+        while (index < text.length) {
+          const ch = text[index];
+          if (posix && ch === '\\' && index + 1 < text.length) {
+            index += 2;
+            continue;
+          }
+          if (ch === '[') {
+            index += 1;
+            if (text[index] === '!' || text[index] === '^') index += 1;
+            if (text[index] === ']') index += 1;
+            while (index < text.length && text[index] !== ']') index += 1;
+            if (index < text.length && text[index] === ']') index += 1;
+            continue;
+          }
+          if (ch === '{') start = index;
+          else if (ch === '}' && start >= 0) return { index: start, body: text.slice(start + 1, index), length: index - start + 1 };
+          index += 1;
+        }
+        return null;
+      };
+      const stripStream = leaf => {
+        let out = '';
+        let index = 0;
+        while (index < leaf.length) {
+          const ch = leaf[index];
+          if (ch === '[') {
+            out += ch;
+            index += 1;
+            if (leaf[index] === '!' || leaf[index] === '^') out += leaf[index++];
+            if (leaf[index] === ']') out += leaf[index++];
+            while (index < leaf.length && leaf[index] !== ']') out += leaf[index++];
+            if (index < leaf.length && leaf[index] === ']') out += leaf[index++];
+            continue;
+          }
+          if (ch === ':') break;
+          out += ch;
+          index += 1;
+        }
+        return out;
+      };
+      const expandSelectors = target => {
+        const expanded = [];
+        let overflow = false;
+        const visit = (text, decodedOnce = false) => {
+          if (overflow) return;
+          if (expanded.length >= 128) { overflow = true; return; }
+          const match = findBrace(text);
+          if (match) {
+            for (const part of splitTopLevel(match.body, ',')) visit(`${text.slice(0, match.index)}${part.trim()}${text.slice(match.index + match.length)}`, decodedOnce);
+            return;
+          }
+          const commaParts = splitTopLevel(text, ',');
+          if (commaParts.length > 1) {
+            for (const part of commaParts) visit(part.trim(), decodedOnce);
+            return;
+          }
+          if (!decodedOnce) {
+            const decoded = decodeSelector(text);
+            if (decoded !== text) {
+              visit(decoded, true);
+              return;
+            }
+          }
+          expanded.push(text);
+        };
+        visit(String(target));
+        return overflow ? null : expanded;
+      };
+      const globsetClass = (raw, escape = true) => {
+        let index = 0;
+        let negated = false;
+        if (raw[index] === '!' || raw[index] === '^') { negated = true; index += 1; }
+        const ranges = [];
+        let inRange = false;
+        const readChar = () => {
+          if (index >= raw.length) return null;
+          if (escape && raw[index] === '\\' && index + 1 < raw.length) {
+            const value = raw[index + 1];
+            index += 2;
+            return value;
+          }
+          const value = raw[index];
+          index += 1;
+          return value;
+        };
+        while (index < raw.length) {
+          if (!inRange && raw[index] === '-' && ranges.length && index + 1 < raw.length) {
+            inRange = true;
+            index += 1;
+            continue;
+          }
+          const ch = readChar();
+          if (ch == null) break;
+          if (inRange) {
+            const start = ranges.pop()?.[0];
+            if (typeof start !== 'string' || start > ch) return null;
+            ranges.push([start, ch]);
+            inRange = false;
+          } else ranges.push([ch, ch]);
+        }
+        if (inRange) ranges.push(['-', '-']);
+        const escapeClassChar = value => /[\\\]^-]/.test(value) ? `\\${value}` : value;
+        return { negated, body: ranges.map(([start, end]) => start === end ? escapeClassChar(start) : `${escapeClassChar(start)}-${escapeClassChar(end)}`).join('') };
+      };
+      const compileGlob = (pattern, globset, escape = true) => {
+        let regex = '^';
+        for (let index = 0; index < pattern.length; index++) {
+          const ch = pattern[index];
+          if (ch === '*') regex += '.*';
+          else if (ch === '?') regex += '.';
+          else if (ch === '[') {
+            let cursor = index + 1;
+            if (pattern[cursor] === '!' || pattern[cursor] === '^') cursor += 1;
+            if (pattern[cursor] === ']') cursor += 1;
+            const end = pattern.indexOf(']', cursor);
+            if (end === -1) regex += '\\[';
+            else if (globset) {
+              const compiled = globsetClass(pattern.slice(index + 1, end), escape);
+              if (!compiled) return null;
+              regex += `[${compiled.negated ? '^' : ''}${compiled.body}]`;
+              index = end;
+            } else {
+              let cls = pattern.slice(index + 1, end);
+              if (cls.startsWith('!')) cls = `^${cls.slice(1)}`;
+              const negated = cls.startsWith('^');
+              const body = (negated ? cls.slice(1) : cls).replace(/\\/g, '\\\\').replace(/]/g, '\\]');
+              regex += `[${negated ? '^' : ''}${body}]`;
+              index = end;
+            }
+          } else regex += ch.replace(/[\\^$+?.()|{}]/g, '\\$&');
+        }
+        return `${regex}$`;
+      };
+      const globMatches = (pattern, value) => {
+        try {
+          const modes = [compileGlob(pattern, false), compileGlob(pattern, true, true), compileGlob(pattern, true, false)].filter(Boolean);
+          if (!modes.length) return true;
+          return modes.some(anchored => new RegExp(anchored).test('SKILL.md') || new RegExp(anchored).test('skill.md') || new RegExp(anchored, 'i').test(value));
+        } catch { return true; }
+      };
+      const classMatchesChar = (raw, value) => {
+        try {
+          const compiled = [];
+          let cls = raw;
+          if (cls.startsWith('!')) cls = `^${cls.slice(1)}`;
+          const negated = cls.startsWith('^');
+          const body = (negated ? cls.slice(1) : cls).replace(/\\/g, '\\\\').replace(/]/g, '\\]');
+          compiled.push(`[${negated ? '^' : ''}${body}]`);
+          for (const escape of [true, false]) {
+            const globset = globsetClass(raw, escape);
+            if (globset) compiled.push(`[${globset.negated ? '^' : ''}${globset.body}]`);
+          }
+          return compiled.some(pattern => new RegExp(`^${pattern}$`).test(value));
+        } catch { return true; }
+      };
+      const skillLeaf = leaf => {
+        if (leaf.toLowerCase() === 'skill.md') return true;
+        if (/^(?:\*\*\/)*\*\.md$/i.test(leaf) || leaf === '*' || leaf === '**' || leaf === '*.*') return false;
+        return /[*?\[\]]/.test(leaf) && globMatches(leaf, 'skill.md');
+      };
+      const skillFile = target => {
+        const expanded = expandSelectors(target);
+        if (!expanded) return true;
+        return expanded.some(selector => {
+          const leaf = stripStream(segments(selector).at(-1) || '').replace(/^\s+|[.\s]+$/g, '');
+          if (skillLeaf(leaf)) return true;
+          for (let index = 0; index < leaf.length; index++) {
+            if (leaf[index] !== '[') continue;
+            let cursor = index + 1;
+            if (leaf[cursor] === '!' || leaf[cursor] === '^') cursor += 1;
+            if (leaf[cursor] === ']') cursor += 1;
+            const end = leaf.indexOf(']', cursor);
+            if (end === -1) break;
+            if (classMatchesChar(leaf.slice(index + 1, end), '/')) {
+              const suffix = stripStream(leaf.slice(end + 1)).replace(/^\s+|[.\s]+$/g, '');
+              if (suffix && skillLeaf(suffix)) return true;
+            }
+            index = end;
+          }
+          return false;
+        });
+      };
+      const skillPaths = () => {
+        const paths = [];
+        let malformed = false;
+        const optionalBlank = !skillTools.has(normalized.toolName);
+        const take = value => {
+          if (value === undefined) return;
+          if (optionalBlank && value === '') return;
+          if (!usablePath(value)) malformed = true;
+          else paths.push(value);
+        };
+        const takeAlias = (object, key) => {
+          if (!object || !Object.hasOwn(object, key)) return;
+          take(object[key]);
+        };
+        const takeCollection = collection => {
+          if (collection === undefined) return;
+          if (!Array.isArray(collection)) { malformed = true; return; }
+          for (const item of collection) {
+            if (typeof item === 'string') take(item);
+            else if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const aliases = ['filePath', 'file_path', 'path'].filter(alias => Object.hasOwn(item, alias)).map(alias => item[alias]);
+              if (!aliases.length || aliases.some(alias => !usablePath(alias) || hasParentTraversal(alias))) malformed = true;
+              else {
+                const identities = aliases.map(alias => {
+                  const value = /^file:/i.test(String(alias).replaceAll('\\', '/')) ? decodeSelector(alias) : String(alias);
+                  const resolved = path.resolve(normalized.workspace, String(value));
+                  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+                });
+                if (new Set(identities).size > 1) malformed = true;
+                else take(aliases[0]);
+              }
+            } else malformed = true;
+          }
+        };
+        const input = normalized.toolInput || {};
+        for (const key of ['filePath', 'file_path', 'path', 'includePattern', 'glob', 'include']) {
+          takeAlias(input, key);
+          takeAlias(payload, key);
+        }
+        for (const candidate of normalized.targets || []) take(candidate);
+        for (const key of ['files', 'edits', 'replacements']) {
+          takeCollection(input[key]);
+          if (payload !== input) takeCollection(payload[key]);
+        }
+        for (const value of paths) {
+          if (!expandSelectors(value)) malformed = true;
+        }
+        return { paths: [...new Set(paths)], malformed };
+      };
+      const extracted = skillPaths();
+      const paths = extracted.paths;
+      if (extracted.malformed && (skillTools.has(normalized.toolName) || paths.some(skillFile) || ['filePath', 'file_path', 'path', 'files', 'edits', 'replacements', 'includePattern', 'glob', 'include'].some(key => Object.hasOwn(normalized.toolInput || {}, key) || Object.hasOwn(payload, key)))) return denySkill;
+      if (skillTools.has(normalized.toolName) || paths.some(skillFile)) {
+        if (typeof options.resolveSkill !== 'function') return denySkill;
+        const input = normalized.toolInput || {};
+        const aliasKeys = ['skill', 'skillName', 'name'].filter(key => Object.hasOwn(input, key));
+        if (aliasKeys.some(key => typeof input[key] !== 'string' || !skillName.test(input[key]))) return denySkill;
+        const names = aliasKeys.map(key => input[key]);
+        const resourceOf = id => {
+          const resource = options.resolveSkill(id);
+          return resource?.id === id && resource.included && resource.current ? resource : null;
+        };
+        const resolvedPath = target => {
+          const resolved = path.resolve(normalized.workspace, String(target));
+          return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+        };
+        const samePath = (target, expected) => {
+          if (typeof expected !== 'string' || !expected || hasParentTraversal(target)) return false;
+          const left = path.resolve(normalized.workspace, String(target));
+          const right = path.resolve(expected);
+          return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+        };
+        const filesystemPath = target => /^file:/i.test(String(target).replaceAll('\\', '/')) ? decodeSelector(target) : String(target);
+        const skillIdFromPath = target => String(filesystemPath(target)).replaceAll('\\', '/').match(/(?:^|\/)([a-z0-9]+(?:-[a-z0-9]+)*)\/SKILL\.md$/i)?.[1]?.toLowerCase() || null;
+        if (paths.some(target => hasParentTraversal(target) || hasParentTraversal(filesystemPath(target)))) return denySkill;
+        if (new Set(paths.map(target => resolvedPath(filesystemPath(target)))).size > 1) return denySkill;
+        if (names.length) {
+          if (!names.every(value => value === names[0])) return denySkill;
+          const resource = resourceOf(names[0]);
+          if (!resource || paths.some(target => !samePath(filesystemPath(target), resource.path))) return denySkill;
+        } else {
+          if (!paths.length) return denySkill;
+          for (const target of paths) {
+            const id = skillIdFromPath(target);
+            const resource = id ? resourceOf(id) : null;
+            if (!resource || !samePath(filesystemPath(target), resource.path)) return denySkill;
+          }
+        }
+      }
       const rootPairs = [normalized.workspace, ...policy.readRoots].map(root => ({ raw: path.resolve(root), canonical: canonicalRoot(root) }));
       const workspaceCanonical = rootPairs[0].canonical;
       if (normalized.targets.every(target => {
-        const targetText = String(target);
+        if (selectorHasParentTraversal(target)) return false;
+        const targetText = String(hookFilesystemPath(String(target)));
         const candidates = [path.resolve(normalized.workspace, targetText), path.resolve(workspaceCanonical, targetText)];
         return rootPairs.some(({ raw, canonical }) => candidates.some(candidate => {
           const base = within(raw, candidate) ? raw : within(canonical, candidate) ? canonical : null;

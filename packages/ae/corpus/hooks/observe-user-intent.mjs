@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { authorityBin } from './lib/authority-bin.mjs';
+import { hostSessionIdentity } from './lib/tool-payload.mjs';
 
 try {
   const bin = authorityBin();
@@ -11,7 +12,9 @@ try {
   if (!bytes?.trim()) throw new Error('Prompt event is empty or oversized');
   const payload = JSON.parse(bytes);
   const { observeHostIntent } = await import(runtime('host-intent.mjs'));
-  observeHostIntent({ workspace: payload.cwd || payload.workspace, sessionId: payload.session_id || payload.sessionId,
+  const identity = hostSessionIdentity(payload);
+  if (!identity.valid) throw new Error('invalid host session identity');
+  observeHostIntent({ workspace: payload.cwd || payload.workspace, sessionId: identity.id,
     prompt: payload.prompt, eventId: payload.prompt_id ?? payload.timestamp,
     ...(payload.timestamp === undefined ? {} : { eventTimestamp: typeof payload.timestamp === 'number' ? payload.timestamp : Date.parse(payload.timestamp) }),
     host: process.env.AE_HOST === 'claude-code' ? 'claude-code' : 'copilot' });

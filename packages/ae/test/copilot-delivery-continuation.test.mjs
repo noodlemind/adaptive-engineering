@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { packageRoot, tempDir } from './helpers/index.mjs';
 import { approveProject } from '../lib/trust.mjs';
+import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { harnessControlCommand } from '../corpus/hooks/lib/tool-payload.mjs';
 
 test('guided delivery maps only the bounded forms to their underlying host operations', t => {
@@ -56,6 +57,14 @@ function fixture(t, { approved = true } = {}) {
   const failed = (toolName, toolArgs) => run('corpus/hooks/observe-delivery-failure.mjs', [], {
     cwd, sessionId, timestamp: ++timestamp, toolName, toolArgs, error: 'The tool did not finish.',
   });
+  const failedBoth = (toolName, toolArgs) => {
+    run('corpus/hooks/record-successful-edit.mjs', [], {
+      cwd, sessionId, timestamp: ++timestamp, hook_event_name: 'PostToolUseFailure', toolName, toolArgs, error: 'The tool did not finish.',
+    });
+    run('corpus/hooks/observe-delivery-failure.mjs', [], {
+      cwd, sessionId, timestamp: ++timestamp, hook_event_name: 'PostToolUseFailure', toolName, toolArgs, error: 'The tool did not finish.',
+    });
+  };
   const orient = (...options) => {
     const deliver = options.includes('--deliver') && !options.includes('--dry-run');
     const plan = options.includes('--plan') ? options[options.indexOf('--plan') + 1] : undefined;
@@ -79,7 +88,7 @@ function fixture(t, { approved = true } = {}) {
   const stop = (overrides = {}) => run('corpus/hooks/require-verification.mjs', [], {
     cwd, sessionId, hookEventName: 'agentStop', ...overrides,
   });
-  return { workspace, home, copilotHome, prompt, pre, preOrient, orient, planDecision, createPlan, stop, failed };
+  return { workspace, home, copilotHome, prompt, pre, preOrient, orient, planDecision, createPlan, stop, failed, failedBoth };
 }
 
 test('explicit Deliver can continue from intake and then from a persisted plan, bounded on unchanged work', t => {
@@ -101,6 +110,34 @@ test('explicit Deliver can continue from intake and then from a persisted plan, 
   assert.equal(next.decision, 'block');
   assert.match(next.reason, /start decision/i);
   assert.equal(f.stop().decision, undefined);
+});
+
+test('invalid Stop identity blocks Deliver continuation', t => {
+  const f = fixture(t);
+  f.prompt();
+  f.orient('--deliver');
+  assert.equal(f.stop().decision, 'block');
+  const conflict = f.stop({ sessionId: 'alpha', conversation_id: 'beta' });
+  assert.equal(conflict.decision, 'block');
+  assert.match(conflict.reason || '', /host session identity is invalid/);
+  assert.doesNotMatch(conflict.reason || '', /ae verify|ae compound|ae plan-update/);
+  const whitespace = f.stop({ sessionId: '   ' });
+  assert.equal(whitespace.decision, 'block');
+  assert.doesNotMatch(whitespace.reason || '', /ae verify|ae compound|ae plan-update/);
+  const retry = f.stop({ sessionId: 'alpha', conversation_id: 'beta', stop_hook_active: true });
+  assert.notEqual(retry.decision, 'block');
+  assert.match(retry.systemMessage || '', /host session identity is invalid/);
+});
+
+test('invalid Stop identity is reported before an unreadable session', t => {
+  const f = fixture(t);
+  const sessionPath = path.join(checkoutRuntimeDir(f.workspace, { home: f.home }), 'session.json');
+  fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
+  fs.writeFileSync(sessionPath, '{');
+  const conflict = f.stop({ sessionId: 'alpha', conversation_id: 'beta' });
+  assert.equal(conflict.decision, 'block');
+  assert.match(conflict.reason || '', /host session identity is invalid/);
+  assert.doesNotMatch(conflict.reason || '', /session is unreadable|ae verify|ae compound|ae plan-update/);
 });
 
 test('read-only turns, another chat, and a newer request do not inherit Deliver continuation', t => {
@@ -179,6 +216,40 @@ test('an observed failure releases an anonymous invocation for an identical retr
   f.failed('mcp_ae_ae_plan_new', toolArgs);
   f.createPlan({ input });
   assert.equal(f.stop().decision, undefined);
+});
+
+test('both PostToolUseFailure hooks cannot let a later prompt inherit an overlapping plan result', t => {
+  const control = fixture(t);
+  control.prompt();
+  control.preOrient(true);
+  const controlPlan = control.createPlan({ deferResult: true });
+  control.prompt({ prompt: 'Begin a new Deliver request.' });
+  control.preOrient(true);
+  control.pre('mcp_ae_ae_plan_new', { decision: controlPlan.decision });
+  control.failed('mcp_ae_ae_plan_new', { decision: controlPlan.decision });
+  control.prompt({ prompt: 'A third Deliver request.' });
+  control.preOrient(true);
+  control.pre('mcp_ae_ae_plan_new', { decision: controlPlan.decision });
+  controlPlan.finish();
+  const unbound = control.stop().reason || '';
+  assert.match(unbound, /persist the plan via its create action/i);
+  assert.doesNotMatch(unbound, /from its persisted AE plan/);
+
+  const f = fixture(t);
+  f.prompt();
+  f.preOrient(true);
+  const previous = f.createPlan({ deferResult: true });
+  f.prompt({ prompt: 'Begin a new Deliver request.' });
+  f.preOrient(true);
+  f.pre('mcp_ae_ae_plan_new', { decision: previous.decision });
+  f.failedBoth('mcp_ae_ae_plan_new', { decision: previous.decision });
+  f.prompt({ prompt: 'A third Deliver request.' });
+  f.preOrient(true);
+  f.pre('mcp_ae_ae_plan_new', { decision: previous.decision });
+  previous.finish();
+  const inherited = f.stop().reason || '';
+  assert.match(inherited, /persist the plan via its create action/i);
+  assert.doesNotMatch(inherited, /from its persisted AE plan/);
 });
 
 test('the first required human approval can end the turn and the next Deliver can continue once approved', t => {

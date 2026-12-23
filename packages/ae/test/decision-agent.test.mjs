@@ -248,6 +248,11 @@ test('native guard leaves bounded decision inspection available and requires rec
   const f = fixture(t);
   const read = { cwd: f.workspace, session_id: 'session-1', tool_name: 'Read', tool_input: { file_path: path.join(f.workspace, 'script.mjs') } };
   assert.equal(guardDecisionTool({ ...f, payload: read }).permissionDecision, undefined);
+  const skill = { cwd: f.workspace, session_id: 'session-1', tool_name: 'skill', tool_input: { skill: 'create-primitive' } };
+  assert.equal(guardDecisionTool({ ...f, payload: skill }).permissionDecision, 'deny');
+  const conversationSkill = { cwd: f.workspace, conversation_id: 'session-1', tool_name: 'skill', tool_input: { skill: 'create-primitive' } };
+  assert.equal(guardDecisionTool({ ...f, payload: conversationSkill }).permissionDecision, 'deny');
+  assert.equal(guardDecisionTool({ ...f, policy: { ...f.policy, enabled: false }, payload: skill }).continue, true);
   const edit = { cwd: f.workspace, session_id: 'session-1', tool_name: 'Bash', tool_input: { command: 'node script.mjs' } };
   assert.equal(guardDecisionTool({ ...f, payload: edit }).permissionDecision, 'deny');
   authorize(f);
@@ -382,6 +387,22 @@ test('observeDecisionInvocation accepts fenced JSON and multi-block content whil
       : bad.map((item, idx) => idx === 0 && item.text.startsWith('{') ? { type: 'text', text: JSON.stringify(v2) } : item.text.startsWith('{') ? { type: 'text', text: JSON.stringify({ ...v2, verdict: 'deny' }) } : item);
     assert.equal(observeDecisionInvocation({ ...f2, payload: invocation(f2.workspace, null, { tool_response: { content } }) }).observed, false);
   }
+});
+
+test('observeDecisionInvocation accepts conversation_id when session aliases are absent', t => {
+  const f = fixture(t);
+  const prepared = prepareDecision(f);
+  const payload = invocation(f.workspace, judgment(prepared.requestId));
+  delete payload.session_id;
+  payload.conversation_id = 'session-1';
+  assert.equal(observeDecisionInvocation({ ...f, payload }).observed, true);
+});
+
+test('observeDecisionInvocation rejects conflicting session and conversation identities', t => {
+  const f = fixture(t);
+  const prepared = prepareDecision(f);
+  const payload = invocation(f.workspace, judgment(prepared.requestId), { conversation_id: 'other-session' });
+  assert.equal(observeDecisionInvocation({ ...f, payload }).observed, false);
 });
 
 test('observeDecisionInvocation accepts a subdirectory cwd inside the workspace and rejects outside cwd', t => {

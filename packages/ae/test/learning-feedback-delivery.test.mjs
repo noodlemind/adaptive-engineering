@@ -11,6 +11,7 @@ import { applyOps } from '../lib/knowledge/apply.mjs';
 import { EXPOSURE_ENTRY_CAP, exposureRel, readExposure, recordExposure } from '../lib/learning-feedback.mjs';
 import { projectStoreDir, checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { writeChecks, writeVersionedPlan, initGit } from './helpers/cli-fixtures.mjs';
+import { reviewHash } from '../lib/review-preparation.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
@@ -123,13 +124,30 @@ test('finding dispositions must name findings from this plan\'s review records',
   assert.match(secret.stdout + secret.stderr, /secret/);
   const fixedId = 'e'.repeat(64);
   fs.writeFileSync(path.join(rt, 'reviews/records', `${'f'.repeat(64)}.json`), JSON.stringify({ version: 2, plan: f.plan, findings: [{ id: fixedId, reviewers: ['tests'] }] }));
-  fs.mkdirSync(path.join(rt, 'reviews/latest'), { recursive: true });
-  fs.writeFileSync(path.join(rt, 'reviews/latest', `${sha(JSON.stringify(f.plan))}.json`), JSON.stringify({ version: 2, id: 'b'.repeat(64) }));
+  const prepared = f.cli('review', 'prepare', '--plan', f.plan, '--base', 'HEAD', '--json');
+  assert.equal(prepared.status, 0, prepared.stderr || prepared.stdout);
+  const packet = JSON.parse(prepared.stdout);
+  const resultsFile = path.join(f.ws, '.harness', 'review-results.json');
+  fs.mkdirSync(path.dirname(resultsFile), { recursive: true });
+  const flowClasses = ['positive', 'malformed-input', 'boundary', 'dependency-failure', 'concurrency', 'old-state', 'abuse', 'cross-boundary'];
+  const clean = reviewer => ({ reviewer, status: 'completed', findings: [], residual_risks: [], testing_gaps: [], ...(reviewer === 'spec-flow-analyzer' ? { flow_ledger: flowClasses.map(flow_class => ({ flow_class, entry: 'value export', input: `${flow_class} input`, path: ['src/example.js:1'], expected: 'Export the value', observed: 'Exports the value', verdict: 'gap', test: null })) } : {}) });
+  fs.writeFileSync(resultsFile, JSON.stringify({ packet: packet.id, results: packet.required.map(clean) }));
+  const assembled = f.cli('review', 'assemble', '--plan', f.plan, '--packet', packet.id, '--file', resultsFile, '--json');
+  assert.equal(assembled.status, 0, assembled.stderr || assembled.stdout);
+  const latestPath = path.join(rt, 'reviews/latest', `${sha(JSON.stringify(f.plan))}.json`);
+  const latest = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
+  const reviewRecord = JSON.parse(fs.readFileSync(path.join(rt, 'reviews/records', `${latest.id}.json`), 'utf8'));
+  reviewRecord.findings = [{ id, file: 'src/example.js', line: 1, severity: 'P2', title: 'Null path', description: 'The null path is unguarded.', suggested_fix: 'Guard the null path.', reviewers: ['correctness'] }];
+  const { id: _oldId, recordedAt, ...value } = reviewRecord;
+  const nextId = reviewHash(value);
+  reviewRecord.id = nextId;
+  fs.writeFileSync(path.join(rt, 'reviews/records', `${nextId}.json`), `${JSON.stringify(reviewRecord, null, 2)}\n`);
+  fs.writeFileSync(latestPath, `${JSON.stringify({ version: reviewRecord.version, id: nextId }, null, 2)}\n`);
   const ok = decide(f, { operation: 'own-finding', decision: 'no-learning', rationale: 'No lesson.', findings: [{ id, disposition: 'fixed', note: 'Guarded the null path.' }, { id: fixedId, disposition: 'fixed' }] });
   assert.equal(ok.status, 0, ok.stderr || ok.stdout);
   const record = JSON.parse(fs.readFileSync(JSON.parse(ok.stdout).feedbackRecord.path, 'utf8'));
   assert.deepEqual(record.findings, [
-    { id, disposition: 'fixed', reviewers: ['correctness'], observed: 'still-reported', note: 'Guarded the null path.' },
+    { id, disposition: 'fixed', reviewers: ['correctness'], file: 'src/example.js', observed: 'still-reported', note: 'Guarded the null path.' },
     { id: fixedId, disposition: 'fixed', reviewers: ['tests'], observed: 'no-longer-reported' },
   ], 'Harness records its own observation beside each claimed disposition');
   assert.equal(record.readiness, undefined, 'no readiness decision was recorded for this plan');

@@ -16,6 +16,7 @@ import { readWorkspaceOutcome, unselectedWorkspaceOutcome, formatWorkspaceOutcom
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const HOST_VERBS = ['list', 'setup', 'status', 'remove', 'export'];
+const LEGACY_CHILD_TIMEOUT_MS = 300000;
 const legacy = { 'copilot-vscode': 'vscode', 'copilot-cli': 'cli', 'copilot-intellij': 'intellij' };
 const aliases = { vscode: 'copilot-vscode', cli: 'copilot-cli', intellij: 'copilot-intellij', claude: 'claude-code' };
 
@@ -26,7 +27,8 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (['--json', '--dry-run'].includes(token)) { result[token === '--json' ? 'json' : 'dryRun'] = true; continue; }
-    if (['--no-color', '--no-events', '--verbose', '-v'].includes(token)) continue;
+    if (token === '--no-events') { result.noEvents = true; continue; }
+    if (['--no-color', '--verbose', '-v'].includes(token)) continue;
     if (token.startsWith('-')) {
       const equal = token.indexOf('=');
       const name = equal < 0 ? token : token.slice(0, equal), key = values[name];
@@ -54,20 +56,27 @@ function runLegacy(options) {
   const root = options.configHome || (target === 'intellij' ? resolveIntelliJHome() : resolveCopilotHome());
   const lock = readLock(root, { strict: true });
   const capabilities = { legacy: true, nativeQualification: 'unverified' };
+  const missingLock = { schema: 1, host: options.host, status: 'failed', exitCode: 2, reason: 'No existing Copilot lock. Run ae install or ae host setup.', capabilities, nativeQualification: 'unverified' };
+  if (options.requireExisting && (!lock || !Array.isArray(lock.targets) || !lock.targets.includes(target))) return missingLock;
   if (options.verb === 'status') return { schema: 1, status: 'ok', exitCode: 0, host: options.host, roots: { configHome: root }, configured: lock ? (Array.isArray(lock.targets) ? lock.targets.includes(target) : null) : false, capabilities, nativeQualification: 'unverified' };
-  if (options.verb === 'remove' && lock && (!Array.isArray(lock.targets) || lock.targets.some(item => item !== target))) {
+  if (options.verb === 'remove' && lock && (!Array.isArray(lock.targets) || !lock.targets.includes(target) || lock.targets.some(item => item !== target))) {
     return { schema: 1, status: 'conflict', exitCode: 1, reason: 'This legacy home is shared by multiple Copilot surfaces. Use ae uninstall only when removing all of them.', capabilities };
   }
   const command = options.verb === 'remove' ? 'uninstall' : lock ? 'upgrade' : 'install';
   const args = [path.join(packageRoot, 'bin/ae.mjs'), command, '--copilot-home', root, ...(options.workspaceExplicit ? ['--workspace', options.workspace] : []), '--json',
     ...(options.home ? ['--ae-home', options.home] : []),
-    ...(command === 'uninstall' ? [] : ['--target', target, ...(target === 'vscode' ? ['--configure-vscode'] : [])]), ...(options.dryRun ? ['--dry-run'] : [])];
-  const child = spawnSync(process.execPath, args, { encoding: 'utf8', cwd: options.workspace, timeout: 120000, maxBuffer: 4 * 1024 * 1024,
+    ...['--target', target, ...(command !== 'uninstall' && target === 'vscode' && !options.requireExisting ? ['--configure-vscode'] : [])], ...(command === 'upgrade' && options.requireExisting ? ['--require-existing'] : []), ...(options.dryRun ? ['--dry-run'] : []), ...(options.noEvents || (command === 'upgrade' && options.requireExisting) ? ['--no-events'] : [])];
+  const child = spawnSync(process.execPath, args, { encoding: 'utf8', cwd: options.workspace, timeout: LEGACY_CHILD_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, ...(target === 'intellij' ? { AE_INTELLIJ_HOME: root } : {}) } });
   let details;
   try { details = JSON.parse(child.stdout); } catch { details = { stdout: child.stdout, stderr: child.stderr }; }
-  return { schema: 1, host: options.host, status: child.status === 0 ? 'ok' : 'failed', exitCode: child.status ?? 1, details,
-    ...(details.discovery ? { discovery: details.discovery } : {}), capabilities, nativeQualification: 'unverified' };
+  if (child.error?.code === 'ETIMEDOUT') return { schema: 1, host: options.host, status: 'failed', exitCode: 1, reason: 'upgrade timed out; install lock may be held', details, roots: { configHome: root }, capabilities, nativeQualification: 'unverified' };
+  let reason = details?.error?.message || details?.reason || null;
+  if (!reason && child.status !== 0) {
+    try { reason = JSON.parse(child.stderr)?.error?.message || null; } catch { reason = null; }
+  }
+  return { schema: 1, host: options.host, status: child.status === 0 ? 'ok' : 'failed', exitCode: child.status ?? 1, details, roots: { configHome: root },
+    ...(reason ? { reason } : {}), ...(details.discovery ? { discovery: details.discovery } : {}), capabilities, nativeQualification: 'unverified' };
 }
 
 function exportPlugin(options) {
@@ -122,23 +131,33 @@ export function upgradeHostResultOf(argv) {
     options.skillsHome ||= process.env.AE_SKILLS_HOME;
     let integration;
     try {
-      const roots = resolveHostRoots(options);
-      const delegation = personalDelegationSelection({ ...options, ...roots });
-      integration = runHostSetup({ ...options, requireExisting: true, personalAgents: delegation.personalAgents, validatePublication: delegation.validatePublication });
+      if (Object.hasOwn(legacy, options.host)) {
+        const target = legacy[options.host];
+        const root = options.configHome || (target === 'intellij' ? resolveIntelliJHome() : resolveCopilotHome());
+        const lock = readLock(root, { strict: true });
+        if (!lock || !Array.isArray(lock.targets) || !lock.targets.includes(target)) throw new Error('No existing Copilot lock. Run ae install or ae host setup.');
+        integration = runLegacy({ ...options, requireExisting: true });
+      } else {
+        const roots = resolveHostRoots(options);
+        const delegation = personalDelegationSelection({ ...options, ...roots });
+        integration = runHostSetup({ ...options, requireExisting: true, personalAgents: delegation.personalAgents, validatePublication: delegation.validatePublication });
+      }
     } catch (error) {
       integration = { schema: 1, mode: 'host', verb: 'setup', host: options.host, status: 'failed', exitCode: 2, configured: false,
         nativeQualification: 'unverified', actions: [], conflicts: [], preserved: [], capabilities: {}, limitations: [], reason: error.message };
     }
-    const skipWorkspace = integration.roots && !options.workspaceExplicit && isImplicitNonWorkspaceCwd(options.workspace, integration.roots.home);
-    const workspace = integration.roots
+    const skipWorkspace = integration.roots?.home && !options.workspaceExplicit && isImplicitNonWorkspaceCwd(options.workspace, integration.roots.home);
+    const computedWorkspace = integration.roots?.home
       ? (skipWorkspace
         ? unselectedWorkspaceOutcome({ workspace: options.workspace, home: integration.roots.home })
         : readWorkspaceOutcome({ workspace: options.workspace, ...integration.roots, copilotHome: integration.roots.configHome }))
       : null;
+    const child = integration.details && typeof integration.details === 'object' && !Array.isArray(integration.details) ? integration.details : {};
+    const workspace = child.workspace ?? computedWorkspace;
     return {
       command: 'upgrade', version: JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version,
-      dryRun: Boolean(options.dryRun), installation: { status: 'current', runtime: path.join(packageRoot, 'bin/ae.mjs') },
-      integration, workspace, checkReadiness: workspace?.checkReadiness ?? null, exitCode: integration.exitCode,
+      dryRun: Boolean(options.dryRun), installation: child.installation || { status: 'current', runtime: path.join(packageRoot, 'bin/ae.mjs') },
+      integration, workspace, checkReadiness: child.checkReadiness ?? workspace?.checkReadiness ?? null, exitCode: integration.exitCode,
     };
   } catch (error) { return { command: 'upgrade', status: 'failed', exitCode: 2, reason: error.message }; }
 }

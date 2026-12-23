@@ -80,6 +80,8 @@ ae doctor --target vscode       # health of the installed surface
 
 The installer writes one flat Copilot hook bundle under the selected `COPILOT_HOME/hooks`. Both VS Code session targets can use this format. The Copilot harness discovers its user hooks from `COPILOT_HOME` or `~/.copilot`; `chat.hookFilesLocations` is for the legacy Local harness. If you selected a custom Copilot home, make that same home available to the session's execution host. The hook launcher and workspace-bound MCP server use the Node executable selected during setup. If Node moves, rerun `ae upgrade` from the intended Node installation using the same home overrides.
 
+Refresh an existing Copilot install with `ae upgrade --host copilot-vscode` (or `copilot-cli`, `copilot-intellij`). `ae upgrade --require-existing` refuses the upgrade when the selected lock is missing. Remove VS Code or CLI with `ae uninstall --target vscode` (or `cli`). Remove IntelliJ with `ae host remove --host copilot-intellij`. `ae uninstall --target` refuses a Copilot home shared by multiple surfaces; run `ae uninstall` without `--target` only when removing all of them.
+
 `ae doctor --target vscode` checks installed assets and exercises hook scripts in a fixture. In the actual Copilot session, check the Session Target and look for AE under **Chat: Open Customizations → Hooks / MCP Servers**. Confirm that an AE tool runs against the checkout shown in the session. Follow the [VS Code delivery qualification](reference/vscode-delivery-qualification.md) for the full check.
 
 ## Details
