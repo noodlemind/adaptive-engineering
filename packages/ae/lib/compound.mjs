@@ -20,7 +20,7 @@ import { EXIT } from './style.mjs';
 import { positionalsOf } from './positionals.mjs';
 import { deriveGitContext } from './git-context.mjs';
 import { assertNoSymlinkAncestors, writeFileContainedExclusive, readFileNoFollow, readBoundedInput } from './fs-safe.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { completeAfterLearning, withPlanUpdateLock } from './plan-update.mjs';
 import { proofPrerequisites } from './completion.mjs';
 import { recordHash, readReviewRecord, publishReviewRecord, runtimeRecordPath } from './review.mjs';
 import { learningPointerRel, publicationTarget, learningPublicationCurrent } from './learning-record.mjs';
@@ -473,8 +473,9 @@ async function runLearningDecision({ workspace, copilotHome, flags, log }) {
   compatible(existing);
   const publish = captureDate => runInsightCompound({ workspace, copilotHome, flags: { ...flags, plan: selected.plan.path, title: decision.title, body: decision.body, category: decision.category, tags: Array.isArray(decision.tags) ? decision.tags.join(',') : '', trigger: decision.trigger, claim: decision.claim, evidenceQuote: null, evidenceFingerprint: decision.evidence_sha256 ? { sha256: decision.evidence_sha256, bytes: decision.evidence_bytes } : null, captureDate, operationSuffix: operation.slice(0, 16), publicationScope: decision.scope || 'private' }, log, kind: 'fix', home, authorizedPlan: selected.plan });
   if (flags.dryRun) return decision.decision === 'publish' ? { ...publish(existing?.captureDate), dryRun: true } : { pass: true, exitCode: 0, dryRun: true, decision: decision.decision, path: null, indexed: null };
-  publishReviewRecord(recordRoot, 'learning/.ready.json', { version: 1 }, { home });
   const pointer = learningPointerRel(selected.plan.path);
+  const replay = flags.complete && selected.plan.status === 'done';
+  if (!replay) publishReviewRecord(recordRoot, 'learning/.ready.json', { version: 1 }, { home });
   return withPlanUpdateLock(runtimeRecordPath(recordRoot, pointer, { home }), () => withPlanUpdateLock(runtimeRecordPath(recordRoot, rel, { home }), () => {
     const prior = readReviewRecord(recordRoot, rel, { home });
     compatible(prior);
@@ -486,9 +487,14 @@ async function runLearningDecision({ workspace, copilotHome, flags, log }) {
         if (authority && !authority.authorized) return { pass: false, exitCode: 2, kind: 'fix', path: null, indexed: null,
           blockedReason: `Memory decision required: ${authority.reason}`, memoryDecision: memory, learningRecord: rel };
       }
+      if (replay) {
+        if (readReviewRecord(recordRoot, pointer, { home })?.operation !== operation) throw new Error('Completed work has a different learning decision');
+        return { ...prior.result, learningRecord: rel, replayed: true };
+      }
       publishReviewRecord(recordRoot, pointer, { version: 1, operation, record: rel }, { home });
       return { ...prior.result, learningRecord: rel, replayed: true, ...recordFeedback(prior) };
     }
+    if (replay) throw new Error('Completed work requires the original, current learning decision');
     if (feedbackError) throw feedbackError;
     const pending = prior ? { ...prior, digest, ...(destination ? { destination } : {}) } : { version: 1, operation, digest, decision, ...(destination ? { destination } : {}), proof: checked.value, captureDate: new Date().toISOString().slice(0, 10), state: 'pending' };
     const fresh = proofPrerequisites({ workspace, plan: selected.plan, copilotHome });
@@ -751,5 +757,12 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {} }
 }
 
 export async function runCompound(options) {
-  return runCompoundCore(options);
+  const result = await runCompoundCore(options);
+  const { flags } = options;
+  if (flags.complete && result.pass && result.exitCode === 0) {
+    result.completed = completeAfterLearning({ ...options, planPath: result.plan || flags.plan });
+    result.terminal = result.completed.ok && !flags.dryRun;
+    if (!result.completed.ok) result.exitCode = 1;
+  }
+  return result;
 }

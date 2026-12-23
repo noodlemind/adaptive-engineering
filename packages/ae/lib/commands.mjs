@@ -72,7 +72,6 @@ import { collectHostUsage, mergeHostUsage } from './host-telemetry/index.mjs';
 import * as store from './telemetry-store.mjs';
 import { runValidatePlan } from './validate-plan.mjs';
 import { runCompound, runEvidenceMatch, compoundStrayArgumentsError } from './compound.mjs';
-import { updatePlanDecision } from './plan-update.mjs';
 import { CONSOLIDATION_THRESHOLD, consolidateStatus } from './knowledge/consolidate.mjs';
 import { runCorrect, runRemember } from './knowledge/remember.mjs';
 import { setLearningStatus } from './knowledge/lifecycle.mjs';
@@ -1435,42 +1434,7 @@ export async function cmdCompound(argv, ctx = {}) {
     return match.exitCode;
   }
   const result = await runCompound({ workspace, copilotHome, flags, log: logger });
-  let finalExit = result.exitCode;
-  if (flags.complete && result.exitCode === 0 && result.pass) {
-    const planPath = result.plan || flags.plan;
-    const home = flags.harnessHome || harnessGlobalHome();
-    if (!planPath) {
-      result.completed = { ok: false, status: 'blocked', revision: null, error: 'no plan associated with compound result' };
-      finalExit = 1;
-    } else {
-      try {
-        const plan = loadPlan(workspace, planPath, { home });
-        if (!plan) throw new Error('plan is unreadable');
-        const expect = planRevision(plan.text);
-        const compRes = updatePlanDecision({
-          workspace,
-          home,
-          planPath: plan.path,
-          input: { version: 1, id: 'op-compound-complete', action: 'complete', expect },
-          copilotHome,
-          dryRun: flags.dryRun,
-          flags,
-        });
-        const ok = compRes.status === 'ok';
-        result.completed = {
-          ok,
-          status: compRes.status,
-          revision: compRes.revision || expect,
-          completion: compRes.completion || null,
-          error: ok ? null : ((compRes.missing || []).join('; ') || 'completion blocked'),
-        };
-        if (!ok) finalExit = 1;
-      } catch (err) {
-        result.completed = { ok: false, status: 'blocked', revision: null, error: err?.message || String(err) };
-        finalExit = 1;
-      }
-    }
-  }
+  const finalExit = result.exitCode;
   writeEvent(workspace, flags, {
     type: 'compound',
     command: 'compound',
@@ -1492,7 +1456,7 @@ export async function cmdCompound(argv, ctx = {}) {
       plan: result.plan || null,
       verificationEvidence: result.verificationEvidence || null,
       ...(result.blockedReason ? { blockedReason: result.blockedReason } : {}),
-      ...(result.completed ? { completed: result.completed } : {}),
+      ...(result.completed ? { completed: result.completed, terminal: result.terminal } : {}),
     } : result);
   } else {
     if (result.pass && result.kind === 'insight') {

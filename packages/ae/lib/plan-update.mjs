@@ -320,7 +320,16 @@ function structuredPlanUpdate({ workspace, full, input, flags, dryRun, home }) {
     if (!existing && fs.lstatSync(runtimeRecordPath(recordRoot, rel, { home: recordHome }), { throwIfNoEntry: false })) throw usage('operation identity has a corrupt journal');
     const operation = reviewHash({ plan: plan.path, inputDigest });
     if (existing && (existing.version !== 1 || existing.operation !== operation || existing.inputDigest !== inputDigest || existing.plan !== plan.path || existing.value?.plan !== plan.path || existing.value?.before !== input.expect || existing.value?.action !== input.action || typeof existing.value?.text !== 'string' || planRevision(existing.value.text) !== existing.value.after || reviewHash(existing.value) !== existing.integrity)) throw usage('operation identity has different or corrupt payload — each plan-update call with a new payload must use a fresh unique id (e.g. "op-start", "op-prog-1", "op-done")');
-    if (existing?.state === 'completed') return { ...existing.result, workflow: planWorkflow(plan, { workspace }), replayed: true, currentRevision: planRevision(plan.text), current: planRevision(plan.text) === existing.value.after && inspectHostIntent({ workspace, home: recordHome, planPath: plan.path, revision: planRevision(plan.text) }).state !== 'pending' && intentSourcesCheck(plan, workspace).pass && gapEvidenceCheck(workspace, plan).pass && validatePlanSchema(plan).pass && (input.action !== 'complete' || validateCompletion({ workspace, plan, copilotHome }).pass), allowedNextActions: ['Inspect current state; a replay does not renew an expired gate'] };
+    if (existing?.state === 'completed') {
+      const currentRevision = planRevision(plan.text);
+      const completion = input.action === 'complete' ? validateCompletion({ workspace, plan, copilotHome }) : null;
+      const current = currentRevision === existing.value.after
+        && inspectHostIntent({ workspace, home: recordHome, planPath: plan.path, revision: currentRevision }).state !== 'pending'
+        && intentSourcesCheck(plan, workspace).pass && gapEvidenceCheck(workspace, plan).pass && validatePlanSchema(plan).pass
+        && (!completion || (completion.pass && completion.record === existing.result?.completion && existing.result.revision === currentRevision));
+      return { ...existing.result, workflow: planWorkflow(plan, { workspace }), replayed: true, currentRevision, current,
+        allowedNextActions: ['Inspect current state; a replay does not renew an expired gate'] };
+    }
     if (existing && existing.state !== 'pending') throw usage('operation state is invalid');
     const current = planRevision(plan.text);
     if (existing ? ![existing.value.before, existing.value.after].includes(current) : input.expect !== current) throw usage('stale plan revision; reread before accepting a new decision');
@@ -380,6 +389,31 @@ export function updatePlanDecision({ workspace, home, planPath, input, copilotHo
   if (input?.action === 'convert') throw usage('Extended domain/experiment conversions are not supported in single-repo mode');
   const full = resolvePlanUpdateFile(workspace, planPath, { home });
   return structuredPlanUpdate({ workspace, full, input, flags: { ...flags, copilotHome }, dryRun, home });
+}
+
+export function completeAfterLearning({ workspace, planPath, copilotHome, flags }) {
+  const home = flags.harnessHome || harnessGlobalHome();
+  const blocked = error => ({ ok: false, status: 'blocked', revision: null, error });
+  try {
+    if (!planPath) return blocked('no plan associated with compound result');
+    const plan = loadPlan(workspace, planPath, { home });
+    if (!plan) return blocked('plan is unreadable');
+    const id = 'op-compound-complete';
+    let expect = planRevision(plan.text);
+    if (plan.status === 'done') {
+      const rel = `operations/plans/${reviewHash({ plan: plan.path, operation: id })}.json`;
+      const prior = readReviewRecord(planRecordRoot(workspace, plan), rel, { home: planHome(workspace, plan, home) });
+      if (prior?.value?.after !== expect) return blocked('The completed plan has changed or its operation is missing');
+      expect = prior.value.before;
+    }
+    const result = updatePlanDecision({ workspace, home, planPath: plan.path, copilotHome, flags, dryRun: flags.dryRun,
+      input: { version: 1, id, action: 'complete', expect } });
+    if (result.replayed && !result.current) return blocked('Completion is stale. Check the current plan and evidence.');
+    if (result.status !== 'ok') return blocked(result.missing?.join('; ') || 'completion blocked');
+    return { ok: true, status: 'ok', revision: result.revision, completion: result.completion, replayed: Boolean(result.replayed) };
+  } catch (error) {
+    return blocked(error.message);
+  }
 }
 
 export async function cmdPlanUpdate(argv) {

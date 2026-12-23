@@ -96,6 +96,8 @@ test('init-repo --attach cli writes AGENTS.md, stages external plugin, and is id
   assert.match(agents, /--verify --complete --compact/);
   assert.match(agents, /FULL related test files/);
   assert.match(agents, /Run each `ae` command standalone/);
+  assert.match(agents, /terminal.*report/i);
+  assert.doesNotMatch(agents, /Separate completion/);
   assert.match(agents, /<<'EOF'/);
   assert.match(agents, /root cause\/origin/);
   assert.doesNotMatch(agents, /trustOnly/);

@@ -204,6 +204,52 @@ test('review assemble --verify --complete validates flags and completes plan ato
   assert.equal(ok.completed.ok, true);
 });
 
+test('completion retries preserve one receipt and never rerun checks or replace a decision', t => {
+  const f = fixture(t);
+  const plan = createStartedPlan(f);
+  const common = ['--workspace', f.workspace, '--ae-home', f.home, '--copilot-home', f.copilotHome, '--plan', plan, '--compact', '--json'];
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'def is_enabled(v):\n    return v in ("true", "1")\n');
+  const prepared = f.ae(['review', 'prepare', '--base', 'HEAD', ...common]);
+  assert.equal(prepared.status, 0, prepared.stdout);
+  const packet = JSON.parse(prepared.stdout);
+  const review = fillTemplate(packet.assembleTemplate, packet.relatedTests[0]);
+  const learning = { operation: 'fix-flags', decision: 'no-learning', rationale: 'Local convention only' };
+  const assemble = input => f.ae(['review', 'assemble', ...common, '--packet', 'latest', '--base', 'HEAD', '--verify', '--complete', '--file', '-'], input);
+  const compound = decision => f.ae(['compound', ...common, '--learning-decision', '-', '--complete'], decision);
+  const input = { ...review, learning_decision: learning };
+  const first = assemble(input);
+  assert.equal(first.status, 0, first.stderr || first.stdout);
+  const receipt = JSON.parse(first.stdout);
+  const stored = () => fs.readdirSync(f.home, { recursive: true })
+    .filter(file => /(?:evidence|learning|completions|operations|reviews)\/.*\.json$/.test(file))
+    .map(file => [file, fs.statSync(path.join(f.home, file)).mtimeMs]).sort();
+  const before = stored();
+  assert.ok(before.some(([file]) => file.includes('evidence/history/')));
+  const retry = compound(learning);
+  assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+  assert.equal(receipt.terminal, true);
+  assert.equal(receipt.nextAction, null);
+  assert.match(receipt.completed.completion, /^[a-f0-9]{64}$/);
+  for (const replay of [retry, assemble(input)]) {
+    assert.equal(replay.status, 0, replay.stderr || replay.stdout);
+    const result = JSON.parse(replay.stdout);
+    assert.equal(result.terminal, true);
+    assert.equal(result.completed.replayed, true);
+    assert.equal(result.completed.completion, receipt.completed.completion);
+    assert.equal(result.completed.revision, receipt.completed.revision);
+  }
+  assert.notEqual(compound({ ...learning, rationale: 'Different' }).status, 0);
+  assert.notEqual(compound({ ...learning, operation: 'other' }).status, 0);
+  const changed = structuredClone(input);
+  changed.results[0].residual_risks = ['Unresolved issue'];
+  assert.notEqual(assemble(changed).status, 0);
+  assert.equal(compound(learning).status, 0);
+  fs.appendFileSync(path.join(f.workspace, 'src/flags.py'), '\n');
+  assert.notEqual(compound(learning).status, 0);
+  assert.notEqual(assemble(input).status, 0);
+  assert.deepEqual(stored(), before);
+});
+
 test('review assemble --verify --complete refuses compound/complete when verify fails', t => {
   const f = fixture(t, { exitCode: 1 });
   const plan = createStartedPlan(f);

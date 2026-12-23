@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { runCompound } from './compound.mjs';
 import { planRecordRoot, planHome } from './plan-authority.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -435,9 +436,19 @@ export async function reviewResultOf(argv) {
     const { findingVerification } = await import('./decision-agent.mjs');
     verificationFor = requestId => findingVerification({ workspace, home: flags.harnessHome, requestId });
   }
-  const result = assembleReview({ workspace, plan, home: flags.harnessHome, packetId: effectivePacketId, input: normalizedInput, copilotHome, dryRun: flags.dryRun, verificationFor });
+  const replay = flags.complete && plan?.status === 'done' && !flags.dryRun;
+  const result = assembleReview({ workspace, plan, home: flags.harnessHome, packetId: effectivePacketId, input: normalizedInput, copilotHome, dryRun: flags.dryRun || replay, verificationFor });
   let verifySummary = null;
-  if (flags.verify && result.status === 'ok' && !flags.dryRun) {
+  if (replay) {
+    const latest = readReviewRecord(recordRoot, `reviews/latest/${reviewKey(plan)}.json`, { home: recordHome });
+    const evidence = readEvidence(recordRoot, plan.path, { home: recordHome });
+    if (result.status !== 'ok' || latest?.id !== result.id || evidence?.binding?.base !== (flags.base || 'HEAD')
+      || evidence.outcome !== 'passed' || !readReviewRecord(recordRoot, result.observationPath, { home: recordHome })) {
+      throw usage('A completed plan requires the original review and current verification evidence');
+    }
+    verifySummary = { outcome: evidence.outcome, evidencePath: evidence.evidencePath,
+      checksPassed: evidence.checks.filter(c => c.status === 'passed').length, failedChecks: [], scopeViolations: [], nextAction: null, replayed: true };
+  } else if (flags.verify && result.status === 'ok' && !flags.dryRun) {
     const { runVerify } = await import('./verify.mjs');
     const verifyRes = await runVerify({
       workspace,
@@ -478,12 +489,6 @@ export async function reviewResultOf(argv) {
   let compoundSummary = null;
   let completedSummary = null;
   if (flags.complete && result.status === 'ok' && verifySummary?.outcome === 'passed' && !flags.dryRun) {
-    const [{ runCompound }, { updatePlanDecision }, { planRevision }, { harnessGlobalHome }] = await Promise.all([
-      import('./compound.mjs'),
-      import('./plan-update.mjs'),
-      import('./plan-decisions.mjs'),
-      import('./paths.mjs'),
-    ]);
     const targetPlanPath = plan?.path || flags.plan || readSession(workspace, { home: flags.harnessHome || flags.home })?.activePlan || null;
     const compoundRes = await runCompound({
       workspace,
@@ -502,37 +507,7 @@ export async function reviewResultOf(argv) {
       decision: compoundRes.decision || compoundRes.kind || null,
       blockedReason: compoundRes.blockedReason || null,
     };
-    if (compoundRes.pass && compoundRes.exitCode === 0) {
-      const completePlanPath = compoundRes.plan || targetPlanPath;
-      const home = flags.harnessHome || harnessGlobalHome();
-      if (!completePlanPath) {
-        completedSummary = { ok: false, status: 'blocked', revision: null, error: 'no plan associated with compound result' };
-      } else {
-        try {
-          const reloaded = loadPlan(workspace, completePlanPath, { home });
-          if (!reloaded) throw new Error('plan is unreadable');
-          const expect = planRevision(reloaded.text);
-          const compRes = updatePlanDecision({
-            workspace,
-            home,
-            planPath: reloaded.path,
-            input: { version: 1, id: 'op-compound-complete', action: 'complete', expect },
-            copilotHome,
-            dryRun: false,
-            flags,
-          });
-          const ok = compRes.status === 'ok';
-          completedSummary = {
-            ok,
-            status: compRes.status,
-            revision: compRes.revision || expect,
-            error: ok ? null : ((compRes.missing || []).join('; ') || 'completion blocked'),
-          };
-        } catch (err) {
-          completedSummary = { ok: false, status: 'blocked', revision: null, error: err?.message || String(err) };
-        }
-      }
-    }
+    completedSummary = compoundRes.completed;
   }
   const recordPath = `reviews/records/${result.id}.json`;
   if (flags.compact) {
@@ -544,7 +519,7 @@ export async function reviewResultOf(argv) {
       ...missingReviewers.map(reviewer => ({ reviewer, reason: 'missing' })),
       ...reviewerErrors,
     ];
-    let nextAction = verifySummary?.nextAction ?? null;
+    let nextAction = flags.complete ? null : verifySummary?.nextAction ?? null;
     if (result.status === 'blocked') {
       const flowErr = reviewerErrors.some(e => e.reviewer === FLOW_REVIEWER && e.errors.some(m => /flow_ledger/i.test(m)));
       const names = [...new Set([...missingReviewers, ...reviewerErrors.map(e => e.reviewer).filter(Boolean)])];
@@ -554,6 +529,10 @@ export async function reviewResultOf(argv) {
       const planArg = plan?.path || flags.plan || '<path>';
       const recovery = verifySummary.nextAction || `Fix failing checks (${failedNames}).`;
       nextAction = `${recovery} After edits, re-run ae review prepare --plan ${planArg} --base HEAD --compact --json and ae review assemble --plan ${planArg} --packet latest --base HEAD --verify --complete --compact --file - --json.`;
+    } else if (compoundSummary && !compoundSummary.pass) {
+      nextAction = compoundSummary.blockedReason || 'Resolve the learning decision.';
+    } else if (completedSummary && !completedSummary.ok) {
+      nextAction = completedSummary.error;
     }
     const findings = result.findings || [];
     return {
@@ -570,7 +549,7 @@ export async function reviewResultOf(argv) {
       findings,
       ...(verifySummary ? { verify: verifySummary } : {}),
       ...(compoundSummary ? { compound: compoundSummary } : {}),
-      ...(completedSummary ? { completed: completedSummary } : {}),
+      ...(completedSummary ? { completed: completedSummary, terminal: completedSummary.ok } : {}),
     };
   }
   const rendered = renderReview({ ...result, recordPath });
@@ -583,7 +562,7 @@ export async function reviewResultOf(argv) {
     persisted: !flags.dryRun,
     ...(verifySummary ? { verify: verifySummary } : {}),
     ...(compoundSummary ? { compound: compoundSummary } : {}),
-    ...(completedSummary ? { completed: completedSummary } : {}),
+    ...(completedSummary ? { completed: completedSummary, terminal: completedSummary.ok } : {}),
   };
 }
 

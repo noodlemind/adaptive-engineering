@@ -74,7 +74,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
       'Fix the root cause/origin. Verify each requirement, example and boundary case. Run FULL related test files using workspaceIntel.runtimes. Report only executed tests.',
       '3. `ae review prepare --plan <path> --base HEAD --compact --json`. Inspect impactFiles, relatedTests, recommendedTestCmd and every probeHint. Run missing tests and resolve gaps.',
       '4. Fill assembleTemplate from actual reviews. Mark finished reviewers completed. For all 8 flow_class rows use one entry, single <file>:<line> hops and verdict pass|defect|gap|not-applicable. Pass requires an existing test path, gap requires test:null, finding:null unless defect. Include a truthful top-level learning_decision, e.g. {"operation":"op-compound-1","decision":"no-learning","rationale":"..."}.',
-      'Submit to `ae review assemble --plan <path> --packet latest --base HEAD --verify --complete --compact --file - --json`. Require status ok, verify.outcome passed and completed.ok true. Follow nextAction. Separate completion: `ae compound --plan <path> --learning-decision - --complete --compact --json`.',
+      'Submit to `ae review assemble --plan <path> --packet latest --base HEAD --verify --complete --compact --file - --json`. Require status ok, verify.outcome passed and completed.ok true. When terminal is true, report the result immediately. Otherwise follow nextAction.',
       '- Skill/specialist ref: `ae get --reference skills/engineer/SKILL.md --json` (or `agents/<name>.agent.md`)',
       '',
     );
