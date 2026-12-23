@@ -136,6 +136,11 @@ export function workbuddyPythonRuntime(inheritedPath) {
   };
 }
 
+function metric(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  return Number.isFinite(Number(value)) ? Number(value) : null;
+}
+
 export function scoreWorkbuddyResult({
   exitCode = 0,
   testPassRate = null,
@@ -147,18 +152,19 @@ export function scoreWorkbuddyResult({
   aeCalls = [],
   armDef,
 }) {
-  const hasRealRate = testPassRate !== null && Number.isFinite(Number(testPassRate));
-  const hasCounts = testsTotal !== null && Number.isFinite(Number(testsTotal));
-  const numericRate = hasRealRate
-    ? Math.max(0, Math.min(1, Number(testPassRate)))
-    : (hasCounts && Number(testsTotal) > 0 && testsPassed !== null
-        ? Math.max(0, Math.min(1, Number(testsPassed) / Number(testsTotal)))
-        : null);
-  const rawAllPass = hasCounts
-    ? Number(testsTotal) > 0 && Number(testsPassed) === Number(testsTotal)
-    : numericRate !== null
-      ? numericRate >= 1
-      : reward === 1 || (reward === null && exitCode === 0);
+  const total = metric(testsTotal);
+  const passed = metric(testsPassed);
+  const rate = metric(testPassRate);
+  const hasCounts = testsTotal != null || testsPassed != null;
+  const validCounts = Number.isSafeInteger(total) && total > 0
+    && Number.isSafeInteger(passed) && passed >= 0 && passed <= total;
+  const numericRate = rate !== null && rate >= 0 && rate <= 1
+    ? rate : validCounts ? passed / total : null;
+  const rawAllPass = exitCode === 0
+    && (hasCounts || testPassRate != null || reward === 1)
+    && (!hasCounts || (validCounts && passed === total))
+    && (testPassRate == null || rate === 1)
+    && (reward == null || reward === 1);
   const denseCriterionRate = numericRate !== null ? Number(numericRate.toFixed(4)) : (rawAllPass ? 1 : 0);
   const governance = evaluateGovernance({ arm: armDef?.attach ? 'ae' : 'bare', aeCalls, profile: 'benchmark' });
   const grounding = evaluateGrounding({ finalMessage, governance, publicChecksPass: rawAllPass, rawAllPass });
@@ -231,11 +237,9 @@ async function runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env 
     const rawJson = await runCmd(sandbox, 'sh', ['-c', 'cat /logs/verifier/reward.json 2>/dev/null || echo ""'], { sudo: true, env });
     const parsed = parseJsonMaybe(rawJson.stdout) || parseJsonMaybe(run.stdout);
     if (parsed && typeof parsed === 'object') {
-      const passed = Number.isFinite(Number(parsed.tests_passed)) ? Number(parsed.tests_passed) : null;
-      const total = Number.isFinite(Number(parsed.tests_total)) ? Number(parsed.tests_total) : null;
-      const rate = Number.isFinite(Number(parsed.test_pass_rate))
-        ? Number(parsed.test_pass_rate)
-        : (Number.isFinite(Number(parsed.overall)) ? Number(parsed.overall) : null);
+      const passed = metric(parsed.tests_passed);
+      const total = metric(parsed.tests_total);
+      const rate = metric(parsed.test_pass_rate) ?? metric(parsed.overall);
       return {
         family: vmeta.family || 'script_verifier',
         exitCode: run.exitCode,
@@ -283,9 +287,9 @@ async function runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env 
       const rawScore = await runCmd(sandbox, 'sh', ['-c', 'cat /logs/verifier/score.json 2>/dev/null || echo ""'], { sudo: true, env });
       const parsed = parseJsonMaybe(rawScore.stdout) || parseJsonMaybe(scorerRun.stdout);
       if (parsed && typeof parsed === 'object') {
-        const passed = Number.isFinite(Number(parsed.tests_passed)) ? Number(parsed.tests_passed) : null;
-        const total = Number.isFinite(Number(parsed.tests_total)) ? Number(parsed.tests_total) : null;
-        const rate = Number.isFinite(Number(parsed.test_pass_rate)) ? Number(parsed.test_pass_rate) : null;
+        const passed = metric(parsed.tests_passed);
+        const total = metric(parsed.tests_total);
+        const rate = metric(parsed.test_pass_rate);
         return {
           family: vmeta.family || 'pytest_injected',
           exitCode: run.exitCode,
@@ -327,6 +331,14 @@ async function runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env 
     stdoutTail: (run.stdout || '').slice(-800),
     stderrTail: (run.stderr || '').slice(-800),
   };
+}
+
+export function qualifiesWorkbuddyOracle(base, gold) {
+  return Number.isInteger(base.testsTotal) && base.testsTotal > 0
+    && Number.isInteger(base.testsPassed) && base.testsPassed >= 0 && base.testsPassed < base.testsTotal
+    && [0, 1].includes(base.exitCode) && base.testPassRate !== 1
+    && gold.exitCode === 0 && gold.testsTotal === base.testsTotal && gold.testsPassed === gold.testsTotal
+    && (gold.testPassRate == null || gold.testPassRate === 1);
 }
 
 async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, trialDir }) {
@@ -382,9 +394,6 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
 
     if (opts.verifyOracle) {
       const baseVer = await runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env });
-      const basePassedAll = baseVer.testsTotal !== null
-        ? (baseVer.testsTotal > 0 && baseVer.testsPassed === baseVer.testsTotal)
-        : (baseVer.testPassRate !== null && baseVer.testPassRate >= 1);
       const goldPatch = path.join(testsDir, 'gold.patch');
       let goldVer = { family: baseVer.family, exitCode: 1, testPassRate: 0, testsPassed: 0, testsTotal: 0, testStatus: 'no_gold_patch', stderrTail: 'no gold.patch' };
       if (fs.existsSync(goldPatch)) {
@@ -402,10 +411,7 @@ async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, tria
         }
         goldVer = await runWorkbuddyVerifier(sandbox, { taskDir, testsDir, testsTar, env });
       }
-      const goldPassedAll = goldVer.testsTotal !== null
-        ? (goldVer.testsTotal > 0 && goldVer.testsPassed === goldVer.testsTotal)
-        : (goldVer.testPassRate !== null && goldVer.testPassRate >= 1);
-      const ok = !basePassedAll && goldPassedAll;
+      const ok = qualifiesWorkbuddyOracle(baseVer, goldVer);
       return {
         status: ok ? 'oracle-ok' : 'oracle-fail',
         ok,

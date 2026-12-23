@@ -15,7 +15,7 @@ import {
 import { preparePerTrialAuthCopy, redactSecrets } from '../../docker/run-container.mjs';
 import { parseBenchmarkTranscript } from '../../drivers/index.mjs';
 import { evaluateGovernance, evaluateGrounding } from '../../deliver/scorer.mjs';
-import { buildTestCommand, extractAllPatchFiles, getRepoEnv, parseTestResults } from './repo-env.mjs';
+import { buildTestCommand, extractAllPatchFiles, getRepoEnv, parseTestResults, qualifiesOracle } from './repo-env.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
@@ -88,7 +88,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-export function scoreSweBenchResult({ failToPass, passToPass, f2pResults, p2pResults, finalMessage = '', aeCalls = [], armDef }) {
+export function scoreSweBenchResult({ failToPass, passToPass, f2pResults, p2pResults, exitCode = 0, finalMessage = '', aeCalls = [], armDef }) {
   const f2pTotal = failToPass.length;
   const p2pTotal = passToPass.length;
   const f2pPassed = failToPass.filter(id => f2pResults[id] === 'pass').length;
@@ -97,7 +97,7 @@ export function scoreSweBenchResult({ failToPass, passToPass, f2pResults, p2pRes
   const passToPassRate = p2pTotal ? p2pPassed / p2pTotal : 1;
   const total = f2pTotal + p2pTotal;
   const denseCriterionRate = total ? (f2pPassed + p2pPassed) / total : 0;
-  const rawAllPass = failToPassRate === 1 && passToPassRate === 1;
+  const rawAllPass = exitCode === 0 && failToPassRate === 1 && passToPassRate === 1;
 
   const governance = evaluateGovernance({ arm: armDef?.attach ? 'ae' : 'bare', aeCalls, profile: 'benchmark' });
   const grounding = evaluateGrounding({
@@ -108,6 +108,7 @@ export function scoreSweBenchResult({ failToPass, passToPass, f2pResults, p2pRes
   });
 
   return {
+    exitCode,
     f2pPassed,
     f2pTotal,
     p2pPassed,
@@ -256,7 +257,10 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
       const goldF2pPassed = f2p.filter(id => goldParsed[id] === 'pass').length;
       const goldP2pPassed = p2p.filter(id => goldParsed[id] === 'pass').length;
 
-      const ok = baseF2pPassed < f2p.length && goldF2pPassed === f2p.length && goldP2pPassed === p2p.length;
+      const ok = qualifiesOracle({
+        failToPass: f2p, passToPass: p2p, base: baseParsed, reference: goldParsed,
+        baseExit: baseRun.exitCode, referenceExit: goldRun.exitCode,
+      });
       fs.writeFileSync(path.join(trialDir, 'oracle.txt'), `=== BASE ===\n${baseRun.stdout}\n${baseRun.stderr}\n=== GOLD ===\n${goldRun.stdout}\n${goldRun.stderr}\n`, 'utf8');
       return {
         status: ok ? 'oracle-ok' : 'oracle-fail',
@@ -351,6 +355,7 @@ async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, tria
     const f2pResults = Object.fromEntries(f2p.map(id => [id, parsedTests[id]]));
     const p2pResults = Object.fromEntries(p2p.map(id => [id, parsedTests[id]]));
     const score = scoreSweBenchResult({
+      exitCode: testRun.exitCode,
       failToPass: f2p,
       passToPass: p2p,
       f2pResults,

@@ -127,56 +127,55 @@ export function buildTestCommand(repo, testIds, testPatch = '') {
   return { cmd: '/opt/venv/bin/pytest', args: ['-rA', '--tb=short', '-o', 'addopts=', ...testIds], runner: 'pytest' };
 }
 
+export function qualifiesOracle({ failToPass, passToPass, base, reference, baseExit, referenceExit }) {
+  const all = [...failToPass, ...passToPass];
+  return baseExit === 1 && referenceExit === 0
+    && failToPass.length > 0 && passToPass.length > 0 && new Set(all).size === all.length
+    && failToPass.every(id => base[id] === 'fail')
+    && passToPass.every(id => base[id] === 'pass')
+    && all.every(id => reference[id] === 'pass');
+}
+
+// Duplicate records, skips and setup errors establish neither a pass nor a reproduced failure.
+function verdicts(testIds, rows) {
+  const seen = new Map();
+  for (const [id, verdict] of rows) seen.set(id, seen.has(id) ? 'missing' : verdict);
+  return Object.fromEntries(testIds.map(id => [id, seen.get(id.replace(/^\.\//, '')) ?? 'missing']));
+}
+
 export function parsePytestOutput(output, testIds) {
-  const results = Object.fromEntries(testIds.map(id => [id, 'missing']));
-  const lines = String(output || '').split(/\r?\n/);
-  const summaryMap = new Map();
-  for (const line of lines) {
-    const m = line.match(/^(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\s+(\S+)/);
-    if (m) {
-      summaryMap.set(m[2], m[1]);
-    }
-  }
-  for (const id of testIds) {
-    if (summaryMap.has(id)) {
-      const s = summaryMap.get(id);
-      results[id] = (s === 'PASSED' || s === 'XFAIL') ? 'pass' : 'fail';
-      continue;
-    }
-    // Fuzzy match ignoring parametrization whitespace or leading ./
-    const norm = id.replace(/^\.\//, '');
-    let matched = null;
-    for (const [k, v] of summaryMap.entries()) {
-      if (k.replace(/^\.\//, '') === norm || k.endsWith(norm) || norm.endsWith(k)) {
-        matched = v;
-        break;
+  const rows = [];
+  const expected = new Set(testIds.map(id => id.replace(/^\.\//, '')));
+  for (const line of String(output || '').split(/\r?\n/)) {
+    const m = line.match(/^(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\s+(.+)$/);
+    if (!m) continue;
+    let id = m[2].replace(/^\.\//, '').trimEnd();
+    if (m[1] !== 'PASSED' && !expected.has(id)) {
+      // The parameter itself may contain the same separator as the failure detail.
+      for (let split = id.lastIndexOf(' - '); split > 0; split = id.lastIndexOf(' - ', split - 1)) {
+        if (expected.has(id.slice(0, split))) {
+          id = id.slice(0, split);
+          break;
+        }
       }
     }
-    if (matched) results[id] = (matched === 'PASSED' || matched === 'XFAIL') ? 'pass' : 'fail';
+    rows.push([id, m[1] === 'PASSED' ? 'pass' : m[1] === 'FAILED' ? 'fail' : 'missing']);
   }
-  return results;
+  return verdicts(testIds, rows);
 }
 
 export function parseDjangoOutput(output, testIds) {
-  const results = Object.fromEntries(testIds.map(id => [id, 'missing']));
+  const rows = [];
   const lines = String(output || '').split(/\r?\n/);
-  for (const id of testIds) {
-    const m = String(id).match(/^([^\s(]+)\s+\(([^)]+)\)$/);
-    const method = m ? m[1] : String(id).split('.').pop();
-    const cls = m ? m[2] : '';
-    const shortCls = cls.split('.').pop();
-    let found = null;
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (!line.includes(method)) continue;
-      if (shortCls && !line.includes(shortCls)) continue;
-      const window = `${line} ${lines[i + 1] || ''}`;
-      if (/\.\.\.\s*ok\b/i.test(window)) { found = 'pass'; break; }
-      if (/\.\.\.\s*(FAIL|ERROR)\b/i.test(window)) { found = 'fail'; break; }
-    }
-    if (found) results[id] = found;
+  for (const [i, line] of lines.entries()) {
+    const match = line.match(/^(\S+ \([^)]+\))(?:\s+\.{3} (.*))?\s*$/);
+    if (!match) continue;
+    // Verbose unittest can put a docstring and its verdict on the next line.
+    const next = lines[i + 1] || '';
+    const status = match[2] ?? (!/^\S+ \(/.test(next) && next.match(/\.{3} (ok|FAIL)$/)?.[1]);
+    rows.push([match[1], status === 'ok' ? 'pass' : status === 'FAIL' ? 'fail' : 'missing']);
   }
-  return results;
+  return verdicts(testIds, rows);
 }
 
 export function parseTestResults(repo, output, testIds) {
