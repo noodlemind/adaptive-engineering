@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exactInterval, compare, describe, promotion } from '../analysis.mjs';
+import { exactInterval, compare, describe, promotion, summarize } from '../analysis.mjs';
 
 const arm = (name, n, wins, overrides = {}) => Array.from({ length: n }, (_, index) => ({
   id: String(index), arm: name, suite: 'workbuddy', raw: wins.includes(index), solved: wins.includes(index),
@@ -8,6 +8,19 @@ const arm = (name, n, wins, overrides = {}) => Array.from({ length: n }, (_, ind
   changed: true, turns: 2, solverMs: 2000 + index * 10, tokens: { total: 100, input: 10, output: 20, cacheRead: 60, cacheWrite: 10 },
   ...overrides,
 }));
+
+test('require every scheduled attempt and keep repeated bare results outside primary comparisons', () => {
+  const blocks = [0, 1].map(i => ({ id: String(i), suite: 'workbuddy', order: ['candidate', 'bare', 'previous', 'check', 'repeat'] }));
+  const protocol = { inputs: { blocks }, promotion: {} };
+  const rows = blocks[0].order.flatMap(name => arm(name, 2, name === 'repeat' ? [0, 1] : [1]));
+  const result = summarize(rows, protocol);
+  assert.equal(result.all.candidate.solved, 1);
+  assert.equal(result.all.vsBare.delta, 0);
+  assert.equal(result.all.vsBare.n, 2);
+  assert.equal(result.calibration.table.onlyA, 1);
+  assert.throws(() => summarize(rows.slice(1), protocol), /schedule/i);
+  assert.throws(() => summarize([...rows, rows[0]], protocol), /schedule/i);
+});
 
 test('compare requests by identity, split discordant pairs, and reject missing or duplicated observations', () => {
   const a = arm('candidate', 8, [0, 1, 2, 4, 5, 7, 6]);

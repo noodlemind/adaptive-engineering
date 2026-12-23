@@ -105,3 +105,29 @@ export function promotion(candidate, bare, gates) {
   };
   return { checks, pass: Object.values(checks).every(Boolean) };
 }
+
+export function summarize(rows, protocol) {
+  const { blocks } = protocol.inputs;
+  const key = (suite, id, arm) => JSON.stringify([suite, id, arm]);
+  const expected = new Set(blocks.flatMap(b => b.order.map(arm => key(b.suite, b.id, arm))));
+  for (const row of rows) {
+    if (!expected.delete(key(row.suite, row.id, row.arm))) throw new Error('Unexpected or duplicate scheduled attempt');
+  }
+  if (expected.size) throw new Error('Missing scheduled attempts');
+  const select = (arm, suite) => rows.filter(row => row.arm === arm && (!suite || row.suite === suite));
+  function group(suite) {
+    const [bare, check, previous, candidate] = ['bare', 'check', 'previous', 'candidate'].map(arm => select(arm, suite));
+    return {
+      bare: describe(bare), check: describe(check), previous: describe(previous), candidate: describe(candidate),
+      vsBare: compare(candidate, bare), vsCheck: compare(candidate, check), vsPrevious: compare(candidate, previous),
+      checkVsBare: compare(check, bare), previousVsBare: compare(previous, bare),
+    };
+  }
+  const repeat = select('repeat');
+  const repeated = select('bare').filter(b => repeat.some(r => r.id === b.id && r.suite === b.suite));
+  const suites = [...new Set(blocks.map(b => b.suite))];
+  return {
+    all: group(), suites: Object.fromEntries(suites.map(s => [s, group(s)])),
+    calibration: compare(repeat, repeated), decision: promotion(select('candidate'), select('bare'), protocol.promotion),
+  };
+}
