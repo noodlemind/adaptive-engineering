@@ -341,6 +341,12 @@ export function qualifiesWorkbuddyOracle(base, gold) {
     && (gold.testPassRate == null || gold.testPassRate === 1);
 }
 
+export function workbuddyCheckPolicy(python) {
+  const checkCmd = python.command;
+  const fallbackCmd = ['/opt/venv/bin/python', '-m', 'compileall', '-q', '.'];
+  return `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(checkCmd)}\n    related_tests: py\n    max_related_tests: 2\n    fallback_command: ${JSON.stringify(fallbackCmd)}\n    fallback_proof: type-check\n    timeout_seconds: 90\n    proof: behavior\n`;
+}
+
 export async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotId, trialDir, prepared, sdk, tasksRoot = defaultTasksRoot }) {
   const taskDir = path.join(tasksRoot, taskMeta.taskId);
   const wsArchive = path.join(taskDir, 'environment', 'workspace.tar.gz');
@@ -441,9 +447,7 @@ export async function runSingleWorkbuddyTask({ taskMeta, armDef, opts, snapshotI
         return { status: 'setup-error', error: `ae init-repo failed: ${redactSecrets((initRes.stderr || initRes.stdout).slice(-600))}` };
       }
       const initData = JSON.parse(initRes.stdout);
-      const checkCmd = python.command;
-      const fallbackCmd = ['/opt/venv/bin/python', '-m', 'compileall', '-q', '.'];
-      const checksYaml = `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(checkCmd)}\n    related_tests: py\n    max_related_tests: 2\n    fallback_command: ${JSON.stringify(fallbackCmd)}\n    fallback_proof: type-check\n    timeout_seconds: 90\n    proof: behavior\n`;
+      const checksYaml = workbuddyCheckPolicy(python);
       await sandbox.writeFiles([{ path: path.posix.join(initData.authority.directory, 'checks.yaml'), content: Buffer.from(checksYaml, 'utf8') }]);
       await runCmd(sandbox, 'ae', ['trust', 'approve', '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env });
       await runCmd(sandbox, 'sh', ['-c', 'git add -A && (git diff --cached --quiet || git commit -qm ae-attach)'], { env });

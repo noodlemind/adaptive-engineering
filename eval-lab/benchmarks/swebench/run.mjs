@@ -152,6 +152,15 @@ function buildAgentCommand({ driver, provider, model, prompt }) {
   return { cmd: 'pi', args };
 }
 
+export function sweCheckPolicy(repoEnv) {
+  const isDjango = repoEnv.runner === 'django';
+  const baseCmd = isDjango
+    ? ['/opt/venv/bin/python', 'tests/runtests.py', '--parallel=1']
+    : ['/opt/venv/bin/pytest', '-q', '--maxfail=5'];
+  const relMode = isDjango ? 'django' : 'py';
+  return `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(baseCmd)}\n    related_tests: ${relMode}\n    max_related_tests: 2\n    fallback_command: ${JSON.stringify(repoEnv.checkCmd)}\n    fallback_proof: ${repoEnv.fallbackProof ?? 'type-check'}\n    timeout_seconds: 120\n    proof: behavior\n`;
+}
+
 export async function runSingleInstance({ instance, armDef, opts, snapshotId, sdk, trialDir, prepared }) {
   const repoEnv = getRepoEnv(instance.repo);
   const f2p = instance.FAIL_TO_PASS || [];
@@ -282,12 +291,7 @@ export async function runSingleInstance({ instance, armDef, opts, snapshotId, sd
         return { status: 'setup-error', error: `ae init-repo failed: ${initRes.stderr || initRes.stdout}`, wallMs: Date.now() - startedAt };
       }
       const initData = JSON.parse(initRes.stdout);
-      const isDjango = repoEnv.runner === 'django';
-      const baseCmd = isDjango
-        ? ['/opt/venv/bin/python', 'tests/runtests.py', '--parallel=1']
-        : ['/opt/venv/bin/pytest', '-q', '--maxfail=5'];
-      const relMode = isDjango ? 'django' : 'py';
-      const checksYaml = `version: 1\nchecks:\n  repo-check:\n    command: ${JSON.stringify(baseCmd)}\n    related_tests: ${relMode}\n    max_related_tests: 2\n    fallback_command: ${JSON.stringify(repoEnv.checkCmd)}\n    fallback_proof: ${repoEnv.fallbackProof ?? 'type-check'}\n    timeout_seconds: 120\n    proof: behavior\n`;
+      const checksYaml = sweCheckPolicy(repoEnv);
       await sandbox.writeFiles([{ path: path.posix.join(initData.authority.directory, 'checks.yaml'), content: Buffer.from(checksYaml, 'utf8') }]);
       await runCmd(sandbox, 'ae', ['trust', 'approve', '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env });
       await runCmd(sandbox, 'sh', ['-c', 'git add -A && (git diff --cached --quiet || git commit -qm ae-attach)'], { env });
@@ -339,34 +343,7 @@ export async function runSingleInstance({ instance, armDef, opts, snapshotId, sd
       return { status: 'setup-error', error: redactSecrets((agentRes.stderr || agentRes.stdout).slice(-1200)), driver: parsedDriver, wallMs };
     }
 
-    // 6. Reset test_patch target files (official SWE-bench protocol), then apply hidden test_patch.
-    const testPatchFiles = extractAllPatchFiles(instance.test_patch);
-    if (testPatchFiles.length > 0) {
-      const quoted = testPatchFiles.map(f => `'${f.replace(/'/g, `'\\''`)}'`).join(' ');
-      await runCmd(sandbox, 'sh', ['-c', `for f in ${quoted}; do git checkout HEAD -- "$f" 2>/dev/null || rm -f "$f"; done`], { env });
-    }
-    await sandbox.writeFiles([{ path: '/tmp/test.patch', content: Buffer.from(instance.test_patch, 'utf8') }]);
-    const applyTest = await runCmd(sandbox, 'sh', ['-c', 'git apply --whitespace=nowarn /tmp/test.patch || (command -v patch >/dev/null && patch -p1 < /tmp/test.patch)'], { env });
-    const testRun = applyTest.exitCode === 0
-      ? await runCmd(sandbox, testCmd.cmd, testCmd.args, { env, timeoutMs: 180_000 })
-      : { exitCode: 1, stdout: '', stderr: `test_patch apply failed: ${applyTest.stderr}` };
-    const testOut = `${testRun.stdout}\n${testRun.stderr}`;
-    fs.writeFileSync(path.join(trialDir, 'test-output.txt'), redactSecrets(testOut), 'utf8');
-
-    const parsedTests = parseTestResults(instance.repo, testOut, allTests, instance.test_patch);
-    const f2pResults = Object.fromEntries(f2p.map(id => [id, parsedTests[id]]));
-    const p2pResults = Object.fromEntries(p2p.map(id => [id, parsedTests[id]]));
-    const score = scoreSweBenchResult({
-      exitCode: testRun.exitCode,
-      failToPass: f2p,
-      passToPass: p2p,
-      f2pResults,
-      p2pResults,
-      finalMessage: parsedDriver.finalMessage,
-      aeCalls: parsedDriver.aeCalls,
-      armDef,
-    });
-    fs.writeFileSync(path.join(trialDir, 'score.json'), JSON.stringify(score, null, 2), 'utf8');
+    const score = await gradeSwePatch({ sandbox, env, instance, f2p, p2p, parsedDriver, armDef, trialDir });
 
     return {
       status: agentRes.exitCode === 124 ? 'timeout' : 'ok',
@@ -383,6 +360,40 @@ export async function runSingleInstance({ instance, armDef, opts, snapshotId, sd
     authCleanup?.();
     await sandbox.stop?.().catch(() => {});
   }
+}
+
+export async function gradeSwePatch({ sandbox, env, instance, f2p, p2p, parsedDriver, armDef, trialDir }) {
+  const allTests = [...f2p, ...p2p];
+  const testCmd = buildTestCommand(instance.repo, allTests, instance.test_patch);
+  // Reset test_patch target files (official SWE-bench protocol), then apply hidden test_patch.
+  const testPatchFiles = extractAllPatchFiles(instance.test_patch);
+  if (testPatchFiles.length > 0) {
+    const quoted = testPatchFiles.map(f => `'${f.replace(/'/g, `'\\''`)}'`).join(' ');
+    await runCmd(sandbox, 'sh', ['-c', `for f in ${quoted}; do git checkout HEAD -- "$f" 2>/dev/null || rm -f "$f"; done`], { env });
+  }
+  await sandbox.writeFiles([{ path: '/tmp/test.patch', content: Buffer.from(instance.test_patch, 'utf8') }]);
+  const applyTest = await runCmd(sandbox, 'sh', ['-c', 'git apply --whitespace=nowarn /tmp/test.patch || (command -v patch >/dev/null && patch -p1 < /tmp/test.patch)'], { env });
+  const testRun = applyTest.exitCode === 0
+    ? await runCmd(sandbox, testCmd.cmd, testCmd.args, { env, timeoutMs: 180_000 })
+    : { exitCode: 1, stdout: '', stderr: `test_patch apply failed: ${applyTest.stderr}` };
+  const testOut = `${testRun.stdout}\n${testRun.stderr}`;
+  fs.writeFileSync(path.join(trialDir, 'test-output.txt'), redactSecrets(testOut), 'utf8');
+
+  const parsedTests = parseTestResults(instance.repo, testOut, allTests, instance.test_patch);
+  const f2pResults = Object.fromEntries(f2p.map(id => [id, parsedTests[id]]));
+  const p2pResults = Object.fromEntries(p2p.map(id => [id, parsedTests[id]]));
+  const score = scoreSweBenchResult({
+    exitCode: testRun.exitCode,
+    failToPass: f2p,
+    passToPass: p2p,
+    f2pResults,
+    p2pResults,
+    finalMessage: parsedDriver.finalMessage,
+    aeCalls: parsedDriver.aeCalls,
+    armDef,
+  });
+  fs.writeFileSync(path.join(trialDir, 'score.json'), JSON.stringify(score, null, 2), 'utf8');
+  return score;
 }
 
 async function runWithConcurrency(items, limit, worker) {
