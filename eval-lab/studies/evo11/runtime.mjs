@@ -13,12 +13,14 @@ const workspace = '/workspace';
 const provider = 'github-copilot';
 
 function directTools(mcp) {
-  return mcp === 'focused' ? DELIVERY_TOOLS.map(name => name === 'ae_plan_new' ? 'ae_begin' : name) : DELIVERY_TOOLS;
+  return mcp === 'focused' || mcp === 'direct'
+    ? DELIVERY_TOOLS.map(name => name === 'ae_plan_new' ? 'ae_begin' : name) : DELIVERY_TOOLS;
 }
 
 export function expectedTools(mcp) {
   const tools = ['bash', 'edit', 'read', 'write'];
-  if (mcp) tools.push('tool_search', ...directTools(mcp).map(name => 'mcp__ae__' + name));
+  if (mcp) tools.push(...directTools(mcp).map(name => 'mcp__ae__' + name));
+  if (mcp && mcp !== 'direct') tools.push('tool_search');
   return tools.sort();
 }
 
@@ -124,8 +126,10 @@ export async function startPi({ model, projectContext, mcp, remote, maxTokens, m
     const extensionFactories = [];
     if (mcp) {
       const config = { command: 'ae', args: ['mcp', 'serve', '--workspace', workspace, '--ae-home', '/ae-state'],
-        exposure: 'deferred', toolExposure: Object.fromEntries(directTools(mcp).map(name => [name, 'direct'])) };
-      extensionFactories.push(createToolSearchExtension(), createMcpExtension({
+        exposure: mcp === 'direct' ? 'hidden' : 'deferred',
+        toolExposure: Object.fromEntries(directTools(mcp).map(name => [name, 'direct'])) };
+      if (mcp !== 'direct') extensionFactories.push(createToolSearchExtension());
+      extensionFactories.push(createMcpExtension({
         loadConfig: () => ({ servers: [{ name: 'ae', config, source: 'sandbox', scope: 'extension' }], errors: [], autoEnableCodemode: false }),
         createTransport: () => sandboxTransport(dispatch),
         startupWaitMs: 30000, logPath: path.join(agentDir, 'mcp.log'),

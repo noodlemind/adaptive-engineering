@@ -9,14 +9,29 @@ import { digest, wbRoot } from './tasks.mjs';
 import { checkReceipt, gradeOutcome, trialPrompt } from './study.mjs';
 import { startPi, expectedTools } from './runtime.mjs';
 import { attach, inVm } from './fork.mjs';
+import { beginsReview, capturePatch } from './observe.mjs';
 import { run, createRemote } from './vercel.mjs';
 
 function write(dir, file, data) {
   fs.writeFileSync(path.join(dir, file), JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
 }
 
-async function solve({ vm, env, prompt, projectContext, mcp, limits, dir }) {
-  const remote = await createRemote(vm, env);
+async function solve({ vm, env, prompt, projectContext, mcp, limits, dir, head }) {
+  const dispatch = await createRemote(vm, env);
+  let checkpoint;
+  const remote = async (request, signal) => {
+    if (checkpoint === undefined && beginsReview(request)) {
+      checkpoint = null;
+      try {
+        const patch = await capturePatch(vm, head);
+        fs.writeFileSync(path.join(dir, 'before-review.patch'), patch, { flag: 'wx' });
+        checkpoint = patch;
+      } catch (error) {
+        write(dir, 'observation-error.json', { error: redactSecrets(String(error.message)).slice(-250) });
+      }
+    }
+    return dispatch(request, signal);
+  };
   const events = [];
   const began = Date.now();
   const pi = await startPi({ ...limits, mcp, remote, projectContext, onEvent: event => {
@@ -57,7 +72,7 @@ async function solve({ vm, env, prompt, projectContext, mcp, limits, dir }) {
     const measured = { status, reason, usageComplete, requests: pi.requests, turns: driver.turns, tokens: driver.tokens,
       firstInput: turns[0]?.message.usage?.input, setupMs, solverMs, exception, errors: driver.providerErrors.map(e => redactSecrets(e).slice(0, 500)) };
     write(dir, 'usage.json', measured);
-    return { driver, measured, events };
+    return { driver, measured, events, checkpoint };
   } finally {
     await pi.close();
   }
@@ -94,31 +109,38 @@ async function grade({ image, task, patch, dir, driver, attachment }) {
 
 export async function trial({ image, task, arm, bundle, limits, dir, candidateMode = 'both' }) {
   if (!['bare', 'previous', 'candidate', 'repeat', 'check'].includes(arm)) throw new Error('Unknown arm');
-  if (!['both', 'cli', 'focused'].includes(candidateMode)) throw new Error('Unknown candidate mode');
+  if (!['both', 'cli', 'focused', 'direct'].includes(candidateMode)) throw new Error('Unknown candidate mode');
   const mode = arm === 'previous' ? 'both' : arm === 'candidate' ? candidateMode : null;
-  const attachment = mode === 'focused' ? 'both' : mode;
-  const mcp = mode === 'focused' ? 'focused' : attachment === 'both';
+  const attachment = mode && mode !== 'cli' ? 'both' : mode;
+  const mcp = mode === 'both' ? true : mode === 'cli' ? false : mode;
   const prompt = trialPrompt(task);
   const started = Date.now();
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, 'prompt.txt'), prompt);
-  const { patch, driver, measured, receipt } = await inVm(image, async (vm, env) => {
+  const { patch, driver, measured, receipt, checkpoint } = await inVm(image, async (vm, env) => {
     const context = attachment ? await attach(vm, image, env, arm === 'candidate' ? bundle : null, attachment) : {
       head: image.base, projectContext: await run(vm, 'sh', ['-c', 'if test -f AGENTS.md; then cat AGENTS.md; fi']),
     };
     // This control gets a generic review policy. All task prompts remain verbatim.
     if (arm === 'check') context.projectContext += '\nBefore finishing, check your solution against the original request. Look for a counterexample, run the relevant checks and correct any defects you find.\n';
-    const { driver, measured, events } = await solve({ vm, env, prompt, projectContext: context.projectContext, mcp, limits, dir });
+    const { driver, measured, events, checkpoint } = await solve({ vm, env, prompt, projectContext: context.projectContext,
+      mcp, limits, dir, head: context.head });
+    const patch = await capturePatch(vm, context.head);
+    fs.writeFileSync(path.join(dir, 'product.patch'), patch);
     const receipt = attachment && await checkReceipt(driver.aeCalls, events, async plan => JSON.parse(await run(vm, 'ae',
       ['status', '--validate-completion', '--plan', plan, '--workspace', '/workspace', '--ae-home', '/ae-state', '--json'], { env })));
     if (receipt) write(dir, 'receipt.json', receipt);
-    await run(vm, 'git', ['add', '-N', '--', '.']);
-    const patch = Buffer.from(await run(vm, 'git', ['diff', '--no-ext-diff', '--binary', context.head, '--']));
-    fs.writeFileSync(path.join(dir, 'product.patch'), patch);
-    return { patch, driver, measured, receipt };
+    return { patch, driver, measured, receipt, checkpoint };
   });
   const grading = Date.now();
   const score = await grade({ image, task, patch, dir, driver, attachment });
+  let beforeReview;
+  if (checkpoint) {
+    const same = checkpoint.equals(patch);
+    if (!same) fs.mkdirSync(path.join(dir, 'before-review'));
+    const first = same ? score : await grade({ image, task, patch: checkpoint, dir: path.join(dir, 'before-review'), driver, attachment });
+    beforeReview = { changed: !same, raw: first.rawAllPass, dense: first.denseCriterionRate, patch: digest(checkpoint) };
+  }
   const governance = Boolean(attachment && score.governance.passed);
   const changed = patch.length > 0;
   const summary = {
@@ -126,7 +148,8 @@ export async function trial({ image, task, arm, bundle, limits, dir, candidateMo
     dependencies: image.dependencies, policy: digest(image.policy), patch: digest(patch),
     ...measured, elapsedMs: Date.now() - started, gradeMs: Date.now() - grading,
     raw: score.rawAllPass, changed, governance, mode, terminal: !!receipt?.terminal, validated: !!receipt?.validated,
-    dense: score.denseCriterionRate, passToPass: score.passToPassRate, countMismatch: score.countMismatch,
+    beforeReview, dense: score.denseCriterionRate, passToPass: score.passToPassRate, countMismatch: score.countMismatch,
+    f2pPassed: score.f2pPassed, p2pPassed: score.p2pPassed, testsPassed: score.testsPassed,
     calls: driver.aeCalls.length, failedCalls: driver.aeCalls.filter(c => c.isError).length,
   };
   const result = { ...summary, ...gradeOutcome({ ...summary, tokens: measured.tokens.total, maxTokens: limits.maxTokens }) };
