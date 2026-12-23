@@ -175,23 +175,40 @@ function discoverExistingTestFiles(workspace, maxFiles = 10) {
   return found;
 }
 
-function inapplicableFlow(flow_class, entry) {
-  return { flow_class, entry, input: 'n/a', path: [], expected: 'n/a', observed: 'n/a', verdict: 'not-applicable', test: null, finding: null };
+function inapplicableFlow(flow_class, entry, reason = 'n/a') {
+  return { flow_class, entry, input: 'n/a', path: [], expected: 'n/a', observed: reason, verdict: 'not-applicable', test: null, finding: null };
 }
 
 function expandFlowDecisions(result) {
   if (result?.not_applicable === undefined) return result;
   const { not_applicable: excluded, flow_ledger: rows, ...rest } = result;
   if (result.reviewer !== FLOW_REVIEWER || !Array.isArray(rows) || !Array.isArray(excluded)
-    || excluded.length > FLOW_CLASSES.length - 1 || new Set(excluded).size !== excluded.length
-    || excluded.some(name => !FLOW_CLASSES.includes(name) || name === 'positive' || rows.some(row => row?.flow_class === name))) {
-    throw usage('not_applicable must list distinct, untraced negative flow classes for the flow reviewer');
-  }
+    || excluded.length > FLOW_CLASSES.length - 1) throw usage('Use a not_applicable array on the flow reviewer only');
   const entry = rows[0]?.entry;
   if (excluded.length && (!entry || rows.some(row => row?.entry !== entry))) {
     throw usage('Use full flow_ledger rows when reviewing more than one entry');
   }
-  return { ...rest, flow_ledger: [...rows, ...excluded.map(name => inapplicableFlow(name, entry))] };
+  const covered = new Set(rows.map(row => row?.flow_class));
+  const decisions = excluded.map(value => {
+    let name, reason;
+    if (typeof value === 'string') {
+      const separator = value.indexOf(':');
+      name = (separator < 0 ? value : value.slice(0, separator)).trim();
+      if (separator >= 0) reason = value.slice(separator + 1).trim();
+    } else if (value && Object.keys(value).length === 2 && Object.hasOwn(value, 'reason')) {
+      name = value.flow_class;
+      reason = value.reason;
+    }
+    if (!FLOW_CLASSES.includes(name) || name === 'positive' || covered.has(name)) {
+      throw usage('not_applicable must list distinct, untraced negative flow classes');
+    }
+    if (reason !== undefined && (typeof reason !== 'string' || !reason.trim() || reason.length > 500 || /[\u0000-\u001f\u007f]/.test(reason))) {
+      throw usage('An exclusion reason must be one line of up to 500 characters');
+    }
+    covered.add(name);
+    return inapplicableFlow(name, entry, reason);
+  });
+  return { ...rest, flow_ledger: [...rows, ...decisions] };
 }
 
 function buildAssembleTemplate(packet, compactLedger) {
@@ -300,6 +317,23 @@ export function reviewReadinessEvidence({ workspace, home, copilotHome, planPath
   } catch (error) { return { ready: false, binding: { plan: plan.path }, failures: [...new Set([...failures, error.message])] }; }
 }
 
+function firstChangedLines(diff, files) {
+  const locations = [];
+  let file, line;
+  for (const row of diff.split('\n')) {
+    if (row.startsWith('diff --git ')) { file = null; line = null; }
+    else if (!file && row.startsWith('+++ b/') && files.has(row.slice(6))) file = row.slice(6);
+    else if (file && row.startsWith('@@ ')) line = Number(row.match(/^@@ -\d+(?:,\d+)? \+(\d+)/)?.[1]);
+    else if (line && row.startsWith(' ')) line++;
+    else if (line && row.startsWith('+')) {
+      locations.push(`${file}:${line}`);
+      if (locations.length === 6) break;
+      line = null;
+    }
+  }
+  return locations;
+}
+
 function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd, guided) {
   const changedList = Array.isArray(packet.scope?.changedFiles) ? packet.scope.changedFiles : [];
   const changed = new Set(changedList);
@@ -351,7 +385,8 @@ function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd
   if (hints.length < 4 && /\b(async|await|Promise|lock|mutex|thread|retry|timeout)\b/.test(diff)) {
     hints.push('Check rejection/cancellation, retry idempotency, and ordering.');
   }
-  return { impactFiles, probeHints: hints.slice(0, guided ? 2 : 4), addedLines };
+  return { impactFiles, probeHints: hints.slice(0, guided ? 2 : 4), addedLines,
+    changedLines: guided ? firstChangedLines(diff, changed) : undefined };
 }
 
 export async function reviewResultOf(argv, { delivery = false } = {}) {
@@ -392,7 +427,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
       const recommendedTestCmd = buildRecommendedTestCmd(workspace, relatedTests);
       const discoveredTests = guided && relatedTests.length ? [] : discoverExistingTestFiles(workspace);
       const existingTestFiles = [...new Set([...relatedTests, ...discoveredTests])].slice(0, 10);
-      const { impactFiles, probeHints, addedLines } = compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd, guided);
+      const { impactFiles, probeHints, addedLines, changedLines } = compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd, guided);
       const challenge = decisionChallenge(plan?.sections.acceptanceText, plan?.title, changedFiles.join('\n'), addedLines);
       const guidance = guided && evidenceGuidance([plan?.title, plan?.sections.acceptanceText, addedLines].join('\n'), {
         challenge, callers: impactFiles.filter(file => !TEST_FILE.test(file)), changedFiles,
@@ -411,7 +446,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         required: packet.required,
         changedFiles,
         impactFiles,
-        ...(guided ? { guidance } : {}),
+        ...(guided ? { guidance, changedLines } : {}),
         challenge,
         ...(canConsult ? { decisionAgent: 'For a disputed finding, prepare its exact packet using native-decisions.md. Invoke decision-agent through the host and record the observed verdict.' } : {}),
         relatedTests,
@@ -422,7 +457,7 @@ export async function reviewResultOf(argv, { delivery = false } = {}) {
         flowLedgerRequired: needsFlowLedger,
         ...(needsFlowLedger && compactLedger ? {
           flowClasses: FLOW_CLASSES,
-          flowLedgerRules: 'Cover every class per entry. Add rows for applicable cases and list the rest in not_applicable (single entry only). Use file:line hops. pass needs test "existing/test/file: case", gap uses null, defect names a finding.',
+          flowLedgerRules: 'For ONE entry use the same entry in every row. Trace each applicable class and list others by name in not_applicable. For multiple entries give all rows per entry. Use file:line hops. pass requires test "existing/test/file: case", gap uses null, defect names a finding.',
         } : needsFlowLedger ? {
           flowLedgerRules: `${testPrefix}verdict must be pass|defect|gap|not-applicable (same entry across all 8 flow_classes; path hops are single <file>:<line>, no ranges; "pass" requires test:"<existing-test-file>: <case>", "gap" uses test:null, "not-applicable" uses path:[] & test:null, finding:null unless "defect").`,
         } : {}),

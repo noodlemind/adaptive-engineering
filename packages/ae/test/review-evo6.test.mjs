@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { readReviewRecord } from '../lib/review.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -131,6 +132,7 @@ test('guided review accounts for each negative class and binds a unique current 
   const first = 'def is_enabled(v):\n    return v in ("true", "1")\n';
   fs.writeFileSync(file, first);
   const packet = review();
+  assert.deepEqual(packet.changedLines, ['src/flags.py:2']);
   assert.equal(packet.assembleTemplate.packet, packet.id.slice(0, 16));
   const row = packet.assembleTemplate.results.find(r => r.flow_ledger);
   assert.equal(row.flow_ledger.length, 1);
@@ -144,7 +146,7 @@ test('guided review accounts for each negative class and binds a unique current 
   assert.notEqual(incomplete.status, 0);
   assert.match(JSON.parse(incomplete.stdout).nextAction, /ae finish --file -/);
   assert.match(incomplete.stdout, /missing flow classes: malformed-input/);
-  for (const bad of ['all', ['extra'], ['positive'], ['boundary', 'boundary']]) {
+  for (const bad of ['all', ['extra'], ['positive'], ['boundary', 'boundary'], ['abuse: '], [{ flow_class: 'boundary', reason: 'No input', verdict: 'pass' }]]) {
     flow.not_applicable = bad;
     assert.notEqual(finish(input).status, 0);
   }
@@ -154,7 +156,11 @@ test('guided review accounts for each negative class and binds a unique current 
   }
   flow.flow_ledger.push({ ...flow.flow_ledger[0], flow_class: 'boundary' });
   assert.notEqual(finish(input).status, 0);
-  flow.not_applicable = negativeClasses.filter(name => name !== 'boundary');
+  flow.not_applicable = [
+    'malformed-input: The caller validates input.',
+    { flow_class: 'concurrency', reason: 'This is a pure function.' },
+    'dependency-failure', 'old-state', 'abuse', 'cross-boundary',
+  ];
   fs.writeFileSync(file, first + '# changed\n');
   const second = review();
   assert.notEqual(second.id, packet.id);
@@ -164,6 +170,10 @@ test('guided review accounts for each negative class and binds a unique current 
   const done = finish(input);
   assert.equal(done.status, 0, done.stderr || done.stdout);
   assert.equal(JSON.parse(done.stdout).terminal, true);
+  const record = readReviewRecord(f.workspace, JSON.parse(done.stdout).recordPath, { home: f.home });
+  assert.equal(record.flow_ledger.length, 8);
+  assert.equal(record.flow_ledger.find(r => r.flow_class === 'concurrency').observed, 'This is a pure function.');
+  assert.equal(record.flow_ledger.find(r => r.flow_class === 'malformed-input').observed, 'The caller validates input.');
   const replay = finish({ ...input, packet: packet.id });
   assert.equal(replay.status, 0, replay.stderr || replay.stdout);
   assert.equal(JSON.parse(replay.stdout).completed.completion, JSON.parse(done.stdout).completed.completion);
@@ -265,6 +275,9 @@ test('begin and review surface a discriminating example only when relevant to th
   assert.equal(orient('Retry a failed write after a timeout').challenge.kind, 'recovery');
   assert.equal(orient('Summarize material claims from the attached documents').challenge.kind, 'grounding');
   assert.equal(orient('Compute conversion rates and totals by audience').challenge.kind, 'calculation');
+  assert.equal(orient('Update tie_breaker for equal results').challenge.kind, 'selection');
+  assert.equal(orient('Change rankingPolicy behavior').challenge.kind, 'selection');
+  assert.equal(orient('Review request_retry decisions').challenge.kind, 'recovery');
   createStartedPlan(f);
   fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'def preferred(items):\n    return max(items, key=lambda item: item.priority)\n');
   const review = command(['review']);

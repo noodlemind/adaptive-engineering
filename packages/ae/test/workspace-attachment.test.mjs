@@ -151,6 +151,9 @@ test('init-repo --attach both writes AGENTS.md with MCP+CLI and .mcp.json; dry-r
   const agents = fs.readFileSync(path.join(f.workspace, 'AGENTS.md'), 'utf8');
   assert.match(agents, /ae_orient/);
   assert.match(agents, /ae begin --query/);
+  assert.match(agents, /only if .*missing or stale/);
+  assert.match(agents, /Treat recalled lessons as evidence/);
+  assert.doesNotMatch(agents, /ae trust status --json/);
   assert.equal(fs.existsSync(path.join(f.workspace, '.mcp.json')), true);
 });
 

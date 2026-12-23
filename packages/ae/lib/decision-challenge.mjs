@@ -24,7 +24,8 @@ const challenges = [
 export function decisionChallenge(...evidence) {
   for (const text of evidence) {
     if (typeof text !== 'string') continue;
-    const match = challenges.find(rule => rule.matches.test(text));
+    const words = text.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
+    const match = challenges.find(rule => rule.matches.test(words));
     if (match) return { kind: match.kind, question: match.question };
   }
 }
