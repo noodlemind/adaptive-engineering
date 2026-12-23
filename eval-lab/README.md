@@ -21,6 +21,14 @@ Lives outside `packages/ae/` so `@clype/ae` stays deterministic and zero-LLM-dep
 - **2D Transfer Gate**: Changes promoted on `pi` + primary model must also transfer to a second model family and a second harness (`opencode`).
 - **Meta-Harness Outer Loop**: Stores uncompressed `transcript.jsonl`, `ae-calls.json`, `git.diff`, and `score.json` per trial; always recomputes incumbent and challenger scores from raw metrics under current weights.
 
+## Audit paired Pi trials
+
+`node eval-lab/analysis/paired.mjs <study-directory>` reads a frozen study and prints its comparison as JSON. Each job in `plan.json` identifies the benchmark, split, task, model, repeat and arm order. `pin.json` records the plan's SHA-256 and snapshot. Save the two-arm runner output under the job name. Use a separate directory ending in `-retry` for infrastructure replacements only.
+
+The audit checks the live Pi user messages, provider, model, snapshot and token counts. It keeps the first attempts separate from recovered pairs. The raw score measures product success. The gated score follows the benchmark's rules. The strict count requires every recorded lifecycle step through completion. The receipt audit checks internal consistency, while hidden tests assess the product independently.
+
+Cost per solve includes failed attempts and the recorded usage of replaced runs. Pi cost estimates can differ from provider billing. Median time measures the agent run. The descriptive 95% bootstrap interval samples whole tasks with all their repeats and models together. A null interval means the sample cannot estimate variability.
+
 ## Cross-task memory
 
 Run the same product prompt on bare Pi, AE with a fresh store, and AE with prior lessons. Every task starts in a new checkout. Only the recall arm carries the series' knowledge store and solution episodes. Plan state and trust stay local to the current task. The optional `ae-seed` arm gives the model a prepared lesson and is a separate diagnostic. It cannot demonstrate learning from a prior task.
