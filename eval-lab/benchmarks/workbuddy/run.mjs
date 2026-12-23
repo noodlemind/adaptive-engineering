@@ -122,6 +122,7 @@ export function parseDockerfileSetupCommands(dockerfileText) {
       .replace(/(^|[\s;&|('"])(?<!\/opt\/venv\/bin\/)python3?(?=\s)/g, '$1/opt/venv/bin/python');
     // Drop harmless self-upgrades of pip that uv does not need.
     rewritten = rewritten
+      .replace(/uv pip install --python \/opt\/venv\/bin\/python\s+(?:--upgrade|-U)\s+(?:'pip[^']*'|pip)(?=\s*(?:&&|\|\||;|['"]|$))/g, ':')
       .replace(/\s+--upgrade\s+(?:'pip[^']*'|pip)(?=\s|$)/g, '')
       .replace(/\s+-U\s+(?:'pip[^']*'|pip)(?=\s|$)/g, '');
     commands.push(rewritten);

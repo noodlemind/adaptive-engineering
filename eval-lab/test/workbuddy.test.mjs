@@ -70,6 +70,12 @@ test('parseDockerfileSetupCommands rewrites pip to uv and keeps SETUPTOOLS_SCM e
   assert.doesNotMatch(cmds[0], /--upgrade pip\b/);
 });
 
+test('a standalone pip self-upgrade never leaves an empty uv install in a command chain', () => {
+  const [command] = parseDockerfileSetupCommands("RUN bash -lc 'python -m pip install --upgrade pip && python -m pip install -e . pytest'");
+  assert.doesNotMatch(command, /uv pip install --python \/opt\/venv\/bin\/python\s*&&/);
+  assert.match(command, /uv pip install --python \/opt\/venv\/bin\/python -e \. pytest/);
+});
+
 test('buildWorkbuddySplits produces disjoint dev and held-out splits', () => {
   const items = Array.from({ length: 12 }, (_, i) => ({
     taskId: `cat${i % 3}-task-${i}`,
