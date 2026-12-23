@@ -14,24 +14,25 @@ const DEFAULT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TEXT = { type: 'string', minLength: 1, maxLength: 4096 };
 const DECISION = { type: 'object' };
 const DEFINITIONS = [
-  { name: 'ae_orient', command: 'orient', description: 'Read AE context for the startup-bound workspace. Set deliver for implementation and specify plan when resuming a known plan. Does not establish skill activation.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 }, deliver: { type: 'boolean' }, plan: TEXT }, read: true },
+  { name: 'ae_orient', command: 'orient', description: 'Read AE context for the startup-bound workspace. Set deliver for implementation and specify plan when resuming a known plan. Does not establish skill activation.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 }, deliver: { type: 'boolean' }, plan: TEXT, compact: { type: 'boolean' } }, read: true },
   { name: 'ae_status', command: 'status', description: 'Read AE installation status. Set trustOnly to recheck current trust for this server’s checkout and state directory, including after terminal approval.', properties: { trustOnly: { type: 'boolean' } }, read: true },
   { name: 'ae_checks_list', command: 'checks', verb: 'list', description: 'Inspect named checks and the exact source digest for the startup-bound workspace without running commands.', properties: {}, read: true },
   { name: 'ae_checks_configure', command: 'checks', verb: 'configure', description: 'Prepare digest-bound named checks in the selected project configuration. Does not execute checks or approve trust; a person reviews the resulting commands before approval.', properties: { decision: DECISION }, required: ['decision'] },
   { name: 'ae_get_reference', command: 'get', description: 'Read a reference from the selected AE corpus. Not a substitute for required native skill activation.', properties: { reference: TEXT }, required: ['reference'], read: true },
   { name: 'ae_gate', command: 'gate', description: 'Ask the existing kernel for an implement gate on an accepted plan.', properties: { plan: TEXT }, required: ['plan'] },
   { name: 'ae_verify', command: 'verify', description: 'Run existing plan verification; repo-authored checks require the existing person-approved trust decision.', properties: { plan: TEXT, base: TEXT }, required: ['plan', 'base'] },
-  { name: 'ae_plan_new', command: 'plan-new', description: 'Submit a structured creation decision to the CLI writer; no decision file or shell quoting is needed. The CLI validates readiness and source bindings.', properties: { decision: planCreationDecisionSchema() }, required: ['decision'] },
+  { name: 'ae_plan_new', command: 'plan-new', description: 'Create an authored plan. Set start to run the implementation gate before editing.', properties: { decision: planCreationDecisionSchema(), start: { type: 'boolean' } }, required: ['decision'] },
   { name: 'ae_plan_update', command: 'plan-update', description: 'Submit an action-specific decision using the observed plan revision. The CLI writes amendments and progress, validates state, and rejects stale revisions. No manual plan edit or decision file is needed.', properties: { plan: TEXT, decision: planUpdateDecisionSchema() }, required: ['plan', 'decision'] },
-  { name: 'ae_review_prepare', command: 'review', verb: 'prepare', description: 'Capture the accepted plan scope and current required review perspectives.', properties: { plan: TEXT, base: TEXT }, required: ['plan', 'base'] },
+  { name: 'ae_review_prepare', command: 'review', verb: 'prepare', description: 'Capture scoped review obligations. Set compact to return a results template.', properties: { plan: TEXT, base: TEXT, compact: { type: 'boolean' } }, required: ['plan', 'base'] },
   { name: 'ae_review_assemble', command: 'review', verb: 'assemble', description: 'Collect actual packet-bound review results. Reviewer declarations never authenticate an invocation.', properties: { plan: TEXT, packet: TEXT, decision: DECISION }, required: ['plan', 'packet', 'decision'] },
+  { name: 'ae_finish', command: 'finish', description: 'Submit the current review template and learning_decision, run trusted checks and return the completion receipt.', properties: { plan: TEXT, base: TEXT, decision: DECISION }, required: ['plan', 'base', 'decision'] },
   { name: 'ae_compound', command: 'compound', description: 'Submit a learning decision after current passed verification. Existing proof requirements remain authoritative.', properties: { plan: TEXT, decision: DECISION }, required: ['plan', 'decision'] },
 ];
 
 export function describeMcpTools() {
   return DEFINITIONS.map(item => ({ name: item.name, description: item.description,
     inputSchema: { type: 'object', properties: item.properties, required: item.required || [], additionalProperties: false },
-    annotations: { readOnlyHint: Boolean(item.read), destructiveHint: item.command === 'verify', openWorldHint: item.command === 'verify' },
+    annotations: { readOnlyHint: Boolean(item.read), destructiveHint: ['verify', 'finish'].includes(item.command), openWorldHint: ['verify', 'finish'].includes(item.command) },
   }));
 }
 
@@ -59,6 +60,8 @@ function invocation(definition, args) {
   if (definition.command === 'status' && args.trustOnly) return { argv: ['trust', 'status', '--dry-run'], stdin: '' };
   const argv = [definition.command];
   if (definition.verb) argv.push(definition.verb);
+  if (args.compact) argv.push('--compact');
+  if (args.start) argv.push('--start', '--compact');
   if (definition.command === 'orient') {
     argv.push('--read', '--context-version', '2');
     if (args.deliver) argv.push('--deliver');
@@ -128,7 +131,7 @@ export function startMcpServer({ workspace = process.cwd(), home, corpusHome, sk
     request.argv.push('--json', '--no-events', '--workspace', workspace);
     if (home) request.argv.push('--ae-home', canonicalizeStateHome(home));
     if (corpusHome) request.argv.push('--copilot-home', path.resolve(corpusHome));
-    const env = { ...process.env, AE_HOST: 'mcp', HARNESS_HOST: 'mcp' };
+    const env = { ...process.env };
     if (skillsHome) env.AE_SKILLS_HOME = env.HARNESS_SKILLS_HOME = path.resolve(skillsHome);
     const child = spawn(process.execPath, [bin, ...request.argv], { cwd: workspace, env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });

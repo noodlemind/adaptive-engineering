@@ -54,28 +54,26 @@ export function renderAgentsAttachmentBlock({ mode }) {
       '### Workspace-bound AE MCP tools (preferred)',
       'Use the `ae` server configured in `.mcp.json` (`ae mcp serve --workspace .`):',
       '- `ae_orient` (`deliver: true` before editing), `ae_status` (CLI: `ae trust status --json`), `ae_checks_list`, `ae_checks_configure`',
-      '- `ae_plan_new`, `ae_plan_update`, `ae_gate`, `ae_review_prepare`, `ae_review_assemble`, `ae_verify`, `ae_compound`, `ae_get_reference`',
+      '- `ae_plan_new` with start true requires a passing gate. After edits use `ae_review_prepare` with compact true, then `ae_finish` with the reviewed packet and learning_decision. Report on terminal success.',
+      '- For separate steps use `ae_plan_update`, `ae_gate`, `ae_review_assemble`, `ae_verify`, `ae_compound`, `ae_get_reference`.',
       '',
     );
   }
 
   if (useCli) {
     lines.push(
-      '### AE CLI lifecycle (required for Deliver)',
-      'Run each `ae` command standalone. Do not chain commands or pipe output to head, tail, or another command. AE needs the actual exit status.',
-      '1. `ae orient --read --context-version 2 --deliver --compact --query "<task>" --json`. Inspect workspaceIntel sources, specs, documents, runtimes and tests. For docxHint inspect XML edits and comments. Reproduce bugs before planning. Use checkReadiness.checks. Only if empty, get configureTemplate from `ae checks list --json`.',
-      '2. Send the plan as a heredoc. List exact implementation and test paths. Require gate.pass === true before edits.',
+      '### Deliver with the CLI when AE tools are unavailable',
+      'Run each `ae` command standalone. Preserve the exit status. Never pipe, truncate or chain its output.',
+      '1. Run `ae begin --query "<task>"`. Check the suggested sources, specs, documents and tests. Reproduce the issue. For docxHint inspect XML changes and comments.',
+      '2. Before editing, send a plan with exact source and test paths and a named check from checkReadiness.checks. Require gate.pass true.',
       '```sh',
-      "ae plan-new --file - --start --compact --json <<'EOF'",
+      "ae begin --file - <<'EOF'",
       '{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"<check-id>"}',
       'EOF',
       '```',
-      'Amend or record progress via `ae plan-update --plan <path> --file - --json` with {"version":1,"id":"<fresh unique id>","action":"amend|progress","expect":"<revision>"}. Amend scope in changes.scope. Supply observedIntent only when pending. After stale spec amendments rerun `ae gate --phase implement --compact`.',
-      'Fix the root cause/origin. Verify each requirement, example and boundary case. Run FULL related test files using workspaceIntel.runtimes. Report only executed tests.',
-      '3. `ae review prepare --plan <path> --base HEAD --compact --json`. Inspect impactFiles, relatedTests, recommendedTestCmd and every probeHint. Run missing tests and resolve gaps.',
-      '4. Fill assembleTemplate from actual reviews. Mark finished reviewers completed. For all 8 flow_class rows use one entry, single <file>:<line> hops and verdict pass|defect|gap|not-applicable. Pass requires an existing test path, gap requires test:null, finding:null unless defect. Include a truthful top-level learning_decision, e.g. {"operation":"op-compound-1","decision":"no-learning","rationale":"..."}.',
-      'Submit to `ae review assemble --plan <path> --packet latest --base HEAD --verify --complete --compact --file - --json`. Require status ok, verify.outcome passed and completed.ok true. When terminal is true, report the result immediately. Otherwise follow nextAction.',
-      '- Skill/specialist ref: `ae get --reference skills/engineer/SKILL.md --json` (or `agents/<name>.agent.md`)',
+      '3. Fix the root cause/origin. Run `ae review` after edits. Inspect callers and run FULL related test files. Resolve gaps. Repeat review if the diff changes.',
+      "4. Submit the filled assembleTemplate with `ae finish --file - <<'EOF'` and close EOF on its own line. Complete reviewers only from actual review. Add top-level learning_decision, e.g. {\"operation\":\"lesson-1\",\"decision\":\"no-learning\",\"rationale\":\"...\"}.",
+      'Finish verifies, records learning and completes the active plan. When terminal is true, report immediately. Otherwise follow nextAction. Short plans need no progress bookkeeping.',
       '',
     );
   }
@@ -84,7 +82,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
     '### Discipline & recovery',
     '- On non-zero exits (including exit `2`), inspect stderr JSON and fix the reported issue; never treat a nonzero exit as success.',
     '- Never hand-edit managed plan files; submit structured decisions via AE tools/CLI.',
-    '- Stay within the locked plan scope and verify after your final edit (included in assemble --verify).',
+    '- Stay within the locked plan scope and verify after the final edit. For scope changes use `ae plan-update --help` and refresh the gate.',
     '- If a spec changed mid-task or trust is missing, inspect and submit an explicit amendment or surface the blocker instead of claiming completion.',
     MANAGED_END,
   );

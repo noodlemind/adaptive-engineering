@@ -5,6 +5,18 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { packageRoot, tempDir } from './helpers/index.mjs';
 import { approveProject } from '../lib/trust.mjs';
+import { harnessControlCommand } from '../corpus/hooks/lib/tool-payload.mjs';
+
+test('guided delivery maps only the bounded forms to their underlying host operations', t => {
+  const { workspace } = fixture(t);
+  const operation = args => harnessControlCommand(['ae', ...args], workspace);
+  assert.equal(operation(['begin', '--query', 'Handle flags']), 'orient');
+  assert.equal(operation(['begin', '--file', '-']), 'plan-new');
+  assert.equal(operation(['finish', '--file', '-']), 'review');
+  assert.equal(operation(['begin', '--query', 'x', '--file', '-']), null);
+  assert.equal(operation(['begin', '--file', 'some-file']), null);
+  assert.equal(operation(['finish', '--file', '-', '--unknown']), null);
+});
 
 function fixture(t, { approved = true } = {}) {
   const root = fs.realpathSync.native(tempDir('ae-copilot-delivery-'));

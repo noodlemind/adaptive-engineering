@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { redactSecrets, runInContainer } from '../docker/run-container.mjs';
 import { runInVercelSandbox } from '../sandbox/vercel-sandbox.mjs';
+import { deliveryReceipt } from './delivery-receipt.mjs';
 
 function buildEnv({ provider, auth = {} }) {
   const env = {};
@@ -60,6 +61,7 @@ export function parseOpenCodeJsonl(rawText) {
           isError: exitCode !== null && exitCode !== 0,
           exitCode,
           outputSnippet: String(ev.part?.state?.output || '').slice(0, 600),
+          ...deliveryReceipt(ev.part?.state?.output),
         });
       }
     } else if (ev.type === 'error') {

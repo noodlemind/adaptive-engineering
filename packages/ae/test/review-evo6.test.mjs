@@ -95,6 +95,60 @@ function fillTemplate(template, existingTest) {
   return out;
 }
 
+test('begin, review and finish manage the active plan without bypassing its gate or review packet', t => {
+  const f = fixture(t);
+  const call = (args, input) => f.ae([...args, '--ae-home', f.home, '--copilot-home', f.copilotHome], input);
+  const success = res => {
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    return JSON.parse(res.stdout);
+  };
+  const start = success(call(['begin', '--query', 'Handle environment flags in flags.py']));
+  assert.equal(start.step, 'orient');
+  assert.equal(start.trust.trusted, true);
+  assert.deepEqual(start.checkReadiness.checks, ['repo-check']);
+  assert.ok(start.sources.includes('src/flags.py'));
+  assert.ok(start.tests.includes('tests/test_flags.py'));
+  assert.match(start.nextAction, /ae begin --file -/);
+  assert.notEqual(call(['begin', '--query', 'x', '--file', '-'], {}).status, 0);
+  assert.notEqual(call(['review']).status, 0);
+  assert.notEqual(call(['finish', '--file', '-'], {}).status, 0);
+  const started = success(call(['begin', '--file', '-'], {
+    version: 1, format: 'short', slug: 'env-flags', goal: 'Handle environment flags',
+    acceptance: ['Accept true'], constraints: ['Keep existing behavior'], scope: ['src/flags.py'], check: 'repo-check',
+  }));
+  assert.equal(started.step, 'implement');
+  assert.equal(started.gate.pass, true);
+  assert.ok(started.path);
+  assert.match(started.nextAction, /ae review/);
+  fs.writeFileSync(path.join(f.workspace, 'src/flags.py'), 'def is_enabled(v):\n    return v in ("true", "1")\n');
+  const review = success(call(['review']));
+  assert.equal(review.plan, started.path);
+  assert.deepEqual(review.changedFiles, ['src/flags.py']);
+  assert.match(review.nextAction, /ae finish --file -/);
+  const learning_decision = { operation: 'learn', decision: 'no-learning', rationale: 'Routine flag update' };
+  const finish = input => call(['finish', '--file', '-'], input);
+  assert.notEqual(finish(review.assembleTemplate).status, 0);
+  assert.notEqual(finish({ ...review.assembleTemplate, learning_decision }).status, 0);
+  const input = { ...fillTemplate(review.assembleTemplate, review.relatedTests[0]), learning_decision };
+  assert.notEqual(finish({ ...input, packet: 'f'.repeat(64) }).status, 0);
+  const receipt = success(finish(input));
+  assert.equal(receipt.terminal, true);
+  assert.equal(receipt.verify.outcome, 'passed');
+  assert.equal(receipt.completed.ok, true);
+  assert.equal(success(finish(input)).completed.completion, receipt.completed.completion);
+});
+
+test('begin returns a failed gate without granting implementation on an untrusted command', t => {
+  const f = fixture(t);
+  fs.appendFileSync(path.join(f.workspace, '.ae-project', 'checks.yaml'), '\n# changed\n');
+  const res = f.ae(['begin', '--ae-home', f.home, '--copilot-home', f.copilotHome, '--file', '-'], {
+    version: 1, format: 'short', slug: 'env-flags', goal: 'Handle flags', acceptance: ['Accept true'],
+    constraints: ['Keep existing behavior'], scope: ['src/flags.py'], check: 'repo-check',
+  });
+  assert.equal(res.status, 1, res.stdout || res.stderr);
+  assert.equal(JSON.parse(res.stdout).gate.pass, false);
+});
+
 test('review prepare --compact surfaces relatedTests and evo6 diff-triggered probeHints', t => {
   const f = fixture(t);
   const plan = createStartedPlan(f);

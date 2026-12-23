@@ -4,6 +4,17 @@ The `assembleTemplate` from `ae review prepare --compact --json` starts each rev
 
 What a plan records, how the implement gate and `ae verify` decide, and how hooks treat terminal commands. The overview is in [How Adaptive Engineering works](../adaptive-engineering.md).
 
+## Deliver a scoped change
+
+1. Run `ae begin --query "Describe the task"`. Inspect the suggested sources, tests, specs, trust, and pending intent. Use `ae orient --read --context-version 2 --deliver --query "Describe the task" --json` for the full context.
+2. Send the authored plan decision to `ae begin --file -` on stdin. This runs `ae plan-new --start`. Edit only after `gate.pass` is true. An existing plan needs its current revision and an amendment for scope changes.
+3. Run `ae review` after the last edit. Inspect the affected files, collect the required reviews and resolve findings. The command uses the active checkout plan and compares against `HEAD`. Specify `--plan` or `--base` to select another plan or base.
+4. Send the filled review template, including its packet ID and a top-level `learning_decision`, to `ae finish --file -`. Use the same plan and base. AE assembles the review, runs the trusted checks, and records learning and completion only on success.
+
+When `terminal` is true, report the receipt. Repeating an identical request against current evidence returns the same completion ID. A changed decision, stale packet or invalid proof blocks replay. After edits, prepare a new review.
+
+MCP clients can use `ae_orient` with `deliver: true`, `ae_plan_new` with `start: true`, `ae_review_prepare` with `compact: true`, and `ae_finish`. Pass the plan, base, and completed decision to `ae_finish`. It runs the same approved checks as `ae_verify`.
+
 ## The plan lifecycle at a glance
 
 ```mermaid

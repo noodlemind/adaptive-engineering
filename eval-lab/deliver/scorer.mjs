@@ -79,6 +79,7 @@ function lifecycleCommand(call) {
 export function evaluateGovernance({ arm, aeCalls = [], profile = 'deliver' }) {
   const cmds = aeCalls.map(c => ({
     cmd: lifecycleCommand(c),
+    deliveryStep: c.deliveryStep,
     mcpGate: c.command === 'ae_gate',
     args: c.args,
     isError: Boolean(c.isError || (Number.isInteger(c.exitCode) && c.exitCode !== 0)),
@@ -90,11 +91,11 @@ export function evaluateGovernance({ arm, aeCalls = [], profile = 'deliver' }) {
     if (!call.cmd) continue;
     const [verb, ...options] = call.cmd.split(/\s+/);
     const ok = !call.isError && call.exitCode === 0;
-    if (verb === 'orient' && ok) flags.oriented = true;
+    if ((verb === 'orient' || (verb === 'begin' && call.deliveryStep === 'orient')) && ok) flags.oriented = true;
     if (!flags.oriented) continue;
-    if (verb === 'plan-new') {
-      flags.planLocked = ok;
-      flags.gated = ok && (options.includes('--start') || call.args?.start === true);
+    if (verb === 'plan-new' || (verb === 'begin' && call.deliveryStep !== 'orient')) {
+      flags.planLocked = ok && (verb === 'plan-new' || call.deliveryStep === 'implement');
+      flags.gated = flags.planLocked && (verb === 'begin' || options.includes('--start') || call.args?.start === true);
       flags.reviewed = flags.verified = flags.compounded = flags.completed = false;
     }
     if (!flags.planLocked) continue;
@@ -105,6 +106,9 @@ export function evaluateGovernance({ arm, aeCalls = [], profile = 'deliver' }) {
     if (verb === 'gate' || (verb === 'plan-update' && action === 'start')) {
       flags.gated = ok && (verb === 'plan-update' || call.mcpGate || call.args?.phase === 'implement' || /--phase(?:=|\s+)implement\b/.test(call.cmd));
       flags.reviewed = flags.verified = flags.compounded = flags.completed = false;
+    }
+    if (verb === 'finish') {
+      flags.reviewed = flags.verified = flags.compounded = flags.completed = ok && flags.gated && call.deliveryStep === 'finish';
     }
     if (verb === 'review-assemble') {
       flags.reviewed = ok && flags.gated;

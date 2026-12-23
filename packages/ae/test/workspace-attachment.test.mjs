@@ -90,10 +90,14 @@ test('init-repo --attach cli writes AGENTS.md, stages external plugin, and is id
   assert.ok(Buffer.byteLength(agents) <= 4200, 'Keep CLI guidance within the attachment budget');
   assert.ok(agents.includes(MANAGED_BEGIN));
   assert.ok(agents.includes(MANAGED_END));
-  assert.match(agents, /ae orient --read --context-version 2 --deliver/);
+  assert.match(agents, /ae begin --query/);
   assert.match(agents, /Deliver \(default\)/);
   assert.match(agents, /unimplemented stubs/);
-  assert.match(agents, /--verify --complete --compact/);
+  assert.match(agents, /ae begin --file -/);
+  assert.match(agents, /ae review`/);
+  assert.match(agents, /ae finish --file -/);
+  assert.match(agents, /gate.pass/);
+  assert.match(agents, /learning_decision/);
   assert.match(agents, /FULL related test files/);
   assert.match(agents, /Run each `ae` command standalone/);
   assert.match(agents, /terminal.*report/i);
@@ -146,7 +150,7 @@ test('init-repo --attach both writes AGENTS.md with MCP+CLI and .mcp.json; dry-r
   assert.equal(live.status, 0, live.stderr);
   const agents = fs.readFileSync(path.join(f.workspace, 'AGENTS.md'), 'utf8');
   assert.match(agents, /ae_orient/);
-  assert.match(agents, /ae orient --read --context-version 2 --deliver/);
+  assert.match(agents, /ae begin --query/);
   assert.equal(fs.existsSync(path.join(f.workspace, '.mcp.json')), true);
 });
 

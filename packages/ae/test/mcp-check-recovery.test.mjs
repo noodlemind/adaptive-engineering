@@ -50,9 +50,9 @@ function session(t, existing) {
   return { root, workspace, home, shared, marker, call, init, data };
 }
 
-test('MCP publishes twelve fixed tools with bounded check inspection and preparation', () => {
+test('MCP keeps check inspection and preparation separate from verification', () => {
   const tools = describeMcpTools();
-  assert.equal(tools.length, 12);
+  assert.deepEqual(tools.filter(tool => tool.annotations.openWorldHint).map(tool => tool.name), ['ae_verify', 'ae_finish']);
   const list = tools.find(tool => tool.name === 'ae_checks_list'), configure = tools.find(tool => tool.name === 'ae_checks_configure');
   assert.equal(list.annotations.readOnlyHint, true);
   assert.deepEqual(list.inputSchema.properties, {});

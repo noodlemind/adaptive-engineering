@@ -36,6 +36,7 @@ function deliveryOperation({ command, mutation, terminalEffects, toolName, toolI
   const argv = invocations.at(-1);
   if (!argv || argv.includes('--dry-run')) return null;
   const operation = harnessControlCommand(argv, workspace);
+  if (operation === 'orient' && invocations.length === 1 && argv.at(argv[0] === 'ae' || argv[0] === 'harness' ? 1 : 2) === 'begin') return { operation };
   if (operation === 'plan-new' || operation === 'plan-update') {
     if (invocations.length === 1 || invocations.length === 2 && !terminalEffects.ambiguous && literalDecisionPipe(command, invocations[0], argv)) return { operation };
     return null;

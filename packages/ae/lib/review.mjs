@@ -349,16 +349,24 @@ function compactImpactAndProbes(packet, impact, relatedTests, recommendedTestCmd
   return { impactFiles, probeHints: hints.slice(0, 4) };
 }
 
-export async function reviewResultOf(argv) {
+export async function reviewResultOf(argv, { delivery = false } = {}) {
   const flags = parseFlags(argv);
   const positionals = positionalsOf(argv);
-  const verb = positionals[0];
+  const verb = positionals[0] || 'prepare';
+  const guided = delivery || !positionals.length;
   if (!REVIEW_VERBS.includes(verb)) throw usage('review requires prepare or assemble');
   const boundary = argv.indexOf('--');
   const unexpected = positionals[1] ?? (boundary === -1 ? undefined : argv[boundary + 1]);
   if (unexpected !== undefined) throw usage(`review: unexpected argument ${unexpected}; use --file for input paths`);
   if (verb !== 'prepare' && flags.files?.length > 1) throw usage(`review ${verb}: --file accepts one JSON document`);
   const workspace = path.resolve(flags.workspace);
+  if (guided) {
+    if (verb === 'prepare' && (flags.verify || flags.complete || flags.packet || flags.files)) throw usage('Use ae finish --file - to submit review results');
+    if (flags.plan === null) flags.plan = readSession(workspace, { home: flags.harnessHome })?.activePlan;
+    if (!flags.plan) throw usage('No active delivery plan. Specify --plan <path>.');
+    flags.base ??= 'HEAD';
+    flags.compact = true;
+  }
   const plan = flags.plan ? loadPlan(workspace, flags.plan, { home: flags.harnessHome }) : null;
   if (flags.plan && !plan) throw usage('Review plan is missing or invalid');
   const copilotHome = resolveCopilotHome(flags.copilotHome);
@@ -395,6 +403,7 @@ export async function reviewResultOf(argv) {
         } : {}),
         assembleInstructions: 'Replace placeholders with observed flows and set each reviewer status to completed only after review.',
         assembleTemplate: template,
+        ...(guided ? { nextAction: 'Resolve gaps and submit the completed template with learning_decision via ae finish --file -.' } : {}),
       };
     }
     return { ...packet, packetPath, persisted: !flags.dryRun };
@@ -423,6 +432,7 @@ export async function reviewResultOf(argv) {
   const inputPacketId = reviewPayload && typeof reviewPayload === 'object' && typeof reviewPayload.packet === 'string'
     ? resolvePacketId({ recordRoot, recordHome, plan, rawPacketId: reviewPayload.packet })
     : null;
+  if (delivery && !ID.test(reviewPayload?.packet || '')) throw usage('Use the packet ID returned by ae review');
   if (flagPacketId && inputPacketId && inputPacketId !== flagPacketId) {
     throw usage('--packet must match input.packet');
   }
@@ -566,8 +576,8 @@ export async function reviewResultOf(argv) {
   };
 }
 
-export async function cmdReview(argv) {
-  const result = await reviewResultOf(argv);
+export async function cmdReview(argv, options) {
+  const result = await reviewResultOf(argv, options);
   console.log(redactedJson(result));
   return (
     result.status === 'blocked'

@@ -10,6 +10,7 @@ import { MCP_PROTOCOL_VERSIONS, describeMcpTools } from '../lib/hosts/mcp-server
 import { writeVersionedPlan } from './helpers/cli-fixtures.mjs';
 import { writeSessionState } from '../corpus/hooks/lib/session-state.mjs';
 import { inspectHostIntent } from '../lib/host-intent.mjs';
+import { approveProject } from '../lib/trust.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const moduleUrl = pathToFileURL(path.join(packageRoot, 'lib/hosts/mcp-server.mjs')).href;
@@ -112,7 +113,8 @@ test('stdio lifecycle negotiates explicit legacy versions and lists bounded type
   assert.deepEqual((await c.request('ping').response).result, {});
   const tools = (await c.request('tools/list').response).result.tools;
   assert.deepEqual(tools, describeMcpTools());
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 13);
+  assert.deepEqual(tools.find(tool => tool.name === 'ae_finish').annotations, tools.find(tool => tool.name === 'ae_verify').annotations);
   assert.ok(tools.some(tool => tool.name === 'ae_orient'));
   assert.ok(tools.some(tool => tool.name === 'ae_plan_update'));
   assert.ok(tools.some(tool => tool.name === 'ae_checks_configure'));
@@ -185,6 +187,48 @@ test('authored amendment and progress objects reach CLI stdin without shell seri
     assert.equal(value.argv[value.argv.indexOf('--workspace') + 1], fs.realpathSync(f.workspace));
   }
   assert.deepEqual(fs.readdirSync(f.workspace).sort(), ['.git', 'hello.txt']);
+});
+
+test('structured delivery binds a named check and refuses unfinished reviews before completion', async t => {
+  const f = fixture(t);
+  const policy = path.join(f.workspace, '.ae-project');
+  fs.mkdirSync(policy);
+  fs.writeFileSync(path.join(policy, 'checks.yaml'), `version: 1
+checks:
+  greeting:
+    command: [${JSON.stringify(process.execPath)}, "-e", "require('node:assert').match(require('node:fs').readFileSync('README.md','utf8'), /Hello/)"]
+    proof: behavior
+`);
+  const git = args => assert.equal(spawnSync('git', ['-C', f.workspace, ...args]).status, 0);
+  git(['add', '.']);
+  git(['-c', 'user.email=ae@example.test', '-c', 'user.name=AE', 'commit', '-qm', 'initial']);
+  assert.equal(approveProject(f).trusted, true);
+  const c = client(t, f);
+  await c.init();
+  const call = async (name, args, isError = false) => {
+    const response = await c.request('tools/call', { name, arguments: args }).response;
+    assert.equal(response.result?.isError, isError, JSON.stringify(response));
+    return JSON.parse(response.result.content[0].text);
+  };
+  const context = await call('ae_orient', { deliver: true, query: 'Document the greeting', compact: true });
+  assert.deepEqual(context.checkReadiness.checks, ['greeting']);
+  const created = await call('ae_plan_new', { start: true, decision: {
+    version: 1, format: 'short', slug: 'greeting', goal: 'Document the greeting',
+    acceptance: ['Include Hello'], constraints: ['Keep it brief'], scope: ['README.md'], check: 'greeting',
+  } });
+  assert.equal(created.gate.pass, true);
+  fs.writeFileSync(path.join(f.workspace, 'README.md'), '# Hello\n');
+  const args = { plan: created.path, base: 'HEAD' };
+  const review = await call('ae_review_prepare', { ...args, compact: true });
+  const decision = { ...review.assembleTemplate, learning_decision: { operation: 'lesson', decision: 'no-learning', rationale: 'One greeting' } };
+  const blocked = await call('ae_finish', { ...args, decision }, true);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.verify, undefined);
+  for (const result of decision.results) result.status = 'completed';
+  const done = await call('ae_finish', { ...args, decision });
+  assert.equal(done.terminal, true);
+  assert.equal(done.verify.outcome, 'passed');
+  assert.equal(done.completed.ok, true);
 });
 
 test('MCP updates a real plan through amendments, progress and revision-bound replay', async t => {

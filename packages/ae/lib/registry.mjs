@@ -2,6 +2,7 @@ import path from 'node:path';
 import { EXIT } from './style.mjs';
 import { normalizeChoices } from './value-sources.mjs';
 import {
+  beginOrientation,
   cmdOrient,
   computeOrientResult,
   cmdLearnings,
@@ -743,10 +744,42 @@ registerCommand({
 });
 
 registerCommand({
+  name: 'begin', summary: 'Inspect a task or start an authored delivery plan and check the implementation gate',
+  group: 'engineer loop', sideEffect: 'mutate', usage: '--query <task> | --file <path|->',
+  args: { positionals: [], flags: [
+    { name: '--query', type: 'string', valueName: 'task', description: 'Read relevant files, tests, trust and current intent' },
+    { name: '--file', type: 'string', valueName: 'path', description: 'Start a plan from a plan-new JSON decision, or - for stdin' },
+  ] },
+  requireArgs: (argv, flags) => {
+    if (positionalsOf(argv).length || argv.includes('--') || flags.files?.length > 1
+      || Boolean(flags.files) === Boolean(flags.query?.trim()) || (flags.files && flags.query != null)) {
+      return 'begin requires either --query <task> or --file <path|->';
+    }
+  },
+  handler: argv => parseFlags(argv).files
+    ? cmdPlanNew(['--start', '--compact', '--json', ...argv], { delivery: true })
+    : beginOrientation(argv),
+});
+
+registerCommand({
+  name: 'finish', summary: 'Submit review results and a learning decision, verify, then complete the plan',
+  group: 'engineer loop', sideEffect: 'mutate', usage: '--file <path|-> [--plan <plan>] [--base <ref>]',
+  args: { positionals: [], flags: [
+    { name: '--plan', type: 'string', valueName: 'plan', description: 'Plan to finish (default: active plan)' },
+    { name: '--base', type: 'string', valueName: 'ref', description: 'Reviewed comparison revision (default: HEAD)' },
+    { name: '--file', type: 'string', valueName: 'path', description: 'Review and learning JSON, or - for stdin', required: true },
+  ] },
+  requireArgs: (argv, flags) => {
+    if (positionalsOf(argv).length || argv.includes('--') || flags.files?.length !== 1) return 'finish requires --file <path|->';
+  },
+  handler: argv => cmdReview(['assemble', '--packet', 'latest', '--verify', '--complete', '--compact', '--json', ...argv], { delivery: true }),
+});
+
+registerCommand({
   name: 'review', summary: 'Capture review obligations and collect bound specialist results', group: 'engineer loop', sideEffect: 'mutate', capabilities: [], outputModes: ['ledger', 'json'],
   verbs: REVIEW_VERBS.map(verb => ({ verb, summary: verb === 'prepare' ? 'Capture current review scope' : 'Validate and record collected results' })),
-  usage: '<prepare|assemble> [--plan <plan>] [--packet <id> --file <path>]',
-  args: { positionals: [{ name: 'verb', required: true, description: REVIEW_VERBS.join('|') }], flags: [
+  usage: '[prepare|assemble] [--plan <plan>] [--packet <id> --file <path>]',
+  args: { positionals: [{ name: 'verb', required: false, description: 'Default to compact preparation for the active plan' }], flags: [
     { name: '--plan', type: 'string', valueName: 'plan', description: 'Plan whose work is reviewed (omit for standalone)' },
     { name: '--domain', type: 'string', valueName: 'code|document', description: 'Review criteria set (default: code)' },
     { name: '--reviewer', type: 'string', valueName: 'id', description: 'Additional specialist (repeatable)' },

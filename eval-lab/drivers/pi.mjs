@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { redactSecrets, runInContainer } from '../docker/run-container.mjs';
 import { runInVercelSandbox } from '../sandbox/vercel-sandbox.mjs';
+import { deliveryReceipt } from './delivery-receipt.mjs';
 
 function buildProviderEnv({ provider, auth = {} }) {
   const env = {};
@@ -103,7 +104,7 @@ export function parsePiJsonlEvents(rawText) {
       const outputText = typeof event.result === 'string'
         ? event.result
         : JSON.stringify(event.result?.content ?? event.result ?? '');
-      if (id) toolResultById.set(id, { isError, outputText });
+      if (id) toolResultById.set(id, { isError, outputText, output: event.result?.content ?? event.result });
     } else if (event.type === 'error' || event.type === 'agent_error') {
       providerErrors.push(String(event.message || event.error || 'pi runtime error'));
     }
@@ -113,6 +114,7 @@ export function parsePiJsonlEvents(rawText) {
     const res = call.id ? toolResultById.get(call.id) : null;
     if (res) {
       call.isError = res.isError;
+      Object.assign(call, deliveryReceipt(res.output));
       call.outputSnippet = res.outputText.slice(0, 600);
       if (res.isError) call.exitCode = 1;
       else call.exitCode = 0;

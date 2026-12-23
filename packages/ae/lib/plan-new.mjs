@@ -294,7 +294,7 @@ export function createFullPlan({ workspace, home = harnessGlobalHome(), decision
 }
 
 /** CLI: parse the plan-new flags, write the skeleton, print the path. */
-export async function cmdPlanNew(argv) {
+export async function cmdPlanNew(argv, { delivery = false } = {}) {
   argv = normalizePlanNewArgs(argv);
   const opts = { impacted: [], criteria: [], acceptance: [], constraints: [], intentSources: [] };
   let workspace = process.cwd();
@@ -426,7 +426,7 @@ export async function cmdPlanNew(argv) {
     const finalized = autoStart && !dryRun
       ? finalizeAutoStart({ workspace, home: harnessGlobalHome(), created, copilotHome: opts.copilotHome })
       : created;
-    if (json) console.log(redactedJson(compact ? compactPlanNewOutput(finalized) : finalized));
+    if (json) console.log(redactedJson(compact ? compactPlanNewOutput(finalized, delivery) : finalized));
     else {
       const ui = createStyle();
       console.log(ui.line({ state: finalized.gate && !finalized.gate.pass ? 'error' : 'ok', key: 'plan-new', value: dryRun ? `would create ${full}` : `${full}${finalized.started ? ' (started)' : ''}` }));
@@ -510,9 +510,10 @@ export async function cmdPlanNew(argv) {
   return finalized.gate && !finalized.gate.pass ? 1 : 0;
 }
 
-function compactPlanNewOutput(res) {
+function compactPlanNewOutput(res, delivery = false) {
   const ready = Boolean(res.started && res.gate?.pass && res.path);
   return {
+    ...(delivery ? { step: ready ? 'implement' : 'plan' } : {}),
     path: res.path,
     created: res.created,
     revision: res.revision,
@@ -520,7 +521,7 @@ function compactPlanNewOutput(res) {
     status: res.workflow?.plan?.status || null,
     missing: res.missing || [],
     ...(ready ? {
-      nextAction: `After tests, run ae review prepare --plan ${res.path} --base HEAD --compact --json. Do not run standalone ae verify before review.`,
+      nextAction: delivery ? 'Implement within scope, then run ae review.' : `After tests, run ae review prepare --plan ${res.path} --base HEAD --compact --json. Do not run standalone ae verify before review.`,
     } : {}),
   };
 }

@@ -935,6 +935,31 @@ function compactOrientResult(result, { workspace, query } = {}) {
   };
 }
 
+export async function beginOrientation(argv) {
+  const { flags, workspace, query, result } = await computeOrientResult(['--read', '--context-version', '2', '--deliver', '--json', ...argv]);
+  const context = compactOrientResult(result, { workspace, query });
+  const { workflow, trust, checkReadiness, coverage, workspaceIntel: intel = {} } = context;
+  const pending = workflow?.observedIntent?.state === 'pending';
+  let nextAction = 'Inspect relevant files and reproduce the issue. Submit the scoped plan with ae begin --file -.';
+  if (coverage?.renderBarrier) nextAction = 'Resolve the context barrier before planning. Inspect ae orient --read --context-version 2.';
+  else if (pending) nextAction = 'Reconcile the pending intent with ae plan-update before editing.';
+  else if (!checkReadiness?.ready) nextAction = checkReadiness?.message || 'Inspect ae checks list --json before planning.';
+  else if (workflow?.plan) nextAction = 'Inspect the current plan and refresh the implementation gate before editing.';
+  emitJson(flags, {
+    step: 'orient', trust, checkReadiness,
+    ...(workflow?.plan ? { plan: workflow.plan } : {}),
+    ...(pending ? { observedIntent: workflow.observedIntent } : {}),
+    ...(coverage?.renderBarrier || coverage?.validationReason ? { coverage } : {}),
+    ...(context.intentSources ? { intentSources: context.intentSources } : {}),
+    ...(context.repoDelta ? { repoDelta: context.repoDelta } : {}),
+    sources: (intel.candidateFiles || []).slice(0, 5).map(item => item.file),
+    tests: (intel.testFiles || []).slice(0, 5),
+    specs: intel.specFiles, documents: intel.documentFiles, docxHint: intel.docxHint, runtimes: intel.runtimes,
+    recalledLearnings: context.recalledLearnings, nextAction,
+  });
+  return 0;
+}
+
 export async function cmdOrient(argv) {
   const computed = await computeOrientResult(argv);
   if (computed.read) {
