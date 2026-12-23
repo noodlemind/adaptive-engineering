@@ -8,6 +8,7 @@ import { harnessGlobalHome } from '../paths.mjs';
 import { resolveWriteLayer, episodeEligibleForLayer, storeHasBuckets } from './layer.mjs';
 import { bucketDirFor, isSafeBucketKey, listBuckets, loadLayeredLearnings } from './overlay.mjs';
 import { feedbackState, feedbackSummary, feedbackColumns, feedbackOrder } from '../learning-feedback.mjs';
+import { deriveGitContext } from '../git-context.mjs';
 import { recheckState, recheckSummary, recheckDue, RECHECK_STATUS_PRESELECT } from '../learning-recheck.mjs';
 import { readEvidenceFingerprint, evidenceSummary } from './evidence-fingerprint.mjs';
 
@@ -420,7 +421,9 @@ export function consolidateCandidates({ workspace, copilotHome, home, withIds = 
   const recheck = recheckRequested ? computedRecheck : null;
   // Under `on` only: review_required first, then feedback-disputed, then most exposed.
   // The history was read once for status; its verdict tallies feed the columns.
-  const ordered = feedback?.state === 'on' ? feedbackOrder(active, { columns: feedbackColumns({ workspace, home, verdicts: feedbackVerdicts }), reviewRequired: feedback.review_required, layer: view.layer }) : active;
+  const ordered = feedback?.state === 'on'
+    ? feedbackOrder(active, { columns: feedbackColumns({ workspace, home, verdicts: feedbackVerdicts, branchKey: deriveGitContext({ workspace, home }).branchKey }), reviewRequired: feedback.review_required, layer: view.layer })
+    : active;
   const learnings = ordered.map((l) => ({
     id: l.id,
         trigger: inertLine(l.fm.trigger || ''),

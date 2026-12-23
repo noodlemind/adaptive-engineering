@@ -75,28 +75,6 @@ function deny(reason, message, gate = 'missing', force = false) {
   process.exit(0);
 }
 
-function nonEmptyStrings(value) {
-  return Array.isArray(value)
-    && value.length > 0
-    && value.every((item) => typeof item === 'string' && item.trim());
-}
-
-function readPlanRecord(text) {
-  if (typeof text !== 'string' || !text.trim()) return null;
-  const line = text.split(/\r?\n/).find((entry) => entry.startsWith('{') && entry.endsWith('}'));
-  if (!line) return null;
-  let value;
-  try {
-    value = JSON.parse(line);
-  } catch {
-    return null;
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  if (typeof value.goal !== 'string' || !value.goal.trim()) return null;
-  if (!nonEmptyStrings(value.acceptance) || !nonEmptyStrings(value.constraints)) return null;
-  return value;
-}
-
 function impactedFiles(text) {
   const section = text.match(/## Impacted Files\s*\n([\s\S]*?)(?=\n## |$)/i)?.[1] || '';
   return parseImpactedText(section);
@@ -503,7 +481,6 @@ if (opaque) {
     deny('unclassified-terminal-command', 'Executable effects are unknown and the invocation is not an exact required named check. Use ae verify for the accepted checks. If delivery needs a new check, prepare it and inspect the resulting trust status.', 'invalid');
   }
 }
-const planRecord = readPlanRecord(planText);
 const allowed = planAuthority?.experiment ? planAuthority.experiment.files || [] : impactedFiles(planText);
 // The planned-ancestor exception applies only to paths mkdir itself creates,
 // not to every target of a compound command that happens to include mkdir.
@@ -512,11 +489,9 @@ const mkdirRelatives = new Set(
     path.relative(normalized.workspace, path.resolve(normalized.workspace, target)).replace(/\\/g, '/')
   )
 );
-if (!planRecord || allowed.length > 0) {
-  for (const relative of governed) {
-    if (!inScope(relative, allowed) && !(mkdirRelatives.has(relative) && isPlannedAncestor(relative, allowed))) {
-      deny('out-of-plan-scope', `File is outside the plan's ## Impacted Files: ${relative}; next: add it to ## Impacted Files and rerun the gate, or edit only planned files`, 'passed');
-    }
+for (const relative of governed) {
+  if (!inScope(relative, allowed) && !(mkdirRelatives.has(relative) && isPlannedAncestor(relative, allowed))) {
+    deny('out-of-plan-scope', `File is outside the plan's ## Impacted Files: ${relative}; next: add it to ## Impacted Files and rerun the gate, or edit only planned files`, 'passed');
   }
 }
 const exclusive = exclusiveFiles(session, normalized.workspace);

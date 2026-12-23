@@ -114,7 +114,7 @@ test('a changed locked intent source requires an explicit amendment rather than 
   fs.writeFileSync(spec, '# Product\n\nPreserve the catalog.\n');
   writeChecks(f.workspace, { behavior: { command: ['node', '-e', 'process.exit(0)'] } });
   assert.equal(f.cli('trust', 'approve').status, 0);
-  const created = f.cli('plan-new', '--goal', 'Preserve catalog', '--acceptance', 'Catalog is preserved', '--constraint', 'No unrelated changes', '--verification-check', 'behavior', '--intent-source', 'docs/specs/product.md');
+  const created = f.cli('plan-new', '--goal', 'Preserve catalog', '--acceptance', 'Catalog is preserved', '--constraint', 'No unrelated changes', '--verification-check', 'behavior', '--impacted', 'docs/specs/product.md', '--intent-source', 'docs/specs/product.md');
   assert.equal(created.status, 0, created.stdout);
   fs.writeFileSync(spec, '# Product\n\nChange the catalog.\n');
   const result = f.cli('gate', '--plan', created.value.path);

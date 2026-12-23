@@ -61,8 +61,9 @@ export function buildLearningsLines(learnings) {
     const applies = l.applies ? ` applies ${inertLine(redactSecrets(l.applies))}` : '';
     const doesNot = l.does_not_apply ? ` does not apply ${inertLine(redactSecrets(l.does_not_apply))}` : '';
     const applicability = l.applicability ? ` [applicability: ${['current', 'needs-review', 'unknown'].includes(l.applicability.state) ? l.applicability.state : 'unknown'}; source bindings only]` : '';
+    const shows = l.shows ? ` shows ${inertLine(redactSecrets(l.shows))}` : '';
     lines.push(
-      `- [${l.id}]${layerMark}${fence}${applicability} ${inertLine(redactSecrets(l.trigger))} → ${inertLine(redactSecrets(l.claimLine))}${applies}${doesNot}`
+      `- [${l.id}]${layerMark}${fence}${applicability} ${inertLine(redactSecrets(l.trigger))} → ${inertLine(redactSecrets(l.claimLine))}${shows}${applies}${doesNot}`
     );
   }
   return lines;
@@ -323,7 +324,9 @@ function fitDeliveryPack(body, planPath) {
   }
   if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
   body = body.replace(/\n---\n_Turn context[^\n]*\n?/, '\n');
-  // Keep the first learning and first two neighborhood files whenever possible.
+  // The change neighborhood leaves before learning rows, so a later row can stay with its id, layer mark, and shows or claim.
+  if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) body = removeSection(body, '## Change neighborhood');
+  if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
   const learningRows = body.match(/^- \[[^\n]+/gm) || [];
   for (const row of learningRows.slice(1).reverse()) {
     if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
@@ -332,7 +335,7 @@ function fitDeliveryPack(body, planPath) {
     body = body.replace(/^Retrieved learnings:.*$/m, `Retrieved learnings: ${shown.join(', ')}`);
   }
   if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
-  for (const heading of ['## Routing', '## Change neighborhood', '## Learnings (memory)', '## Next tools', '## Worktree']) {
+  for (const heading of ['## Routing', '## Learnings (memory)', '## Next tools', '## Worktree']) {
     if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
     body = removeSection(body, heading);
   }
@@ -375,24 +378,24 @@ function fitPinnedIntent(body) {
     '## Plan view (current phase)',
     '### Intent Contract (excerpt)',
     '## Recall (top matches)',
-    '## Learnings (memory)',
     '## Plans',
+    '## Change neighborhood',
+    '## Repo map (code orientation)',
   ];
   const over = () => Buffer.byteLength(body, 'utf8') > MAX_BYTES;
   for (const heading of drops) {
     if (!over()) return body;
-    body = heading === '## Learnings (memory)' ? trimLearningRows(body) : removeSection(body, heading);
+    body = removeSection(body, heading);
   }
   if (over()) body = body.replace(/\n- blocked:[^\n]*/, '');
+  if (over()) body = trimLearningRows(body);
   const later = [
-    '## Change neighborhood',
-    '## Repo map (code orientation)',
     '## Next tools',
     '## Worktree',
   ];
   for (const heading of later) {
     if (!over()) return body;
-    body = heading === '## Learnings (memory)' ? trimLearningRows(body) : removeSection(body, heading);
+    body = removeSection(body, heading);
   }
   if (over()) body = removeSection(body, '## Routing');
   if (!over()) return body;

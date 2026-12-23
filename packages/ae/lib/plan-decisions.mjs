@@ -100,9 +100,15 @@ function markProgress(body, heading, ids, { tasks = false } = {}) {
   if (ids.some(id => !found.has(id))) fail(`unknown progress IDs in ${heading}`);
   return body.replace(pattern, (full, captured) => full.slice(0, full.length - captured.length) + changed);
 }
+export function normalizeScopePath(value) {
+  let token = String(value ?? '').replace(/\\/g, '/').trim();
+  while (token.startsWith('./')) token = token.slice(2);
+  return token;
+}
 export function scopePaths(values) {
   if (!Array.isArray(values) || !values.length) fail('scope must be a nonempty list');
-  const paths = [...new Set(values.map(value => text(value, 'scope path').replace(/\\/g, '/').replace(/^\.\//, '')))];
+  const paths = [...new Set(values.map(value => normalizeScopePath(text(value, 'scope path'))))].filter(Boolean);
+  if (!paths.length) fail('scope must be a nonempty list');
   if (paths.some(value => path.posix.isAbsolute(value) || /^[A-Za-z]:/.test(value) || value.split('/').includes('..') || value.startsWith('~'))) fail('scope paths must be inside the product workspace');
   assertNoPersonalWrite(paths);
   return paths.sort();

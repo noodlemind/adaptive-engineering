@@ -363,7 +363,7 @@ test('blocked start returns prerequisites without publishing a transition or pas
 
 for (const format of ['full', 'short']) test(`new ${format} plans block selected source drift until a scoped amendment`, t => {
   const f = fixture(t);
-  const args = format === 'short' ? ['--goal', 'Return two', '--acceptance', 'Returns two', '--constraint', 'Keep the API'] : ['--type', 'feat', '--intent', 'Return two', '--impacted', 'src/example.js'];
+  const args = format === 'short' ? ['--goal', 'Return two', '--acceptance', 'Returns two', '--constraint', 'Keep the API', '--impacted', 'src/example.js'] : ['--type', 'feat', '--intent', 'Return two', '--impacted', 'src/example.js'];
   const created = f.cli('plan-new', ...args, '--slug', `${format}-drift`, '--verification-check', 'unit-tests', '--intent-source', f.source);
   assert.equal(created.status, 0, created.stderr);
   const plan = JSON.parse(created.stdout).path;
