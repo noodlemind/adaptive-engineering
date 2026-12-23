@@ -20,9 +20,14 @@ Only six EVO11 solutions finished within 50,000 tokens, compared with 10 for bar
 - **Primary comparison.** Both bare Pi and EVO11 solved 10 tasks. Only EVO11 solved four. Only bare Pi solved one. Neither solved nine. The 12.5 percentage point gain clears the 10 point target, but the conservative paired 95% interval spans −20.0 to +40.2 points. The exact two-sided McNemar p-value is 0.375. The four bare repeats kept their original verdicts. Four repeats cannot establish stability.
 - **Cost.** EVO11 used 1.76× the tokens of bare Pi, 1.19× excluding cache reads, 1.38× per correct solution and 1.45× the median time. Median first request size fell from 3,734 tokens in EVO10 to 2,187 in EVO11. Bare Pi started at 1,279. EVO11 used 255 turns versus 187 for bare Pi. Both the number and size of turns matter.
 - **What improved over EVO10.** EVO11 used 10.7% fewer gross tokens and delivered two more passing patches. It also used 4.9% more tokens excluding cache reads and took 7.7% longer at the median. The paired difference was three wins and one loss. This is a descriptive comparison. Earlier reports used a different mix of tasks and models.
-- **Workflow.** Of 24 EVO11 attempts, 23 started with a passing gate, 14 prepared a review and six tried to finish. Four had a valid lifecycle and a receipt that still matched the final checkout. All four passed the external tests. Ten other correct patches lacked a complete workflow. The 95% requirement needed at least 23 valid workflows.
+- **Workflow.** Of 24 EVO11 attempts, 23 recorded a passing gate, 14 prepared a review and six tried to finish. Of the 20 attempts with a successful `edit` or `write` call, 18 passed the gate before the first such call. SymPy #23534 passed it after the edits. SymPy #23824 never passed it. Four attempts had a valid lifecycle and a receipt that still matched the final checkout. All four passed the external tests. Ten other correct patches lacked a complete workflow. The 95% requirement needed at least 23 valid workflows.
 - **Review and learning.** Of 14 first review checkpoints, only one patch changed afterward. It passed both before and after. We observed no external failure turned into a pass after review. All four valid completions explicitly chose no learning. These trials supply no evidence that review repaired a defect or that a later Engineer reused a lesson.
-- **Environment.** The sandbox lacked ripgrep. A missing `rg` command occurred in 18 bare, 12 self-check, 11 EVO10, 12 EVO11 and one calibration attempt. Standard search alternatives were available. We retained every attempt and did not adjust the scores.
+- **Environment.** The sandbox lacked ripgrep. The published `missingSearch` field counts tool errors that contain `rg: command not found`. A pipeline or a later successful command can hide that error from the tool status. The table counts attempts with at least one match under each definition. We retained every attempt and left the scores unchanged.
+
+| Evidence of missing ripgrep | Bare | Self-check | EVO10 | EVO11 | Calibration |
+|---|---:|---:|---:|---:|---:|
+| Tool reported an error | 18 | 12 | 11 | 12 | 1 |
+| Message in any shell result | 21 | 19 | 14 | 16 | 2 |
 
 ## What the grades caught
 
