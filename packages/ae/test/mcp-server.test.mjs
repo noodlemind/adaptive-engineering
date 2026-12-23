@@ -113,7 +113,7 @@ test('stdio lifecycle negotiates explicit legacy versions and lists bounded type
   assert.deepEqual((await c.request('ping').response).result, {});
   const tools = (await c.request('tools/list').response).result.tools;
   assert.deepEqual(tools, describeMcpTools());
-  assert.equal(tools.length, 13);
+  assert.equal(tools.length, 14);
   assert.deepEqual(tools.find(tool => tool.name === 'ae_finish').annotations, tools.find(tool => tool.name === 'ae_verify').annotations);
   assert.ok(tools.some(tool => tool.name === 'ae_orient'));
   assert.ok(tools.some(tool => tool.name === 'ae_plan_update'));
@@ -201,7 +201,7 @@ test('authored amendment and progress objects reach CLI stdin without shell seri
   assert.deepEqual(fs.readdirSync(f.workspace).sort(), ['.git', 'hello.txt']);
 });
 
-test('structured delivery binds a named check and refuses unfinished reviews before completion', async t => {
+for (const starter of ['ae_plan_new', 'ae_begin']) test(starter + ' binds a named check and refuses unfinished reviews before completion', async t => {
   const f = fixture(t);
   const policy = path.join(f.workspace, '.ae-project');
   fs.mkdirSync(policy);
@@ -230,10 +230,24 @@ checks:
   assert.equal(selection.guidance.kind, 'focused');
   const answer = await call('ae_orient', { query: 'Select the best match among competing candidates', compact: true });
   assert.equal(answer.challenge, undefined);
-  const created = await call('ae_plan_new', { start: true, decision: {
-    version: 1, format: 'short', slug: 'greeting', goal: 'Document the greeting',
+  const scoped = {
+    goal: 'Document the greeting',
     acceptance: ['Include Hello'], constraints: ['Keep it brief'], scope: ['README.md'], check: 'greeting',
-  } });
+  };
+  if (starter === 'ae_begin') {
+    const tool = describeMcpTools().find(tool => tool.name === starter);
+    assert.equal(tool.annotations.readOnlyHint, false);
+    const full = describeMcpTools().find(tool => tool.name === 'ae_plan_new');
+    assert.ok(JSON.stringify(tool.inputSchema).length < JSON.stringify(full.inputSchema).length / 4);
+    for (const invalid of [{ ...scoped, phases: [] }, { ...scoped, scope: [] }, { ...scoped, constraints: [] }, { ...scoped, check: undefined }]) {
+      const bad = await c.request('tools/call', { name: starter, arguments: invalid }).response;
+      assert.equal(bad.error?.code, -32602, JSON.stringify(bad));
+    }
+  }
+  const created = await call(starter, starter === 'ae_begin' ? scoped : {
+    start: true, decision: { version: 1, format: 'short', slug: 'greeting', ...scoped },
+  });
+  if (starter === 'ae_begin') assert.equal(created.step, 'implement');
   assert.equal(created.gate.pass, true);
   fs.writeFileSync(path.join(f.workspace, 'README.md'), '# Hello\n');
   const args = { plan: created.path, base: 'HEAD' };

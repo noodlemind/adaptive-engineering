@@ -21,7 +21,11 @@ For a private lesson, the optional fields `trigger`, `claim`, `applies` and `doe
 
 When `terminal` is true, report the receipt. Repeating an identical request against current evidence returns the same completion ID. A changed decision, stale packet or invalid proof blocks replay. After edits, prepare a new review.
 
-For MCP delivery, call `ae_orient` with `deliver: true` and `compact: true` for the same evidence guidance and decision challenge as `ae begin`. Use `ae_plan_new` with `start: true` and require `gate.pass` before edits. A short plan needs at least one acceptance criterion and one constraint. Put named checks in `check`. Omit `verificationRecipe` unless an existing verification skill applies. After edits, call `ae_review_prepare` with `compact: true`. Fill in the review and learning decision and pass the plan, base and completed decision to `ae_finish`. It runs the same approved checks as `ae_verify`.
+For MCP delivery, call `ae_orient` with a query, `deliver: true` and `compact: true`. For focused changes, call `ae_begin` with a goal, nonempty arrays of acceptance criteria, constraints and exact scope paths, and a named check. It starts the same short plan as `ae begin --file -`. Use `ae_plan_new` with `start: true` for phases, a verification recipe, intent sources or a full plan. Require `gate.pass` before editing.
+
+When trusted checks need a matching test, delivery orientation lists them in `checkReadiness.requiresRelatedTests`. Scope a regression test if needed. A configured check can still fall back to a type check. After edits, call `ae_review_prepare` with the plan, base and `compact: true`. Resolve any `missingTestTargets` and refresh the review after edits. Pass the plan, base and completed review and learning decision to `ae_finish`. It runs the same approved checks as `ae_verify`.
+
+For clients with selective discovery, expose `ae_orient`, `ae_begin`, `ae_review_prepare` and `ae_finish` directly. Keep the other tools discoverable for larger plans, scope changes, explicit progress and recovery.
 
 A short plan without phases has no tasks to check off. If you author phases, AE returns `pendingTasks` with the current revision in `expect`, the total remaining count, and up to 20 IDs. Inspect the task text before recording progress. A change to the product never completes a task automatically.
 

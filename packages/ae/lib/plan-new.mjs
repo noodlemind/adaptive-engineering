@@ -525,7 +525,7 @@ function compactPlanNewOutput(res, delivery = false) {
     ...(ready ? {
       nextAction: pendingTasks
         ? 'Implement within scope. Record completed IDs with a progress decision before finishing. Run ae review after edits.'
-        : delivery ? 'Implement within scope, then run ae review.' : 'After tests use ae_review_prepare with compact true or ae review prepare --plan <path> --base HEAD --compact --json. Do not run standalone ae verify before review.',
+        : delivery ? 'Implement within scope. Test the behavior, then use ae_review_prepare with compact true or run ae review.' : 'After tests use ae_review_prepare with compact true or ae review prepare --plan <path> --base HEAD --compact --json. Do not run standalone ae verify before review.',
     } : {}),
   };
 }

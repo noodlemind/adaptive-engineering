@@ -44,7 +44,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
   ];
   if (useMcp) {
     lines.push(
-      'Prefer AE MCP. Call `ae_orient` with a task query, deliver and compact true. Use `ae_plan_new` with start true. After edits call `ae_review_prepare` with compact true, then `ae_finish`. Use status or check discovery only if evidence is missing or stale.',
+      'Use AE MCP directly. Call `ae_orient` with a task query, deliver and compact true. Inspect sources, then `ae_begin` for focused work or `ae_plan_new` with start true for larger plans. After edits call `ae_review_prepare` with compact true, then `ae_finish` with the completed decision. Use discovery only if missing or stale.',
     );
   }
   if (useCli) {
@@ -64,7 +64,7 @@ export function renderAgentsAttachmentBlock({ mode }) {
     '',
     'Choose a check from checkReadiness.checks and exact source and test paths. For focused changes use short and omit phases. Require gate.pass before edits. Never edit managed plans. Amend scope explicitly and refresh the gate. If pendingTasks exist, record only completed IDs via progress.',
     'Fix the root cause/origin. Review affected callers and FULL related test files. Submit assembleTemplate with actual reviews and learning_decision. Never claim independent review from self-review. Publish a verified reusable lesson or give a no-learning rationale.',
-    'Verify after the last edit. On terminal success report immediately. Otherwise follow nextAction. Inspect errors and missing trust. Never claim success on a nonzero exit.',
+    'Review preparation is unfinished work. Verify after the last edit. On terminal success report immediately. Otherwise follow nextAction until complete or a concrete blocker needs a person. Inspect errors and missing trust. Never claim success on a nonzero exit.',
     MANAGED_END,
   );
   return `${lines.join('\n')}\n`;

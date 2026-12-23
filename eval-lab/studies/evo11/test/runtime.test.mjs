@@ -88,6 +88,8 @@ test('Pi selectable tools are sandbox implementations and get only the project a
   assert.deepEqual(session.getActiveToolNames().sort(), ['bash', 'edit', 'read', 'write']);
   assert.deepEqual(expectedTools(false), session.getActiveToolNames().sort());
   assert.equal(expectedTools(true).length, 9);
+  assert.deepEqual(expectedTools('focused'), expectedTools(true)
+    .map(name => name.replace('ae_plan_new', 'ae_begin')).sort());
   assert.match(session.systemPrompt, /Project marker 4839/);
   for (const tool of session.agent.state.tools) {
     const res = await tool.execute('probe', { path: '/workspace/not-local' });

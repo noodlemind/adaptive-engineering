@@ -152,6 +152,8 @@ test('init-repo --attach both writes AGENTS.md with MCP+CLI and .mcp.json; dry-r
   assert.match(agents, /ae_orient/);
   assert.match(agents, /ae begin --query/);
   assert.match(agents, /ae_orient.*query/);
+  assert.match(agents, /ae_begin.*focused/i);
+  assert.match(agents, /ae_review_prepare.*ae_finish/);
   assert.match(agents, /omit phases/i);
   assert.match(agents, /pendingTasks/);
   assert.doesNotMatch(agents, /Short plans need no progress/);

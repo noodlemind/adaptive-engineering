@@ -78,6 +78,8 @@ test('Pi MCP calls retain their server namespace and need actual start and compl
   assert.deepEqual(calls.map(c => c.command), ['ae_orient', 'ae_plan_new', 'ae_finish']);
   assert.ok(calls.every(c => c.kind === 'mcp' && c.nativeTool === 'mcp__ae__' + c.command));
   assert.ok(good(calls));
+  assert.ok(good(parse(orient, events('mcp__ae__ae_begin', { step: 'implement', started: true, gate: { pass: true } }), finish)));
+  assert.equal(good(parse(orient, events('mcp__ae__ae_begin', { step: 'implement', started: true, gate: { pass: false } }), finish)), false);
   assert.equal(good(parse(orient, events('mcp__ae__ae_plan_new', { gate: { pass: false } }, { start: true }), finish)), false);
   assert.equal(good(parse(orient, start, events('mcp__other__ae_finish', done))), false);
   assert.equal(good(parse(orient, start, events('mcp__ae__ae_finish', done, {}, true))), false);

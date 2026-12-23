@@ -94,9 +94,10 @@ async function grade({ image, task, patch, dir, driver, attachment }) {
 
 export async function trial({ image, task, arm, bundle, limits, dir, candidateMode = 'both' }) {
   if (!['bare', 'previous', 'candidate', 'repeat', 'check'].includes(arm)) throw new Error('Unknown arm');
-  if (!['both', 'cli', 'mcp'].includes(candidateMode)) throw new Error('Unknown candidate mode');
-  const attachment = arm === 'previous' ? 'both' : arm === 'candidate' ? candidateMode : null;
-  const mcp = attachment === 'both' || attachment === 'mcp';
+  if (!['both', 'cli', 'focused'].includes(candidateMode)) throw new Error('Unknown candidate mode');
+  const mode = arm === 'previous' ? 'both' : arm === 'candidate' ? candidateMode : null;
+  const attachment = mode === 'focused' ? 'both' : mode;
+  const mcp = mode === 'focused' ? 'focused' : attachment === 'both';
   const prompt = trialPrompt(task);
   const started = Date.now();
   fs.mkdirSync(dir);
@@ -124,7 +125,7 @@ export async function trial({ image, task, arm, bundle, limits, dir, candidateMo
     id: task.id, suite: task.suite, arm, promptSha256: task.promptSha256, base: image.base, tree: image.tree,
     dependencies: image.dependencies, policy: digest(image.policy), patch: digest(patch),
     ...measured, elapsedMs: Date.now() - started, gradeMs: Date.now() - grading,
-    raw: score.rawAllPass, changed, governance, attachment, terminal: !!receipt?.terminal, validated: !!receipt?.validated,
+    raw: score.rawAllPass, changed, governance, mode, terminal: !!receipt?.terminal, validated: !!receipt?.validated,
     dense: score.denseCriterionRate, passToPass: score.passToPassRate, countMismatch: score.countMismatch,
     calls: driver.aeCalls.length, failedCalls: driver.aeCalls.filter(c => c.isError).length,
   };

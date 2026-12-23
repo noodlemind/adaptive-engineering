@@ -12,8 +12,11 @@ import { resolveWorkspaceAttachmentPlugin } from '../workspace-attachment.mjs';
 export const MCP_PROTOCOL_VERSIONS = Object.freeze(['2025-11-25', '2025-03-26', '2024-11-05']);
 const DEFAULT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TEXT = { type: 'string', minLength: 1, maxLength: 4096 };
+const LIST = { type: 'array', items: TEXT, minItems: 1, maxItems: 64 };
+const FOCUSED = { goal: TEXT, acceptance: LIST, constraints: LIST, scope: LIST, check: TEXT };
 const DECISION = { type: 'object' };
 const DEFINITIONS = [
+  { name: 'ae_begin', command: 'begin', description: 'Start a focused plan after orientation. Give exact source and test paths and one named check. Require gate.pass before editing.', properties: FOCUSED, required: Object.keys(FOCUSED) },
   { name: 'ae_orient', command: 'orient', description: 'For delivery provide a task query and set deliver and compact true. Pass plan when resuming.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 }, deliver: { type: 'boolean' }, plan: TEXT, compact: { type: 'boolean' } }, read: true },
   { name: 'ae_status', command: 'status', description: 'Read AE installation status. Set trustOnly to recheck current trust for this server’s checkout and state directory, including after terminal approval.', properties: { trustOnly: { type: 'boolean' } }, read: true },
   { name: 'ae_checks_list', command: 'checks', verb: 'list', description: 'Inspect named checks and the exact source digest for the startup-bound workspace without running commands.', properties: {}, read: true },
@@ -44,6 +47,7 @@ function validateArguments(definition, args) {
   for (const key of definition.required || []) if (!Object.hasOwn(args, key)) throw invalid(`Missing tool argument: ${key}`);
   for (const [key, value] of Object.entries(args)) {
     const type = definition.properties[key].type;
+    if (type === 'array' && value?.length < definition.properties[key].minItems) throw invalid(`Empty list: ${key}`);
     if (type === 'string' && (typeof value !== 'string' || !value.trim() || value.length > 4096 || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value))) throw invalid(`Invalid string argument: ${key}`);
     if (type === 'object' && !object(value)) throw invalid(`Invalid decision object: ${key}`);
     if (type === 'boolean' && typeof value !== 'boolean') throw invalid(`Invalid boolean argument: ${key}`);
@@ -57,6 +61,9 @@ function validateArguments(definition, args) {
 }
 
 function invocation(definition, args) {
+  if (definition.command === 'begin') {
+    return { argv: ['begin', '--file', '-'], stdin: JSON.stringify({ version: 1, format: 'short', ...args }) };
+  }
   if (definition.command === 'status' && args.trustOnly) return { argv: ['trust', 'status', '--dry-run'], stdin: '' };
   const argv = [definition.command];
   if (definition.verb && !(definition.name === 'ae_review_prepare' && args.compact)) argv.push(definition.verb);
