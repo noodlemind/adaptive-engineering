@@ -15,7 +15,7 @@ Read `<copilot-home>/skills/references/delivery-principles.md` with the host rea
 Read every plan `intent_sources` path and each spec, ADR, or intent source named by orient.
 If intent or design is ambiguous, return `## Missing` questions or evidence of the conflict.
 Match local layout, naming, and tests. Do not repeat an existing language-standard violation.
-Write a behavioral failing test, observe failure, make the minimal fix, and clean up.
+Write a behavioral failing test, observe failure, make the minimal complete fix, and clean up. Preserve recovery and proof. If no permitted solution fits, identify the needed amendment.
 Skip a new test only for explicit exemption or configuration without logic.
 Run focused and relevant affected checks. Inspect the complete diff against the assigned task.
 Keep imports at module top except documented strict circular dependencies. Union and enum switches need a never check in default.

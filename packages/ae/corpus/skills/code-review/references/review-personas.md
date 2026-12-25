@@ -4,11 +4,11 @@ This file defines WHAT each reviewer persona looks for. The skill body (SKILL.md
 
 ## Always-On Personas
 
-The packet's required reviewers are the budget. These personas are the pool, not a fan-out. Every code diff gets spec-flow-analyzer, the correctness perspective, and the cap of three never drops it. Security joins when a path crosses a real boundary or the diff exceeds eight files. Architecture joins only for that larger diff. One language reviewer joins when the diff is that language. code-simplicity-reviewer fills a remaining slot on a diff of eight files or fewer.
+The packet's required reviewers and matched checks determine dispatch. The default cap of three covers flow first, then security for boundary paths or more than eight files, then architecture for large diffs. A single detected language can fill a free slot. Simplicity fills a remaining slot through eight files. Explicit requirements can exceed the default cap.
 
 Every reviewer reads the packet's `impact` section before judging: changed files' reverse dependents, matched flow models, and active review rules. A dependent listed there is a consumer the change can break. Missing coverage means unknown, never "no dependents". Reserve Layer 7 review for judgment calls Layers 1–6 (types, linters, `ae graph audit`, property/contract tests, runtime invariants) cannot enforce; when a defect class recurs, recommend pushing the check down into deterministic code.
 
-Flag extra code. A finding whose only fix adds a helper, option, comment, abstraction, or defensive check the spec did not name is itself the defect. Keep a finding for an exploitable bug or a missing check at a real boundary. A real boundary is untrusted input, auth, persistence, or a process edge. A negative flow whose current behavior is harmful (a crash, wrong output, data loss, a security exposure, a silent success) is a defect, not extra code, even when the spec did not name the input.
+Flag extra code only with a concrete cost. Preserve demonstrated harm outside repair scope, including a missing check at a real boundary such as untrusted input, auth, persistence or a process edge. Distinguish a harmful negative flow from one that already fails safely.
 
 ### architecture-strategist
 - **Focus:** Architectural compliance, design patterns, SOLID principles, deep modules, boundary integrity (`ae graph audit` / `.ae-project/boundaries.yaml`)
@@ -33,7 +33,7 @@ Flag extra code. A finding whose only fix adds a helper, option, comment, abstra
 ### pattern-recognition-specialist
 - **Focus:** Consistency with established codebase patterns, naming conventions, duplication, anti-patterns
 - **Severity calibration:** P1 for anti-patterns that create maintenance traps (copy-paste inheritance, stringly-typed interfaces). P2 for naming inconsistencies that cause confusion. P3 for minor style deviations.
-- **Look for:** Naming inconsistencies, a helper extracted for one use, deviation from established patterns, code that reimplements an existing utility. Leave three similar lines until a fourth copy exists.
+- **Look for:** Inconsistency or indirection with a concrete maintenance cost. Identify the policy that changes together before recommending extraction. A shared shape or one caller alone is insufficient.
 
 ## Conditional Personas — Language-Specific
 

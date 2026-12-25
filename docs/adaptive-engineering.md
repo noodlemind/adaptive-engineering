@@ -331,6 +331,14 @@ Critical properties whose failure is costly—such as lock expiry, retry interle
 - **Drift-tracked and readable without knowing TLA+.** Every `proof: formal` entry declares `formal.covered_files` and `formal.sync_commit` so `ae formal status` and `ae orient` (`repoDelta`) flag drift whenever guarded source files change. `ae formal statechart` turns real TLC counterexamples and `--view` domain labels into plain Mermaid (`chart.mmd`) highlighting broken rules and shortest failure paths.
 - **Honest scope.** `ae formal detect` probes locally installed tools without bundling or downloading binaries, and an abstract `proof: formal` pass complements rather than replaces required `proof: behavior` checks. See [Selected formal verification](reference/verification.md#selected-formal-verification) and [formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/formal-verification.md).
 
+### How the Engineer weighs a finding
+
+A reviewer can find a real defect outside the requested repair. For example, a receipt change may expose duplicate charges on retry. The reviewer checks whether a caller prevents the duplicate, then reports the reachable effect and its impact. The Engineer checks repair authority separately. A read-only review ends with the report. In Deliver mode, an unresolved critical finding still blocks completion even when fixing it needs an amendment.
+
+Review preparation chooses up to three default code perspectives. Required perspectives and matched checks can take coverage above three. After a reviewed edit, the Engineer prepares a fresh packet and obtains all the coverage it requires. Same-context assessment cannot satisfy a requirement for independent judgment.
+
+When several permitted remedies work, preserve required behavior, recovery and proof before minimizing the change. A helper with one caller can own a necessary conversion. A mechanical rule belongs in an existing check when that check can distinguish a failure from a valid exception. The [principle evaluation](../packages/ae/eval/principles/README.md) describes how to test these decisions separately from activation.
+
 ### Deterministic validation
 
 A formally consistent model still fails if the shipped system diverges from human intent or breaks real user flows. AE enforces deterministic validation alongside verification:

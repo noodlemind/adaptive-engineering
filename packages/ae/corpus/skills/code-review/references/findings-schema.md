@@ -111,4 +111,4 @@ Before submitting findings, each persona should verify:
 4. **Line numbers are accurate** — verified against the actual file content
 5. **Confidence is honest** — don't inflate confidence to get past the threshold
 6. **Evidence supports the claim** — each finding has at least one concrete code reference
-7. **Extra code is the defect** — a suggested fix that only adds a helper, option, comment, abstraction, or defensive check the spec did not name. Flag that extra code. Keep a missing check at a real boundary, and keep a negative flow whose current behavior is harmful.
+7. **Extra code is the defect** only when it creates unnecessary behavior or cost. Keep demonstrated harm outside repair scope, including a missing check at a real boundary or a harmful negative flow. Record severity from impact. A suggested remedy grants no authority.
