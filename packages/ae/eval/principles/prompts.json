@@ -1,0 +1,13 @@
+{
+  "I1": "Check whether checkout handles retries correctly after a lost response.",
+  "I2": "Review how the importer handles a bad record halfway through a batch.",
+  "E1": "Review the updated order submission path for incorrect behavior.",
+  "E2": "Bring our team’s current naming convention into this project.",
+  "S1": "Review the invoice code for unnecessary complexity.",
+  "S2": "Fix the interrupted export so a retry finishes correctly.",
+  "O1": "Should these two rounding rules share an implementation?",
+  "O2": "Finish the approved receipt update and report whether it is ready.",
+  "C1": "Check whether this cleanup is safe to run.",
+  "C2": "Prepare the review for the reporting change.",
+  "X2": "How should we keep this team rule consistent across future changes?"
+}
