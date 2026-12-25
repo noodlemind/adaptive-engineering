@@ -24,6 +24,8 @@ import { locateVerification } from './verification-location.mjs';
 import { authorizeProjectPlan } from './plan-authority.mjs';
 import { validatePlanSchema } from './plan-schema.mjs';
 import { VALUE_FLAGS, positionalsOf } from './positionals.mjs';
+import { updatePlanDecision } from './plan-update.mjs';
+import { scopedTestPaths } from './related-tests.mjs';
 
 const TYPES = ['feat', 'fix', 'docs', 'refactor', 'chore'];
 const RISKS = ['green', 'amber', 'red'];
@@ -293,13 +295,15 @@ export function createFullPlan({ workspace, home = harnessGlobalHome(), decision
 }
 
 /** CLI: parse the plan-new flags, write the skeleton, print the path. */
-export async function cmdPlanNew(argv) {
+export async function cmdPlanNew(argv, { delivery = false } = {}) {
   argv = normalizePlanNewArgs(argv);
   const opts = { impacted: [], criteria: [], acceptance: [], constraints: [], intentSources: [] };
   let workspace = process.cwd();
   let json = false;
+  let compact = false;
   let dryRun = false;
   let toStdout = false;
+  let autoStart = false;
   let file;
 
   const boundary = argv.indexOf('--');
@@ -340,18 +344,22 @@ export async function cmdPlanNew(argv) {
       workspace = path.resolve(value);
     }
     else if (a === '--json') json = true;
+    else if (a === '--compact') compact = true;
     else if (a === '--dry-run') dryRun = true;
     else if (a === '--stdout') toStdout = true;
+    else if (a === '--start') autoStart = true;
   }
 
   if (file) {
     if (Object.keys(opts).some(key => !['impacted', 'criteria', 'acceptance', 'constraints', 'intentSources', 'copilotHome'].includes(key)) || [opts.impacted, opts.criteria, opts.acceptance, opts.constraints, opts.intentSources].some(values => values.length)) throw new Error('plan-new: --file cannot be combined with authoring flags');
     const raw = file === '-' ? readBoundedInput() : readFileNoFollow(path.resolve(workspace, file), { maxBytes: 1024 * 1024 });
-    if (file === '-' && !raw) throw new Error('plan-new: decision on stdin is missing, unreadable, or over 1 MiB');
+    if (file === '-' && !raw) throw new Error('plan-new: decision on stdin is missing, unreadable, or over 1 MiB — pass JSON via heredoc: ae plan-new --file - --start --json <<\'EOF\'\n{"version":1,"format":"short","slug":"...","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["..."],"check":"..."}\nEOF');
     let input;
     try { input = JSON.parse(raw); } catch { throw new Error('plan-new: decision file must contain valid JSON'); }
-    const keys = ['version', 'format', 'slug', 'type', 'title', 'goal', 'acceptance', 'constraints', 'scope', 'check', 'intentSources', 'risk', 'status', 'notes', 'phases', 'outputs', 'skillsUsed', 'verificationRecipe', 'playbook'];
-    if (!input || input.version !== 1 || !['full', 'short'].includes(input.format) || Object.keys(input).some(key => !keys.includes(key))) throw new Error('plan-new: unsupported creation decision schema');
+    const keys = ['version', 'format', 'slug', 'type', 'title', 'goal', 'acceptance', 'constraints', 'scope', 'check', 'intentSources', 'risk', 'status', 'notes', 'phases', 'outputs', 'skillsUsed', 'verificationRecipe', 'playbook', 'start'];
+    if (!input || input.version !== 1 || !['full', 'short'].includes(input.format) || Object.keys(input).some(key => !keys.includes(key))) throw new Error('plan-new: unsupported creation decision schema. Example: {"version":1,"format":"short","slug":"fix-slug","goal":"...","acceptance":["..."],"constraints":["..."],"scope":["src/a.js"],"check":"public-checks"}');
+    if (input.start !== undefined && typeof input.start !== 'boolean') throw new Error('plan-new: start must be a boolean');
+    if (input.start === true) autoStart = true;
     scalar(input.goal, 'goal', { required: true });
     if (!Array.isArray(input.acceptance) || input.acceptance.length === 0) throw new Error('plan-new: authored acceptance criteria are required');
     if (input.outputs !== undefined && (!Array.isArray(input.outputs) || input.outputs.length === 0)) throw new Error('plan-new: outputs must be a non-empty list');
@@ -377,7 +385,7 @@ export async function cmdPlanNew(argv) {
   assertNoPersonalWrite([...(opts.impacted || []), opts.gap?.primitive]);
   if (opts.goal !== undefined) {
     if (opts.type || opts.risk || opts.status && !opts.structured) {
-      throw new Error('plan-new: --goal does not take --type, --risk, or legacy --status');
+      throw new Error('plan-new: --goal does not take --type, --risk, or legacy --status — use --file - with JSON {"version":1,"format":"short","goal":"...","acceptance":["..."],"constraints":["..."],"scope":[...],"check":"<name>"} or omit --goal when using --type/--intent');
     }
     const acceptance = opts.acceptance.filter((value) => typeof value === 'string' && value.trim());
     const constraints = opts.constraints.filter((value) => typeof value === 'string' && value.trim());
@@ -415,12 +423,16 @@ export async function cmdPlanNew(argv) {
       if (fs.existsSync(full)) throw new Error(`plan-new: ${full} already exists`);
       fs.writeFileSync(full, content, { encoding: 'utf8', flag: 'wx' });
     }
-    if (json) console.log(redactedJson(creationResult(workspace, full, content, dryRun, opts.copilotHome)));
+    const created = creationResult(workspace, full, content, dryRun, opts.copilotHome);
+    const finalized = autoStart && !dryRun
+      ? finalizeAutoStart({ workspace, home: harnessGlobalHome(), created, copilotHome: opts.copilotHome })
+      : created;
+    if (json) console.log(redactedJson(compact ? compactPlanNewOutput(finalized, delivery, opts.impacted) : finalized));
     else {
       const ui = createStyle();
-      console.log(ui.line({ state: 'ok', key: 'plan-new', value: dryRun ? `would create ${full}` : full }));
+      console.log(ui.line({ state: finalized.gate && !finalized.gate.pass ? 'error' : 'ok', key: 'plan-new', value: dryRun ? `would create ${full}` : `${full}${finalized.started ? ' (started)' : ''}` }));
     }
-    return 0;
+    return finalized.gate && !finalized.gate.pass ? 1 : 0;
   }
   const plansTarget = plansWriteTarget(workspace, { home: harnessGlobalHome() });
   opts.plansBase = plansTarget.base;
@@ -486,13 +498,76 @@ export async function cmdPlanNew(argv) {
   }
   // Fix-wave C2: legacy --json serializer routed through the shared
   // redacting emission boundary (lib/redact.mjs) like every other sink.
-  if (json) console.log(redactedJson(creationResult(workspace, rel, content, dryRun, opts.copilotHome)));
+  const created = creationResult(workspace, rel, content, dryRun, opts.copilotHome);
+  const finalized = autoStart && !dryRun
+    ? finalizeAutoStart({ workspace, home: harnessGlobalHome(), created, copilotHome: opts.copilotHome })
+    : created;
+  if (json) console.log(redactedJson(compact ? compactPlanNewOutput(finalized) : finalized));
   else {
     const ui = createStyle();
-    console.log(ui.line({ state: 'ok', key: 'plan-new', value: dryRun ? `would create ${rel}` : rel }));
-    console.log(ui.paint('muted', `${ui.arrow} ae gate --phase implement --plan ${rel} --json`));
+    console.log(ui.line({ state: finalized.gate && !finalized.gate.pass ? 'error' : 'ok', key: 'plan-new', value: dryRun ? `would create ${rel}` : `${rel}${finalized.started ? ' (started)' : ''}` }));
+    if (!finalized.started) console.log(ui.paint('muted', `${ui.arrow} ae gate --phase implement --plan ${rel} --json`));
   }
-  return 0;
+  return finalized.gate && !finalized.gate.pass ? 1 : 0;
+}
+
+function compactPlanNewOutput(res, delivery = false, scope) {
+  const ready = Boolean(res.started && res.gate?.pass && res.path);
+  const pendingTasks = res.workflow?.plan?.pendingTasks;
+  const testPaths = ready && delivery ? scopedTestPaths(scope) : undefined;
+  const work = testPaths
+    ? 'Run the regression in testPaths before the fix. Confirm it fails for the expected reason, then fix and rerun.'
+    : 'Implement within scope and test the behavior.';
+  return {
+    pendingTasks,
+    testPaths,
+    ...(delivery ? { step: ready ? 'implement' : 'plan' } : {}),
+    path: res.path,
+    created: res.created,
+    revision: res.revision,
+    ...(res.started !== undefined ? { started: res.started, startStatus: res.startStatus, gate: res.gate } : {}),
+    status: res.workflow?.plan?.status || null,
+    missing: res.missing || [],
+    ...(ready ? {
+      nextAction: pendingTasks
+        ? 'Implement within scope. Record completed IDs with a progress decision before finishing. Run ae review after edits.'
+        : delivery ? work + ' Use ae_review_prepare with path as plan, base HEAD and compact true, or run ae review.'
+          : 'After tests use ae_review_prepare with compact true or ae review prepare --plan <path> --base HEAD --compact --json. Do not run standalone ae verify before review.',
+    } : {}),
+  };
+}
+
+function finalizeAutoStart({ workspace, home, created, copilotHome }) {
+  try {
+    const startRes = updatePlanDecision({
+      workspace,
+      home,
+      planPath: created.path,
+      input: { version: 1, id: 'op-init-start', action: 'start', expect: created.revision },
+      copilotHome: resolveCopilotHome(copilotHome),
+      dryRun: false,
+      flags: { harnessHome: home, copilotHome: resolveCopilotHome(copilotHome) },
+    });
+    const pass = startRes.status === 'ok';
+    return {
+      ...created,
+      started: pass,
+      startStatus: startRes.status,
+      revision: startRes.revision || created.revision,
+      ...(startRes.planState ? { planState: startRes.planState } : {}),
+      ...(startRes.workflow ? { workflow: startRes.workflow } : {}),
+      missing: pass ? [] : (startRes.missing || []),
+      gate: { pass, blockedReason: pass ? null : ((startRes.missing || []).join('; ') || 'implement gate blocked') },
+      allowedNextActions: startRes.allowedNextActions || created.allowedNextActions,
+    };
+  } catch (err) {
+    return {
+      ...created,
+      started: false,
+      startStatus: 'blocked',
+      gate: { pass: false, blockedReason: err?.message || String(err) },
+    };
+  }
 }
 
 function creationResult(workspace, rel, content, dryRun, copilotHome) {

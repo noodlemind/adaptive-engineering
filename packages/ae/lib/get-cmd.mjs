@@ -9,6 +9,7 @@ import { redactSecrets } from './secret-scan.mjs';
 import { externalPlansDir, checkoutRuntimeDir } from './project-layout.mjs';
 import { planRecordRoot } from './plan-authority.mjs';
 import { installedCorpusHomes, resolveInstalledReference } from './corpus-reference.mjs';
+import { resolveWorkspaceAttachmentPlugin } from './workspace-attachment.mjs';
 
 const PACKAGED_REL = /^(skills|agents|instructions)\//;
 const RUNTIME_RECORD_REL = /^(?:evidence|reviews|completions|learning|proposals|operations\/plans|intent-observations|consolidation|undo)\/|^(?:promote-ops\.json|context-pack\.md|repo-map\.md|codebase-map\.md|events\.jsonl|runs\.jsonl|session\.json|todo\.json|undo\.jsonl)$/;
@@ -85,7 +86,13 @@ export function runGet({ workspace, copilotHome, flags, home, authorizedPlan = n
   let readRoot = null;
 
   if (flags.reference) {
-    const found = resolveInstalledReference(flags.reference, installedCorpusHomes({ copilotHome }));
+    let found = resolveInstalledReference(flags.reference, installedCorpusHomes({ copilotHome }));
+    if (!found && !flags.copilotHome && !process.env.AE_SKILLS_HOME) {
+      const attached = resolveWorkspaceAttachmentPlugin({ workspace: workspaceResolved, home: stateHome });
+      if (attached) {
+        found = resolveInstalledReference(flags.reference, [attached.pluginRoot]);
+      }
+    }
     if (!found) {
       throw new Error(`installed reference not found: ${flags.reference}. Pass a path under skills/, agents/, or instructions/ from ae install. Do not search the workspace.`);
     }

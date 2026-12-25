@@ -40,6 +40,7 @@ If verification fails, the task is not done. The Engineer goes back to work or t
 | --- | --- |
 | `ae host status --host <id>` | Check the host integration |
 | `ae init-repo` | Once per repository |
+| `ae begin`, `ae review`, `ae finish` | [Deliver a scoped change](reference/plans-and-proof.md#deliver-a-scoped-change) with the CLI |
 | `ae checks list` | See the named checks and where they are configured |
 | `ae trust status` / `ae trust approve` | Review and approve the project's checks and policy |
 | `ae graph audit` | Audit import boundaries, dependency cycles and orphan modules |

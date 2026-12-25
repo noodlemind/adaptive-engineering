@@ -2,6 +2,7 @@ import path from 'node:path';
 import { EXIT } from './style.mjs';
 import { normalizeChoices } from './value-sources.mjs';
 import {
+  beginOrientation,
   cmdOrient,
   computeOrientResult,
   cmdLearnings,
@@ -328,6 +329,9 @@ export function validateArgs(entry, argv) {
       // unquoted evidence line, so it is not echoed.
       if (entry.name === 'compound' && compoundLineMayBeSplit(argv)) {
         throw usageError('unknown flag (not shown, because it may be part of an unquoted evidence line)', `ae help ${entry.name}`);
+      }
+      if (entry.name === 'status' && ['--trust', '--trustOnly', '--trust-only'].includes(flagName)) {
+        throw usageError(`unknown flag: ${flagName}`, 'Use ae trust status --json to inspect workspace trust');
       }
       throw usageError(`unknown flag: ${flagName}`, hint);
     }
@@ -686,6 +690,7 @@ registerCommand({
             { name: '--explain', type: 'boolean', description: 'decompose learning ranking (deterministic)', required: false, default: false, tui: 'verb' },
       { name: '--file', type: 'string', valueName: 'path', description: 'one file to place in the change neighborhood (repeatable)', required: false, default: null, tui: 'prompt' },
       { name: '--read', type: 'boolean', description: 'print the bounded session slice and write no context pack', required: false, default: false, tui: 'cli-only' },
+      { name: '--compact', type: 'boolean', description: 'emit compact agent-facing JSON output', required: false, default: false, tui: 'cli-only' },
       { name: '--deliver', type: 'boolean', description: 'track the current observed Copilot request as active delivery; requires --read --context-version 2', required: false, default: false, tui: 'cli-only' },
       { name: '--context-version', type: 'number', valueName: '1|2', description: 'select legacy facts or source-bound context evidence', required: false, default: 1, tui: 'cli-only' },
       { name: '--question-kind', type: 'string', valueName: 'kind', description: 'explicit lookup, dependency-path, change-impact or prior-lesson packet; requires --read --context-version 2', required: false, default: null, tui: 'cli-only' },
@@ -739,18 +744,53 @@ registerCommand({
 });
 
 registerCommand({
+  name: 'begin', summary: 'Inspect a task or start an authored delivery plan and check the implementation gate',
+  group: 'engineer loop', sideEffect: 'mutate', usage: '--query <task> | --file <path|->',
+  args: { positionals: [], flags: [
+    { name: '--query', type: 'string', valueName: 'task', description: 'Read relevant files, tests, trust and current intent' },
+    { name: '--file', type: 'string', valueName: 'path', description: 'Start a plan from a plan-new JSON decision, or - for stdin' },
+  ] },
+  requireArgs: (argv, flags) => {
+    if (positionalsOf(argv).length || argv.includes('--') || flags.files?.length > 1
+      || Boolean(flags.files) === Boolean(flags.query?.trim()) || (flags.files && flags.query != null)) {
+      return 'begin requires either --query <task> or --file <path|->';
+    }
+  },
+  handler: argv => parseFlags(argv).files
+    ? cmdPlanNew(['--start', '--compact', '--json', ...argv], { delivery: true })
+    : beginOrientation(argv),
+});
+
+registerCommand({
+  name: 'finish', summary: 'Submit review results and a learning decision, verify, then complete the plan',
+  group: 'engineer loop', sideEffect: 'mutate', usage: '--file <path|-> [--plan <plan>] [--base <ref>]',
+  args: { positionals: [], flags: [
+    { name: '--plan', type: 'string', valueName: 'plan', description: 'Plan to finish (default: active plan)' },
+    { name: '--base', type: 'string', valueName: 'ref', description: 'Reviewed comparison revision (default: HEAD)' },
+    { name: '--file', type: 'string', valueName: 'path', description: 'Review and learning JSON, or - for stdin', required: true },
+  ] },
+  requireArgs: (argv, flags) => {
+    if (positionalsOf(argv).length || argv.includes('--') || flags.files?.length !== 1) return 'finish requires --file <path|->';
+  },
+  handler: argv => cmdReview(['assemble', '--packet', 'latest', '--verify', '--complete', '--compact', '--json', ...argv], { delivery: true }),
+});
+
+registerCommand({
   name: 'review', summary: 'Capture review obligations and collect bound specialist results', group: 'engineer loop', sideEffect: 'mutate', capabilities: [], outputModes: ['ledger', 'json'],
   verbs: REVIEW_VERBS.map(verb => ({ verb, summary: verb === 'prepare' ? 'Capture current review scope' : verb === 'tour' ? 'Author a source-linked human review tour' : 'Validate and record collected results' })),
-  usage: '<prepare|assemble|tour> [--plan <plan>] [--packet <id> --file <path>]',
-  args: { positionals: [{ name: 'verb', required: true, description: REVIEW_VERBS.join('|') }], flags: [
-    { name: '--plan', type: 'string', valueName: 'plan', description: 'Plan whose work is reviewed (omit for standalone)' },
+  usage: '[prepare|assemble|tour] [--plan <plan>] [--packet <id> --file <path>]',
+  args: { positionals: [{ name: 'verb', required: false, description: 'Default to compact preparation for the active plan' }], flags: [
+    { name: '--plan', type: 'string', valueName: 'plan', description: 'Override the active plan. For standalone review, run ae review prepare without --plan.' },
     { name: '--domain', type: 'string', valueName: 'code|document', description: 'Review criteria set (default: code)' },
     { name: '--reviewer', type: 'string', valueName: 'id', description: 'Additional specialist (repeatable)' },
     { name: '--max-bytes', type: 'string', valueName: 'bytes', description: 'Per-section packet byte budget, 1024 to 131072 (default: 16384)' },
     { name: '--base', type: 'string', valueName: 'ref', description: 'Captured comparison revision' },
     { name: '--packet', type: 'string', valueName: 'id', description: 'Prepared packet identity' },
     { name: '--file', type: 'string', valueName: 'path', description: 'Prepare: selected source (repeatable). Assemble: results. Tour: authored JSON' },
-  ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => result.status === 'blocked' ? 1 : 0,
+    { name: '--compact', type: 'boolean', description: 'emit compact agent-facing JSON output with assembleTemplate/missingRequirements', required: false, default: false, tui: 'cli-only' },
+    { name: '--verify', type: 'boolean', description: 'immediately run authoritative verify after review assemble passes', required: false, default: false, tui: 'cli-only' },
+    { name: '--complete', type: 'boolean', description: 'after --verify passes, record learning_decision and complete the plan atomically', required: false, default: false, tui: 'cli-only' },
+  ] }, handler: cmdReview, resultOf: reviewResultOf, exitOf: result => (result.status === 'blocked' || (result.verify && result.verify.outcome !== 'passed') || (result.compound && !result.compound.pass) || (result.completed && !result.completed.ok)) ? 1 : 0,
 });
 
 registerCommand({
@@ -882,6 +922,7 @@ registerCommand({
     surfaces: ['cli', 'tui'],
   args: { positionals: [], flags: [
     { name: '--shared', type: 'boolean', description: 'create reviewable .ae-project project configuration instead of private configuration' },
+    { name: '--attach', type: 'string', valueName: 'cli|mcp|both', description: 'attach harness-agnostic workspace discovery (AGENTS.md CLI guide, .mcp.json, or both) with external corpus staging' },
     { name: '--trust', type: 'boolean', description: 'approve project trust for the initialized policy and checks in the same step' },
   ] },
   handler: cmdInitRepo,
@@ -1035,6 +1076,8 @@ registerCommand({
       { name: '--from', type: 'string', valueName: 'path', description: 'relock an unlocked plan in place', required: false, default: null, tui: 'cli-only' },
       { name: '--classification', type: 'string', valueName: 'path', description: 'host classification JSON to validate', required: false, default: null, tui: 'cli-only' },
       { name: '--intent-source', type: 'string', valueName: 'path', description: 'in-repo spec, ADR, or intent path (repeatable)', required: false, default: null, tui: 'prompt', valueIsLiteral: true },
+      { name: '--start', type: 'boolean', description: 'immediately run start decision and implement gate after creating the plan', required: false, default: false, tui: 'cli-only' },
+      { name: '--compact', type: 'boolean', description: 'emit compact JSON summary for agents', required: false, default: false, tui: 'cli-only' },
     ],
   },
   handler: cmdPlanNew,
@@ -1051,6 +1094,7 @@ registerCommand({
     flags: [
       { name: '--plan', type: 'string', valueName: 'path', description: 'plan file under the external store or a legacy plan directory', required: true, default: null, tui: 'prompt', choices: 'plan', valueIsLiteral: true },
       { name: '--file', type: 'string', valueName: 'decision.json', description: 'Versioned start, amend, progress, finding, gap or complete decision with expected revision and replay ID, or - to read that JSON from stdin' },
+      { name: '--compact', type: 'boolean', description: 'return a concise progress result with remaining task IDs', default: false, tui: 'cli-only', requires: ['--file'] },
       { name: '--status', type: 'string', valueName: 'name', description: 'open|planned|in-progress|review|done|blocked-capability|needs-info', required: false, default: null, tui: 'prompt' },
       { name: '--activity', type: 'string', valueName: 'line', description: 'append one activity line (repeatable)', required: false, default: null, tui: 'prompt', valueIsLiteral: true },
       { name: '--review-completed', type: 'string', valueName: 'id', description: 'add a reviews.completed id (repeatable)', required: false, default: null, tui: 'prompt' },
@@ -1101,6 +1145,7 @@ registerCommand({
             { name: '--strict-intent', type: 'boolean', description: 'fail locked plans missing intent fields', required: false, default: false, tui: 'cli-only' },
       { name: '--allow-inplace', type: 'boolean', description: 'allow implement on the current branch instead of a linked worktree', required: false, default: false, tui: 'cli-only' },
       { name: '--enforcement', type: 'string', valueName: 'mode', description: 'observe | warn | enforce (default enforce)', required: false, default: null, tui: 'prompt', choices: ['observe', 'warn', 'enforce'] },
+      { name: '--compact', type: 'boolean', description: 'emit compact JSON summary for agents', required: false, default: false, tui: 'cli-only' },
     ],
   },
   handler: cmdGate,
@@ -1119,6 +1164,7 @@ registerCommand({
       { name: '--base', type: 'string', valueName: 'git-ref', description: 'compare changed files to this git ref', required: false, default: null, tui: 'prompt' },
       { name: '--enforcement', type: 'string', valueName: 'mode', description: 'observe | warn | enforce (default enforce)', required: false, default: null, tui: 'prompt', choices: ['observe', 'warn', 'enforce'] },
             { name: '--learnings', type: 'string', valueName: 'a,b', description: 'learning ids cited by this verified change', required: false, default: null, tui: 'prompt' },
+      { name: '--compact', type: 'boolean', description: 'emit compact agent-facing JSON output', required: false, default: false, tui: 'cli-only' },
     ],
   },
   handler: cmdVerify,
@@ -1164,6 +1210,8 @@ registerCommand({
       { name: '--check-output', type: 'string', valueName: 'path', description: 'output of the re-run check for --match-evidence (relative to --workspace, e.g. .harness/check-output.txt), or - for stdin', required: false, default: null, tui: 'cli-only' },
       { name: '--evidence-bytes', type: 'string', valueName: 'n', description: 'optional stored evidence length for --match-evidence; a matching line must have it', required: false, default: null, tui: 'cli-only' },
             { name: '--enforcement', type: 'string', valueName: 'mode', description: 'observe | warn | enforce (default enforce)', required: false, default: null, tui: 'prompt', choices: ['observe', 'warn', 'enforce'] },
+      { name: '--complete', type: 'boolean', description: 'after compound exits 0, run the plan-update complete decision and include its result', required: false, default: false, tui: 'cli-only' },
+      { name: '--compact', type: 'boolean', description: 'emit compact JSON summary for agents', required: false, default: false, tui: 'cli-only' },
     ],
   },
   handler: cmdCompound,

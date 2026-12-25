@@ -1,3 +1,4 @@
+import { redactSecrets } from './secret-scan.mjs';
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import fs from 'fs';
 import path from 'path';
@@ -32,6 +33,7 @@ import { runGate, publishGateSession } from './gate.mjs';
 import { runIndexKnowledge } from './index-knowledge.mjs';
 import { configuredVSCodeSettingsPaths, configureVSCodeSettings, preserveVSCodeHomes } from './vscode-settings.mjs';
 import { parseQueryFromArgv } from './argv.mjs';
+import { decisionChallenge, evidenceGuidance } from './decision-challenge.mjs';
 import { readEvents, summarizeEvents, writeEvent } from './events.mjs';
 import { usageFields } from './token-meter.mjs';
 import { installHarnessBin } from './install-harness-bin.mjs';
@@ -59,6 +61,7 @@ import { createTreesitterExtract, packageGrammarRoots } from './repo-map/treesit
 import { writeCodebaseMap } from './repo-map/index.mjs';
 import { KNOWLEDGE_COMMIT_MODES, KNOWLEDGE_MODES, inertLine, listLearnings, readStoreConfig, storeDir, writeStaleExclusions, writeStoreConfig, writeFeedbackConfig, writeRecheckConfig } from './knowledge/store.mjs';
 import { assertNoSymlinkAncestors } from './fs-safe.mjs';
+import { collectWorkspaceIntel } from './workspace-intel.mjs';
 import { readOrientSlice } from './orient-read.mjs';
 import { prepareGraph } from './graph.mjs';
 import { runOrient } from './orient.mjs';
@@ -948,10 +951,119 @@ export async function computeOrientResult(argv) {
   return { flags, workspace, copilotHome, query, result, read: false };
 }
 
+function compactLearning(learning) {
+  const { id, authority, layer, status, applicability } = learning;
+  const sourceState = applicability?.state || 'unknown';
+  const sources = (applicability?.bindings || []).slice(0, 3).map(binding => inertLine(redactSecrets(binding.path)).slice(0, 200));
+  const taught = authority === 'instruction' || authority === 'correction';
+  const result = { id, status, authority, layer, sourceState, sources, advisory: !taught || sourceState === 'needs-review' };
+  if (sourceState === 'needs-review' || (!taught && sourceState !== 'current')) return result;
+  const text = value => value ? inertLine(redactSecrets(String(value))).slice(0, 240) : undefined;
+  return {
+    ...result,
+    title: text(learning.claimLine || learning.title || learning.claim),
+    trigger: text(learning.trigger), applies: text(learning.applies), does_not_apply: text(learning.does_not_apply),
+  };
+}
+
+function compactOrientResult(result, { workspace, query, deliver = false } = {}) {
+  if (!result || typeof result !== 'object') return result;
+  const slice = result.slice || null;
+  const trustSrc = slice?.trust || result.trust || null;
+  const readinessSrc = slice?.checkReadiness || result.checkReadiness || null;
+  const workflowSrc = result.workflow || slice?.workflow || null;
+  const learningsSrc = Array.isArray(slice?.learnings) ? slice.learnings : Array.isArray(result.learnings) ? result.learnings : [];
+  const plansSrc = Array.isArray(slice?.plans) ? slice.plans : Array.isArray(result.plans) ? result.plans : [];
+  const repoDeltaSrc = slice?.repoDelta || result.repoDelta || null;
+  let workspaceIntel = null;
+  if (workspace) {
+    try {
+      const collected = collectWorkspaceIntel({ workspace, query });
+      if (collected && Object.keys(collected).length) workspaceIntel = collected;
+    } catch {
+      // Advisory intelligence must never break orient.
+    }
+  }
+  const challenge = deliver && decisionChallenge(query, workspaceIntel?.docxHint);
+  return {
+    schema: result.schema || null,
+    ...(deliver ? { challenge, guidance: evidenceGuidance(query, { challenge }) } : {}),
+    contextId: result.contextId || null,
+    task: result.task || (result.activePlan ? { plan: result.activePlan.path, contractDigest: null } : null),
+    workflow: workflowSrc ? {
+      version: workflowSrc.version,
+      plan: workflowSrc.plan || null,
+      observedIntent: workflowSrc.observedIntent || null,
+      actions: Array.isArray(workflowSrc.actions)
+        ? workflowSrc.actions.map(a => ({ action: a.action, command: a.command, required: a.required, blocked: a.prerequisites?.missing?.length ? a.prerequisites.missing : undefined }))
+        : [],
+    } : null,
+    trust: trustSrc ? { state: trustSrc.state, trusted: trustSrc.trusted, cause: trustSrc.cause || null } : null,
+    checkReadiness: readinessSrc ? (() => {
+      const rawChecks = Array.isArray(readinessSrc.behavioralChecks) && readinessSrc.behavioralChecks.length
+        ? readinessSrc.behavioralChecks
+        : Array.isArray(readinessSrc.checks) ? readinessSrc.checks : null;
+      return {
+        status: readinessSrc.status,
+        ready: readinessSrc.ready,
+        ...(deliver && trustSrc?.trusted && readinessSrc.requiresRelatedTests?.length ? {
+          requiresRelatedTests: readinessSrc.requiresRelatedTests,
+          testScope: 'These checks need a matching test for behavioral proof. Include a focused regression test in scope, new if needed. Exercise the caller before and after the fix.',
+        } : {}),
+        ...(rawChecks ? { checks: rawChecks.map(c => (typeof c === 'string' ? c : c.id || c.name)).filter(Boolean) } : {}),
+        ...(readinessSrc.ready ? {} : { message: readinessSrc.message || null }),
+      };
+    })() : null,
+    ...(workspaceIntel ? { workspaceIntel } : {}),
+    ...(plansSrc.length ? { plans: plansSrc.map(p => ({ path: p.path, status: p.status, phase: p.phase ?? null })) } : {}),
+    ...(learningsSrc.length ? { recalledLearnings: learningsSrc.slice(0, 3).map(compactLearning) } : {}),
+    ...((slice?.intentSources || result.intentSources || []).length ? { intentSources: slice?.intentSources || result.intentSources } : {}),
+    ...(repoDeltaSrc && (repoDeltaSrc.summary || (Array.isArray(repoDeltaSrc.changedFiles) && repoDeltaSrc.changedFiles.length)) ? {
+      repoDelta: {
+        summary: repoDeltaSrc.summary || null,
+        changedFiles: Array.isArray(repoDeltaSrc.changedFiles) ? repoDeltaSrc.changedFiles.slice(0, 20) : undefined,
+      },
+    } : {}),
+    coverage: result.coverage ? {
+      sourceState: result.coverage.sourceState,
+      validationReason: result.coverage.validationReason || null,
+      renderBarrier: Boolean(result.coverage.renderBarrier),
+    } : null,
+    ...((result.nextTools || slice?.nextTools || []).length ? { nextTools: result.nextTools || slice?.nextTools } : {}),
+  };
+}
+
+export async function beginOrientation(argv) {
+  const { flags, workspace, query, result } = await computeOrientResult(['--read', '--context-version', '2', '--deliver', '--json', ...argv]);
+  const context = compactOrientResult(result, { workspace, query, deliver: true });
+  const { workflow, trust, checkReadiness, coverage, workspaceIntel: intel = {} } = context;
+  const pending = workflow?.observedIntent?.state === 'pending';
+  let nextAction = 'Inspect relevant files. Use the trust and check results above and send the scoped plan with ae begin --file -.';
+  if (coverage?.renderBarrier) nextAction = 'Resolve the context barrier before planning. Inspect ae orient --read --context-version 2.';
+  else if (pending) nextAction = 'Reconcile the pending intent with ae plan-update before editing.';
+  else if (!checkReadiness?.ready) nextAction = checkReadiness?.message || 'Inspect ae checks list --json before planning.';
+  else if (workflow?.plan) nextAction = 'Inspect the current plan and refresh the implementation gate before editing.';
+  emitJson(flags, {
+    step: 'orient', trust, checkReadiness,
+    ...(workflow?.plan ? { plan: workflow.plan } : {}),
+    ...(pending ? { observedIntent: workflow.observedIntent } : {}),
+    ...(coverage?.renderBarrier || coverage?.validationReason ? { coverage } : {}),
+    ...(context.intentSources ? { intentSources: context.intentSources } : {}),
+    ...(context.repoDelta ? { repoDelta: context.repoDelta } : {}),
+    sources: (intel.candidateFiles || []).slice(0, 5).map(item => item.file),
+    tests: (intel.testFiles || []).slice(0, 5),
+    specs: intel.specFiles, documents: intel.documentFiles, docxHint: intel.docxHint, runtimes: intel.runtimes,
+    recalledLearnings: context.recalledLearnings, challenge: context.challenge, guidance: context.guidance, nextAction,
+  });
+  return 0;
+}
+
 export async function cmdOrient(argv) {
   const computed = await computeOrientResult(argv);
   if (computed.read) {
-    emitJson(computed.flags, computed.result);
+    emitJson(computed.flags, computed.flags.compact ? compactOrientResult(computed.result, {
+      workspace: computed.workspace, query: computed.query, deliver: computed.flags.deliver,
+    }) : computed.result);
     return 0;
   }
   const { flags, workspace, query, result } = computed;
@@ -1031,7 +1143,18 @@ export async function cmdGate(argv) {
   });
 
   if (flags.json) {
-    emitJson(flags, result);
+    if (flags.compact) {
+      emitJson(flags, {
+        pass: result.pass,
+        phase: result.phase,
+        plan: result.plan?.path || null,
+        blockedReason: result.blockedReason || null,
+        failedChecks: (result.checks || []).filter((c) => !c.pass).map((c) => ({ id: c.id, message: c.message })),
+        nextTools: result.nextTools || [],
+      });
+    } else {
+      emitJson(flags, result);
+    }
   } else {
     const failed = result.checks.filter((c) => !c.pass).length;
     console.log(
@@ -1128,8 +1251,29 @@ export async function cmdVerify(argv, ctx = {}) {
     return exitCode;
   }
 
-  if (flags.json) emitJson(flags, result);
-  else {
+  if (flags.json) {
+    emitJson(flags, flags.compact ? (result.outcome === 'passed' ? {
+      outcome: 'passed',
+      checksPassed: (result.checks || []).length,
+      failedChecks: [],
+      nextAction: null,
+      plan: result.plan,
+      evidencePath: result.evidencePath,
+      checks: [],
+    } : {
+      outcome: result.outcome,
+      failedChecks: result.failedChecks || [],
+      ...(result.blockedChecks ? { blockedChecks: result.blockedChecks } : {}),
+      nextAction: result.nextAction ?? null,
+      plan: result.plan,
+      evidencePath: result.evidencePath,
+      checks: (result.checks || []).filter(c => c.status !== 'passed').map(c => ({ id: c.id, status: c.status, severity: c.severity, message: c.message })),
+      unverifiedCriteria: result.unverifiedCriteria || [],
+      scopeViolations: result.scopeViolations || [],
+      openHardGaps: result.openHardGaps || [],
+      requiredReviews: result.requiredReviews || [],
+    }) : result);
+  } else {
     const gating = isGatingCheck;
     const failed = result.checks.filter(gating).length;
     const passed = result.outcome === 'passed';
@@ -1416,12 +1560,13 @@ export async function cmdCompound(argv, ctx = {}) {
     return match.exitCode;
   }
   const result = await runCompound({ workspace, copilotHome, flags, log: logger });
+  const finalExit = result.exitCode;
   writeEvent(workspace, flags, {
     type: 'compound',
     command: 'compound',
-    exitCode: result.exitCode,
-    result: result.pass ? (result.exitCode === 2 ? 'warn' : 'pass') : 'fail',
-    blockedReason: result.blockedReason,
+    exitCode: finalExit,
+    result: result.pass ? (finalExit === 2 ? 'warn' : (finalExit === 0 ? 'pass' : 'fail')) : 'fail',
+    blockedReason: result.blockedReason || result.completed?.error || null,
     // Growth-loop fields (additive): session-end report reads these.
     compoundStatus: result.pass ? 'completed' : 'skipped',
     plan: result.plan || null,
@@ -1430,7 +1575,15 @@ export async function cmdCompound(argv, ctx = {}) {
   });
 
   if (flags.json) {
-    emitJson(flags, result);
+    emitJson(flags, flags.compact ? {
+      pass: result.pass,
+      exitCode: finalExit,
+      decision: result.decision || result.kind || null,
+      plan: result.plan || null,
+      verificationEvidence: result.verificationEvidence || null,
+      ...(result.blockedReason ? { blockedReason: result.blockedReason } : {}),
+      ...(result.completed ? { completed: result.completed, terminal: result.terminal } : {}),
+    } : result);
   } else {
     if (result.pass && result.kind === 'insight') {
       console.log(
@@ -1445,17 +1598,19 @@ export async function cmdCompound(argv, ctx = {}) {
     } else if (result.pass) {
       console.log(
         ui.line({
-          state: result.exitCode === 2 ? 'warn' : 'ok',
+          state: finalExit === 2 ? 'warn' : (finalExit === 0 ? 'ok' : 'error'),
           key: 'compound',
           value: `indexed ${result.indexed?.entries ?? 0} entries`,
-          note: result.exitCode === 2 ? 'verify gate warned — review Activity' : undefined,
+          note: result.completed
+            ? (result.completed.ok ? 'plan completed' : `complete blocked: ${result.completed.error}`)
+            : (finalExit === 2 ? 'verify gate warned — review Activity' : undefined),
         })
       );
     } else {
       console.log(ui.line({ state: 'error', key: 'compound', value: `blocked · ${result.blockedReason}` }));
     }
   }
-  return result.exitCode;
+  return finalExit;
 }
 
 export async function cmdConsolidate(argv) {

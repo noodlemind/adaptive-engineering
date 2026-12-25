@@ -1,0 +1,25 @@
+{
+  "schema": "ae-deliver-eval-v1",
+  "arms": [
+    { "id": "bare", "attach": null, "description": "Control: neutral harness with no AE attached." },
+    { "id": "ae-cli", "attach": "cli", "description": "AE attached via AGENTS.md CLI lifecycle + external staged plugin." },
+    { "id": "ae-mcp", "attach": "mcp", "description": "AE attached via .mcp.json (ae mcp serve) + external staged plugin." },
+    { "id": "ae-both", "attach": "both", "description": "AE attached via both AGENTS.md and .mcp.json + external staged plugin." }
+  ],
+  "repeats": {
+    "dev": 3,
+    "held-out": 3
+  },
+  "maxTurns": 35,
+  "maxSeconds": 360,
+  "checkerTimeoutMs": 15000,
+  "objective": {
+    "allPassBonus": 0.5,
+    "tokenPenaltyPerMillion": 0.005,
+    "minDelta": 0.01
+  },
+  "transfer": {
+    "requireCrossModel": true,
+    "requireCrossHarness": true
+  }
+}

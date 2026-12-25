@@ -23,7 +23,14 @@ const fail = message => { throw Object.assign(new Error(`plan-update: ${message}
 function fields(value, allowed, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} must be an object`);
   const unknown = Object.keys(value).filter(key => !allowed.includes(key));
-  if (unknown.length) fail(`unsupported ${label} fields: ${unknown.join(', ')}`);
+  if (unknown.length) {
+    const scopeHint = label === 'operation' && unknown.includes('scope')
+      ? ' Put scope inside changes: {"version":1,"id":"op-amend-scope","action":"amend","expect":"<rev>","rationale":"...","changes":{"scope":["path/to/file.py","tests/test_file.py"]}}'
+      : label === 'changes' && unknown.includes('acceptance')
+        ? ' Use "criteria" instead of "acceptance" inside changes.'
+        : '';
+    fail(`unsupported ${label} fields: ${unknown.join(', ')} (allowed: ${allowed.join(', ')})${scopeHint}`);
+  }
 }
 function text(value, label) {
   if (typeof value !== 'string' || !value.trim() || /[\0\r\n]/.test(value)) fail(`${label} must be a nonempty line`);
@@ -56,6 +63,16 @@ export function renderPlanPhases(phases) {
     return `### Phase ${i + 1}: ${text(phase.title, 'phase title')}\n\n${phase.tasks.map((task, j) => `- [ ] **P${i + 1}T${j + 1}** ${text(task, 'task')} <!-- phase:${i + 1} -->`).join('\n')}`;
   }).join('\n\n');
 }
+function taskId(task, index) {
+  return task.match(/^\*\*([A-Za-z][A-Za-z0-9]*)\*\*/)?.[1] || 'T' + index;
+}
+
+export function pendingPlanTasks(plan, expect = planRevision(plan.text)) {
+  const tasks = [...(plan.sections.plan || '').matchAll(/^-\s*\[([ xX])\]\s+(.+)$/gm)];
+  const ids = tasks.flatMap(([, done, text], i) => done === ' ' ? [taskId(text, i + 1)] : []);
+  if (ids.length) return { expect, count: ids.length, ids: ids.slice(0, 20) };
+}
+
 export function planState(plan) {
   const body = plan.sections.plan || '';
   const tasks = [...body.matchAll(/^-\s*\[([ xX])\]\s+(.+)$/gm)];
@@ -77,7 +94,8 @@ export function planWorkflow(plan, { workspace, missing = [], evaluatedAction = 
       prerequisites: { state: blocked.length ? 'blocked' : 'not-evaluated', missing: blocked },
     };
   });
-  return { version: 1, plan: { path: plan.path, revision, status: plan.status, locked: Boolean(plan.plan_lock), phase: Number(plan.phase) || 0, ...planState(plan) }, mutationAuthority: 'none', observedIntent, actions };
+  const pendingTasks = pendingPlanTasks(plan, revision);
+  return { version: 1, plan: { path: plan.path, revision, status: plan.status, locked: Boolean(plan.plan_lock), phase: Number(plan.phase) || 0, ...planState(plan), ...(pendingTasks && { pendingTasks }) }, mutationAuthority: 'none', observedIntent, actions };
 }
 export function compactPlanWorkflow(workflow) {
   if (!workflow) return workflow;
@@ -92,7 +110,7 @@ function markProgress(body, heading, ids, { tasks = false } = {}) {
   const found = new Set();
   const changed = content.replace(/^(-\s*\[)[ xX](\]\s+)(.+)$/gm, (line, prefix, suffix, task) => {
     index++;
-    const id = task.match(/^\*\*([A-Za-z][A-Za-z0-9]*)\*\*/)?.[1] || (tasks ? `T${index}` : null);
+    const id = tasks ? taskId(task, index) : task.match(/^\*\*([A-Za-z][A-Za-z0-9]*)\*\*/)?.[1];
     if (!ids.includes(id)) return line;
     found.add(id);
     return `${prefix}x${suffix}${task}`;
@@ -110,7 +128,7 @@ export function scopePaths(values) {
 
 export function validatePlanDecision(input) {
   fields(input, ['version', 'id', 'action', 'expect', 'rationale', 'authority', 'changes', 'intentSources', 'intentSelection', 'finding', 'gap', 'migrateIntent', 'progress', 'observedIntent'], 'operation');
-  if (input.version !== 1 || typeof input.id !== 'string' || !ID.test(input.id) || !PLAN_ACTIONS.includes(input.action) || !HASH.test(input.expect || '')) fail('operation requires version 1, id, action and observed plan sha256 in expect');
+  if (input.version !== 1 || typeof input.id !== 'string' || !ID.test(input.id) || !PLAN_ACTIONS.includes(input.action) || !HASH.test(input.expect || '')) fail('operation requires version 1, id, action and observed plan sha256 in expect — example: {"version":1,"id":"op-1","action":"progress","expect":"<64-hex-revision>","progress":{"criteria":["AC1"],"tasks":["P1T1"],"phase":1}} (omit observedIntent unless workflow.observedIntent.state is pending)');
   if (input.migrateIntent !== undefined && typeof input.migrateIntent !== 'boolean') fail('migrateIntent must be boolean');
   if (['amend', 'gap'].includes(input.action)) text(input.rationale, 'rationale');
   const allowed = { start: ['migrateIntent'], amend: ['changes', 'intentSources', 'intentSelection', 'migrateIntent'], progress: ['progress'], finding: ['finding'], gap: ['gap'], complete: [] }[input.action];
@@ -172,7 +190,7 @@ export function applyPlanDecision(workspace, plan, input, { applyUpdate, recorde
     fm.intent_sources = bindings;
   }
   if (input.intentSources !== undefined) {
-    if (!Array.isArray(input.intentSources) || !input.intentSources.length || input.authority?.scope !== 'plan-intent') fail('source amendments require entries and explicit plan-intent authority scope');
+    if (!Array.isArray(input.intentSources) || !input.intentSources.length || input.authority?.scope !== 'plan-intent') fail('source amendments require entries and explicit plan-intent authority scope — example: {"version":1,"id":"op-amend-1","action":"amend","expect":"<rev>","rationale":"spec updated","authority":{"scope":"plan-intent","basis":"user updated spec"},"intentSources":[{"path":"<spec-path>"}]}');
     if (fm.intent_source_policy !== 'content-v1') fail('explicitly migrate legacy intent policy before amending bytes');
     for (const source of input.intentSources) {
       fields(source, ['path', 'oldHash', 'newHash'], 'source amendment');

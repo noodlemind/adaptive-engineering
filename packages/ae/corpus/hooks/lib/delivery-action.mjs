@@ -28,7 +28,8 @@ function explicitTerminalPlan(argv) {
 function deliveryOperation({ command, mutation, terminalEffects, toolName, toolInput, workspace }) {
   if (mutation) return null;
   if (!command) {
-    const tool = /^(?:(?:mcp__ae__|mcp_ae_|ae\/))?ae_(orient|plan_new|plan_update)$/.exec(toolName)?.[1];
+    const tool = /^(?:(?:mcp__ae__|mcp_ae_|ae\/))?ae_(orient|begin|plan_new|plan_update)$/.exec(toolName)?.[1];
+    if (tool === 'begin') return { operation: 'plan-new' };
     if (tool === 'plan_new' || tool === 'plan_update') return { operation: tool.replace('_', '-') };
     return tool === 'orient' && toolInput.deliver === true ? { operation: 'orient', explicitPlan: toolInput.plan } : null;
   }
@@ -36,6 +37,7 @@ function deliveryOperation({ command, mutation, terminalEffects, toolName, toolI
   const argv = invocations.at(-1);
   if (!argv || argv.includes('--dry-run')) return null;
   const operation = harnessControlCommand(argv, workspace);
+  if (operation === 'orient' && invocations.length === 1 && argv.at(argv[0] === 'ae' || argv[0] === 'harness' ? 1 : 2) === 'begin') return { operation };
   if (operation === 'plan-new' || operation === 'plan-update') {
     if (invocations.length === 1 || invocations.length === 2 && !terminalEffects.ambiguous && literalDecisionPipe(command, invocations[0], argv)) return { operation };
     return null;

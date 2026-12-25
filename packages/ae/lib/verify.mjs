@@ -22,7 +22,7 @@ import { validatePlanReadiness } from './plan-readiness.mjs';
 import { STRUCTURAL_CHECK_ID, runStructuralExpectations } from './structural/expectations.mjs';
 import { redactSecrets } from './secret-scan.mjs';
 import { inertLine } from './knowledge/store.mjs';
-import { loadNamedChecks, validateCommand, runNamedCheck } from './checks.mjs';
+import { hasExecutedProof, loadNamedChecks, validateCommand, runNamedCheck } from './checks.mjs';
 import { createRedactor, redactionMarker } from './redact.mjs';
 import { intentSourcesCheck } from './intent-sources.mjs';
 
@@ -314,9 +314,7 @@ function currentPhaseTasks(taskBody, phase) {
 }
 
 export function behavioralProof(checks) {
-  const proved = (Array.isArray(checks) ? checks : []).filter(
-    (check) => check && ['type-check', 'behavior', 'formal'].includes(check.proof) && check.status === 'passed',
-  );
+  const proved = (Array.isArray(checks) ? checks : []).filter(hasExecutedProof);
   if (proved.length === 0) return 'unproven';
   if (proved.every((check) => check.proof === 'type-check')) return 'type-check-only';
   if (!proved.some((check) => check.proof === 'behavior')) return 'unproven';
@@ -336,8 +334,41 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
     session: readSession(workspace, { home: flags.harnessHome || flags.home }),
     delivered: readProductDiff(workspace, { base: flags.base || 'HEAD', planPath: partial.plan, timeout: 30000 }) || '',
   }) : [];
+  const outcome = typeCheckOnly ? 'type-check-only' : repeatEvidence.length ? 'repeated-mistake' : resolved;
+  const failedChecks = checks
+    .filter(c => c.status === 'failed' && c.severity !== 'advisory')
+    .map(c => ({ id: c.id, message: c.message }));
+  const failedIds = new Set(failedChecks.map(c => c.id));
+  const blockedChecks = checks.filter(c => isGatingCheck(c) && c.status !== 'failed')
+    .map(({ id, status, message }) => ({ id, status, message }));
+  const planRef = partial.plan || '<plan>';
+  let nextAction = null;
+  if (outcome !== 'passed') {
+    if (failedIds.has('plan-state')) {
+      nextAction = 'Lock/start the plan via ae plan-update (action: start) and ae gate --phase implement, then rerun ae verify.';
+    } else if (failedIds.has('intent-sources')) {
+      nextAction = `Submit an amend decision via ae plan-update --plan ${planRef} --file - --json, rerun ae gate --phase implement, then rerun ae verify.`;
+    } else if (failedIds.has('scope') || failedIds.has('plan-scope')) {
+      nextAction = `Amend plan scope via ae plan-update --plan ${planRef} --file - --json with {"version":1,"id":"op-amend-scope","action":"amend","expect":"<rev>","rationale":"Expand scope","changes":{"scope":["<file>"]}} (or revert out-of-scope files), re-run ae review prepare/assemble if amended, then rerun ae verify.`;
+    } else if (failedIds.has('required-reviews')) {
+      nextAction = `Run ae review prepare --plan ${planRef} --base HEAD --json and ae review assemble for missing reviewers, then rerun ae verify.`;
+    } else if (outcome === 'type-check-only') {
+      nextAction = 'Run a named behavioral check covering the changed scope and rerun ae verify.';
+    } else if (checks.some(c => c.configurationError && isGatingCheck(c))) {
+      nextAction = 'Run ae config validate and resolve the configuration error before retrying the check.';
+    } else if (outcome === 'inconclusive' && checks.some(c => c.skippedRelatedTests || c.relatedTests?.length === 0 && c.status === 'inconclusive')) {
+      nextAction = 'Add a matching test or configure a behavioral fallback with fallback_proof, then rerun ae verify.';
+    } else if (failedChecks.length > 0) {
+      nextAction = `Fix failing checks (${failedChecks.map(c => c.id).join(', ')}), then rerun ae verify.`;
+    } else if (blockedChecks.length) {
+      nextAction = `Inspect ${blockedChecks[0].id} (${blockedChecks[0].status}) and restore the required evidence before retrying.`;
+    }
+  }
   const result = {
-    outcome: typeCheckOnly ? 'type-check-only' : repeatEvidence.length ? 'repeated-mistake' : resolved,
+    outcome,
+    failedChecks,
+    ...(blockedChecks.length ? { blockedChecks } : {}),
+    nextAction,
     repeatEvidence,
     plan: partial.plan || null,
     checks,
@@ -465,6 +496,8 @@ export async function runVerify({ workspace, flags, signal, onEvent, events = nu
       events,
       recordRoot,
       home: planHome(workspace, plan, flags.harnessHome),
+      base: flags.base || 'HEAD',
+      changedFiles: preScope.changedFiles,
     });
     streamer?.flush();
     onEvent?.('row', { check: name, status: outcome.status, unifiedStatus: unifiedStatusForCheck(outcome), message: outcome.message });

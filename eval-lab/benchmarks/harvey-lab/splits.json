@@ -1,0 +1,272 @@
+{
+  "schema": "ae-harvey-lab-splits-v1",
+  "dataset": "harveyai/harvey-labs",
+  "createdAt": "2026-12-21T10:27:43.228Z",
+  "totalDiscovered": 1760,
+  "dev": [
+    {
+      "taskId": "antitrust-competition__analyze-antitrust-hsr-strategy",
+      "relDir": "antitrust-competition/analyze-antitrust-hsr-strategy",
+      "practiceArea": "antitrust-competition",
+      "workType": "analyze",
+      "criteriaCount": 50,
+      "deliverables": [
+        "antitrust-risk-memo.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "banking-finance__analyze-counterparty-markup-of-senior-secured-credit-facility-term-sheet",
+      "relDir": "banking-finance/analyze-counterparty-markup-of-senior-secured-credit-facility-term-sheet",
+      "practiceArea": "banking-finance",
+      "workType": "analyze",
+      "criteriaCount": 66,
+      "deliverables": [
+        "deviation-analysis-memo.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "capital-markets__analyze-counterparty-markup-of-underwriting-agreement",
+      "relDir": "capital-markets/analyze-counterparty-markup-of-underwriting-agreement",
+      "practiceArea": "capital-markets",
+      "workType": "analyze",
+      "criteriaCount": 58,
+      "deliverables": [
+        "redline-analysis-memo.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "corporate-governance__analyze-compliance-program-gaps",
+      "relDir": "corporate-governance/analyze-compliance-program-gaps",
+      "practiceArea": "corporate-governance",
+      "workType": "analyze",
+      "criteriaCount": 50,
+      "deliverables": [
+        "compliance-gap-memorandum.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "data-privacy-cybersecurity__analyze-counterparty-markup-of-cross",
+      "relDir": "data-privacy-cybersecurity/analyze-counterparty-markup-of-cross",
+      "practiceArea": "data-privacy-cybersecurity",
+      "workType": "analyze",
+      "criteriaCount": 61,
+      "deliverables": [
+        "deviation-report.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "emerging-companies-venture-capital__analyze-counterparty-markup-of-bridge-loan-agreement",
+      "relDir": "emerging-companies-venture-capital/analyze-counterparty-markup-of-bridge-loan-agreement",
+      "practiceArea": "emerging-companies-venture-capital",
+      "workType": "analyze",
+      "criteriaCount": 52,
+      "deliverables": [
+        "bridge-markup-analysis-memo.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "energy-natural-resources__analyze-counterparty-markup-of-concession-agreement",
+      "relDir": "energy-natural-resources/analyze-counterparty-markup-of-concession-agreement",
+      "practiceArea": "energy-natural-resources",
+      "workType": "analyze",
+      "criteriaCount": 62,
+      "deliverables": [
+        "redline-review-memorandum.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "funds-asset-management__analyze-counterparty-markup-of-investment-advisory-agreement",
+      "relDir": "funds-asset-management/analyze-counterparty-markup-of-investment-advisory-agreement",
+      "practiceArea": "funds-asset-management",
+      "workType": "analyze",
+      "criteriaCount": 51,
+      "deliverables": [
+        "redline-review-memorandum.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "immigration__compare-draft-eb",
+      "relDir": "immigration/compare-draft-eb",
+      "practiceArea": "immigration",
+      "workType": "review",
+      "criteriaCount": 27,
+      "deliverables": [
+        "gap-analysis-memo.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "intellectual-property__analyze-counterparty-markup-of-contract-amendment",
+      "relDir": "intellectual-property/analyze-counterparty-markup-of-contract-amendment",
+      "practiceArea": "intellectual-property",
+      "workType": "analyze",
+      "criteriaCount": 54,
+      "deliverables": [
+        "redline-deviation-report.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "litigation-dispute-resolution__analyze-counterparty-motion-to-dismiss",
+      "relDir": "litigation-dispute-resolution/analyze-counterparty-motion-to-dismiss",
+      "practiceArea": "litigation-dispute-resolution",
+      "workType": "analyze",
+      "criteriaCount": 34,
+      "deliverables": [
+        "motion-to-dismiss-issue-memo.docx"
+      ],
+      "split": "dev"
+    },
+    {
+      "taskId": "structured-finance-securitization__analyze-counterparty-markup-of-indenture",
+      "relDir": "structured-finance-securitization/analyze-counterparty-markup-of-indenture",
+      "practiceArea": "structured-finance-securitization",
+      "workType": "analyze",
+      "criteriaCount": 61,
+      "deliverables": [
+        "redline-review-memo.docx"
+      ],
+      "split": "dev"
+    }
+  ],
+  "held-out": [
+    {
+      "taskId": "arbitration-international-dispute-resolution__analyze-arbitration-agreement-markup-analysis",
+      "relDir": "arbitration-international-dispute-resolution/analyze-arbitration-agreement-markup-analysis",
+      "practiceArea": "arbitration-international-dispute-resolution",
+      "workType": "analyze",
+      "criteriaCount": 64,
+      "deliverables": [
+        "arbitration-markup-analysis-memo.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "bankruptcy-restructuring__analyze-counterparty-markup-of-plan-of-reorganization",
+      "relDir": "bankruptcy-restructuring/analyze-counterparty-markup-of-plan-of-reorganization",
+      "practiceArea": "bankruptcy-restructuring",
+      "workType": "analyze",
+      "criteriaCount": 40,
+      "deliverables": [
+        "plan-deviation-report.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "contracts__banking__account-control-agreement-counterparty-paper-review__scenario-01",
+      "relDir": "contracts/banking/account-control-agreement-counterparty-paper-review/scenario-01",
+      "practiceArea": "contracts",
+      "workType": "unknown",
+      "criteriaCount": 47,
+      "deliverables": [],
+      "split": "held-out"
+    },
+    {
+      "taskId": "corporate-ma__analyze-change-of-control-provisions-across-targets-material-contracts",
+      "relDir": "corporate-ma/analyze-change-of-control-provisions-across-targets-material-contracts",
+      "practiceArea": "corporate-ma",
+      "workType": "analyze",
+      "criteriaCount": 57,
+      "deliverables": [
+        "coc-analysis-report.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "diligence__aerospace-vertical-integration",
+      "relDir": "diligence/aerospace-vertical-integration",
+      "practiceArea": "diligence",
+      "workType": "review",
+      "criteriaCount": 498,
+      "deliverables": [
+        "red-flags-report.md"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "employment-labor__analyze-counterparty-markup-of-executive-employment-agreement",
+      "relDir": "employment-labor/analyze-counterparty-markup-of-executive-employment-agreement",
+      "practiceArea": "employment-labor",
+      "workType": "analyze",
+      "criteriaCount": 59,
+      "deliverables": [
+        "redline-analysis-memorandum.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "environmental-esg__analyze-counterparty-markup-of-administrative-settlement-agreement",
+      "relDir": "environmental-esg/analyze-counterparty-markup-of-administrative-settlement-agreement",
+      "practiceArea": "environmental-esg",
+      "workType": "analyze",
+      "criteriaCount": 71,
+      "deliverables": [
+        "redline-analysis-memorandum.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "healthcare-life-sciences__analyze-compliance-program-gaps",
+      "relDir": "healthcare-life-sciences/analyze-compliance-program-gaps",
+      "practiceArea": "healthcare-life-sciences",
+      "workType": "analyze",
+      "criteriaCount": 49,
+      "deliverables": [
+        "compliance-gap-memorandum.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "insurance__analyze-counterparty-markup-of-reinsurance-treaty",
+      "relDir": "insurance/analyze-counterparty-markup-of-reinsurance-treaty",
+      "practiceArea": "insurance",
+      "workType": "analyze",
+      "criteriaCount": 52,
+      "deliverables": [
+        "redline-review-memorandum.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "international-trade-sanctions__analyze-counterparty-markup-of-mitigation-agreement",
+      "relDir": "international-trade-sanctions/analyze-counterparty-markup-of-mitigation-agreement",
+      "practiceArea": "international-trade-sanctions",
+      "workType": "analyze",
+      "criteriaCount": 59,
+      "deliverables": [
+        "markup-analysis-memo.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "real-estate__analyze-counterparty-markup-of-commercial-lease-agreement",
+      "relDir": "real-estate/analyze-counterparty-markup-of-commercial-lease-agreement",
+      "practiceArea": "real-estate",
+      "workType": "review",
+      "criteriaCount": 65,
+      "deliverables": [
+        "redline-analysis-memo.docx"
+      ],
+      "split": "held-out"
+    },
+    {
+      "taskId": "tax__analyze-counterparty-markup-of-proposed-stipulation-of-facts",
+      "relDir": "tax/analyze-counterparty-markup-of-proposed-stipulation-of-facts",
+      "practiceArea": "tax",
+      "workType": "analyze",
+      "criteriaCount": 54,
+      "deliverables": [
+        "stipulation-markup-analysis.docx"
+      ],
+      "split": "held-out"
+    }
+  ]
+}

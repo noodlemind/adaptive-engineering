@@ -10,6 +10,7 @@ import { MCP_PROTOCOL_VERSIONS, describeMcpTools } from '../lib/hosts/mcp-server
 import { writeVersionedPlan } from './helpers/cli-fixtures.mjs';
 import { writeSessionState } from '../corpus/hooks/lib/session-state.mjs';
 import { inspectHostIntent } from '../lib/host-intent.mjs';
+import { approveProject } from '../lib/trust.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const moduleUrl = pathToFileURL(path.join(packageRoot, 'lib/hosts/mcp-server.mjs')).href;
@@ -112,7 +113,8 @@ test('stdio lifecycle negotiates explicit legacy versions and lists bounded type
   assert.deepEqual((await c.request('ping').response).result, {});
   const tools = (await c.request('tools/list').response).result.tools;
   assert.deepEqual(tools, describeMcpTools());
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 14);
+  assert.deepEqual(tools.find(tool => tool.name === 'ae_finish').annotations, tools.find(tool => tool.name === 'ae_verify').annotations);
   assert.ok(tools.some(tool => tool.name === 'ae_orient'));
   assert.ok(tools.some(tool => tool.name === 'ae_plan_update'));
   assert.ok(tools.some(tool => tool.name === 'ae_checks_configure'));
@@ -127,12 +129,24 @@ test('stdio lifecycle negotiates explicit legacy versions and lists bounded type
 test('plan tools advertise creation formats and action-specific decision shapes', () => {
   const tools = describeMcpTools();
   const creation = tools.find(tool => tool.name === 'ae_plan_new').inputSchema.properties.decision;
-  assert.deepEqual(creation.oneOf.map(shape => shape.properties.format.const), ['full', 'short']);
-  for (const shape of creation.oneOf) {
-    assert.deepEqual(shape.required, ['version', 'format', 'goal', 'acceptance']);
-    assert.equal(shape.additionalProperties, false);
+  assert.deepEqual(creation.oneOf.map(shape => shape.properties.format.const), ['short', 'full']);
+  const [short, full] = creation.oneOf;
+  assert.equal(creation.additionalProperties, false);
+  assert.deepEqual(creation.required, ['version', 'format', 'goal', 'acceptance']);
+  assert.deepEqual(short.required, ['constraints']);
+  assert.equal(short.properties.constraints.minItems, 1);
+  assert.equal(full.required, undefined);
+  for (const name of ['type', 'title', 'risk', 'outputs', 'skillsUsed']) {
+    assert.equal(short.properties[name], false);
+    assert.ok(creation.properties[name]);
   }
-  assert.equal(creation.oneOf[1].properties.experiment, undefined);
+  assert.match(creation.properties.verificationRecipe.description, /SKILL\.md/);
+  assert.ok(creation.properties.playbook.enum.includes('bug-fix'));
+  assert.equal(creation.properties.playbook.enum.includes('quick-fix'), false);
+  assert.equal(creation.properties.experiment, undefined);
+  assert.match(creation.properties.phases.description, /progress/);
+  assert.match(tools.find(tool => tool.name === 'ae_orient').description, /query/);
+  assert.ok(JSON.stringify(creation).length < 3000, 'Do not duplicate shared fields in the two plan formats');
   const update = tools.find(tool => tool.name === 'ae_plan_update').inputSchema.properties.decision;
   assert.deepEqual(update.oneOf.map(shape => shape.properties.action.const), ['start', 'amend', 'progress', 'finding', 'gap', 'complete', 'convert']);
   const action = name => update.oneOf.find(shape => shape.properties.action.const === name);
@@ -185,6 +199,73 @@ test('authored amendment and progress objects reach CLI stdin without shell seri
     assert.equal(value.argv[value.argv.indexOf('--workspace') + 1], fs.realpathSync(f.workspace));
   }
   assert.deepEqual(fs.readdirSync(f.workspace).sort(), ['.git', 'hello.txt']);
+});
+
+for (const starter of ['ae_plan_new', 'ae_begin']) test(starter + ' binds a named check and refuses unfinished reviews before completion', async t => {
+  const f = fixture(t);
+  const policy = path.join(f.workspace, '.ae-project');
+  fs.mkdirSync(policy);
+  fs.writeFileSync(path.join(policy, 'checks.yaml'), `version: 1
+checks:
+  greeting:
+    command: [${JSON.stringify(process.execPath)}, "-e", "require('node:assert').match(require('node:fs').readFileSync('README.md','utf8'), /Hello/)"]
+    proof: behavior
+`);
+  const git = args => assert.equal(spawnSync('git', ['-C', f.workspace, ...args]).status, 0);
+  git(['add', '.']);
+  git(['-c', 'user.email=ae@example.test', '-c', 'user.name=AE', 'commit', '-qm', 'initial']);
+  assert.equal(approveProject(f).trusted, true);
+  const c = client(t, f);
+  await c.init();
+  const call = async (name, args, isError = false) => {
+    const response = await c.request('tools/call', { name, arguments: args }).response;
+    assert.equal(response.result?.isError, isError, JSON.stringify(response));
+    return JSON.parse(response.result.content[0].text);
+  };
+  const context = await call('ae_orient', { deliver: true, query: 'Document the greeting', compact: true });
+  assert.deepEqual(context.checkReadiness.checks, ['greeting']);
+  const selection = await call('ae_orient', { deliver: true, query: 'Select the best match among competing candidates', compact: true });
+  assert.equal(selection.challenge.kind, 'selection');
+  assert.match(selection.challenge.question, /two plausible rules/);
+  assert.equal(selection.guidance.kind, 'focused');
+  const answer = await call('ae_orient', { query: 'Select the best match among competing candidates', compact: true });
+  assert.equal(answer.challenge, undefined);
+  const scoped = {
+    goal: 'Document the greeting',
+    acceptance: ['Include Hello'], constraints: ['Keep it brief'], scope: ['README.md'], check: 'greeting',
+  };
+  if (starter === 'ae_begin') {
+    const tool = describeMcpTools().find(tool => tool.name === starter);
+    assert.equal(tool.annotations.readOnlyHint, false);
+    const full = describeMcpTools().find(tool => tool.name === 'ae_plan_new');
+    assert.ok(JSON.stringify(tool.inputSchema).length < JSON.stringify(full.inputSchema).length / 4);
+    for (const invalid of [{ ...scoped, phases: [] }, { ...scoped, scope: [] }, { ...scoped, constraints: [] }, { ...scoped, check: undefined }]) {
+      const bad = await c.request('tools/call', { name: starter, arguments: invalid }).response;
+      assert.equal(bad.error?.code, -32602, JSON.stringify(bad));
+    }
+  }
+  const created = await call(starter, starter === 'ae_begin' ? scoped : {
+    start: true, decision: { version: 1, format: 'short', slug: 'greeting', ...scoped },
+  });
+  if (starter === 'ae_begin') assert.equal(created.step, 'implement');
+  assert.equal(created.gate.pass, true);
+  fs.writeFileSync(path.join(f.workspace, 'README.md'), '# Hello\n');
+  const args = { plan: created.path, base: 'HEAD' };
+  const review = await call('ae_review_prepare', { ...args, compact: true });
+  assert.equal(review.guidance.kind, 'prose');
+  assert.equal(review.flowLedgerRequired, false);
+  assert.match(review.nextAction, /ae_finish/);
+  assert.match(review.assembleTemplate.learning_decision.operation, /^lesson-/);
+  assert.notEqual(review.assembleTemplate.learning_decision.decision, 'no-learning');
+  const decision = { ...review.assembleTemplate, learning_decision: { operation: 'lesson', decision: 'no-learning', rationale: 'One greeting' } };
+  const blocked = await call('ae_finish', { ...args, decision }, true);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.verify, undefined);
+  for (const result of decision.results) result.status = 'completed';
+  const done = await call('ae_finish', { ...args, decision });
+  assert.equal(done.terminal, true);
+  assert.equal(done.verify.outcome, 'passed');
+  assert.equal(done.completed.ok, true);
 });
 
 test('MCP updates a real plan through amendments, progress and revision-bound replay', async t => {
@@ -310,6 +391,16 @@ test('invalid CLI JSON is an error even when its process exits successfully', as
   assert.match(JSON.parse(response.result.content[0].text).error, /complete JSON/);
 });
 
+async function waitForChildPid(file) {
+  // The fixture creates the file before writing. An empty read would target process group 0.
+  for (let tries = 0; tries < 100; tries++) {
+    const pid = fs.existsSync(file) && Number(fs.readFileSync(file, 'utf8'));
+    if (Number.isSafeInteger(pid) && pid > 0) return pid;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.fail('The test CLI did not publish its PID');
+}
+
 test('cancellation stops a running CLI while ping remains responsive', async t => {
   const f = fixture(t), fakePackage = path.join(f.root, 'fake');
   fs.mkdirSync(path.join(fakePackage, 'bin'), { recursive: true });
@@ -319,9 +410,7 @@ test('cancellation stops a running CLI while ping remains responsive', async t =
   const c = client(t, { ...f, packageRoot: fakePackage });
   await c.init();
   const call = c.request('tools/call', { name: 'ae_status', arguments: {} });
-  for (let tries = 0; !fs.existsSync(pidFile) && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.ok(fs.existsSync(pidFile));
-  const pid = +fs.readFileSync(pidFile, 'utf8');
+  const pid = await waitForChildPid(pidFile);
   c.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: call.id, reason: 'test' } });
   assert.equal((await call.response).error.code, -32800);
   assert.deepEqual((await c.request('ping').response).result, {});
@@ -337,9 +426,7 @@ test('closing the MCP connection reaps a still-running CLI', async t => {
   const c = client(t, { ...f, packageRoot: fakePackage });
   await c.init();
   c.send({ jsonrpc: '2.0', id: 999, method: 'tools/call', params: { name: 'ae_status', arguments: {} } });
-  for (let tries = 0; !fs.existsSync(pidFile) && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.ok(fs.existsSync(pidFile));
-  const pid = +fs.readFileSync(pidFile, 'utf8');
+  const pid = await waitForChildPid(pidFile);
   c.child.stdin.end();
   const outcome = await c.exited;
   assert.equal(outcome.code, 0, outcome.stderr);
@@ -436,9 +523,7 @@ test('Windows EOF cleanup launches the verified system taskkill instead of the r
   const c = client(t, { ...f, packageRoot: fakePackage }, { observeSpawns: observations, cwd: f.workspace });
   await c.init();
   c.send({ jsonrpc: '2.0', id: 999, method: 'tools/call', params: { name: 'ae_status', arguments: {} } });
-  for (let tries = 0; !fs.existsSync(pidFile) && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.ok(fs.existsSync(pidFile));
-  const pid = +fs.readFileSync(pidFile, 'utf8');
+  const pid = await waitForChildPid(pidFile);
   c.child.stdin.end();
   const outcome = await c.exited;
   assert.equal(outcome.code, 0, outcome.stderr);

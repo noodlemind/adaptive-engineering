@@ -9,6 +9,8 @@ import { resolveWriteLayer, episodeEligibleForLayer, storeHasBuckets } from './l
 import { bucketDirFor, isSafeBucketKey, listBuckets, loadLayeredLearnings } from './overlay.mjs';
 import { feedbackState, feedbackSummary, feedbackColumns, feedbackOrder } from '../learning-feedback.mjs';
 import { recheckState, recheckSummary, recheckDue, RECHECK_STATUS_PRESELECT } from '../learning-recheck.mjs';
+import { validLearningScope } from '../../corpus/hooks/lib/decision-staging.mjs';
+import { scanSecrets } from '../secret-scan.mjs';
 import { readEvidenceFingerprint, evidenceSummary } from './evidence-fingerprint.mjs';
 
 export const CONSOLIDATION_THRESHOLD = 5;
@@ -27,12 +29,25 @@ export const PROMOTION_FIX_THRESHOLD = 3;
 export const PROMOTION_PLAN_THRESHOLD = 2;
 export const episodeId = e => crypto.createHash('sha256').update(JSON.stringify({ path: e.path, sha256: e.sha256, kind: e.kind })).digest('hex');
 
+const scopeKeys = ['trigger', 'claim', 'applies', 'does_not_apply'];
+
+function episodeScope(fm) {
+  if (fm.kind !== 'fix' || !/^[a-f0-9]{64}$/.test(fm.proof_identity || '') || !fm.applies) return null;
+  const scope = Object.fromEntries(scopeKeys.map(key => [key, fm[key]]));
+  if (!validLearningScope({ ...scope, decision: 'publish' }) || scanSecrets(Object.values(scope).join('\n')).length) return null;
+  return scope;
+}
+
 function parseFrontmatter(text) {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!m) return {};
   const out = {};
   for (const line of m[1].split('\n')) {
     const kv = line.match(/^([\w-]+):\s*(.*)$/);
+    if (kv && scopeKeys.includes(kv[1]) && kv[2].startsWith('"')) {
+      try { out[kv[1]] = JSON.parse(kv[2]); } catch { out[kv[1]] = null; }
+      continue;
+    }
     if (kv) out[kv[1]] = kv[2].replace(/^["']|["']$/g, '').trim();
   }
   return out;
@@ -122,6 +137,7 @@ export function collectEpisodes({ workspace, copilotHome, home }) {
         const fm = parseFrontmatter(text);
         // Only the fingerprint fields are read; an `evidence_quote` key is never read.
         const evidence = readEvidenceFingerprint(fm);
+        const scope = !isGlobal && episodeScope(fm);
         episodes.push({
           path: relPosix,
           sha256: crypto.createHash('sha256').update(text).digest('hex'),
@@ -131,6 +147,7 @@ export function collectEpisodes({ workspace, copilotHome, home }) {
           tags: fm.tags ? fm.tags.split(',').map((t) => t.trim()) : [],
           excerpt: excerpt(text),
           ...(evidence ? { evidence } : {}),
+          ...(scope ? { decision_scope: scope } : {}),
           date: fm.date || null,
                     branch: fm.branch || null,
         });
@@ -396,6 +413,7 @@ export function consolidateCandidates({ workspace, copilotHome, home, withIds = 
       tags: capTags(full.tags, CANDIDATE_TAGS_TOTAL_CAP),
       excerpt: full.excerpt,
       ...(full.evidence ? { evidence: evidenceSummary(full.evidence) } : {}),
+      ...(full.decision_scope ? { decision_scope: full.decision_scope } : {}),
     };
     const entryBytes = Buffer.byteLength(JSON.stringify(entry), 'utf8');
     if (includedEntries.length > 0 && usedBytes + entryBytes > CANDIDATE_EPISODE_BUDGET_BYTES) break;

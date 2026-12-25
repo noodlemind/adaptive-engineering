@@ -823,6 +823,14 @@ export function harnessControlCommand(tokens, workspace) {
     args = tokens.slice(2);
   } else return null;
   if (!args.length) return 'help';
+  if (args[0] === 'begin' || args[0] === 'finish') {
+    const begin = args[0] === 'begin';
+    const values = boundedControlFlags(args, 1, begin ? ['--query', '--file'] : ['--plan', '--base', '--file']);
+    if (!values || (CONFIGURATION_ROOT_FLAGS.some(name => values.has(name)) && !selectedControlRoots(values, workspace))) return null;
+    if (begin && values.has('--query')) return values.has('--file') ? null : 'orient';
+    if (values.get('--file') !== '-') return null;
+    return begin ? 'plan-new' : 'review';
+  }
   if (HARNESS_CONTROL.has(args[0])) return args[0];
   if (args[0] === 'checks' && args[1] === 'configure') return nativeWriterAuthority ? checkConfigurationControl(args, workspace) : null;
   if (args[0] === 'resources') return nativeWriterAuthority ? nativeDecisionControl(args, workspace) || nativePersonalSkillControl(args, workspace) : null;

@@ -77,7 +77,7 @@ export function parseLeadingGlobalOptions(rawArgv = []) {
 export const HELP_COMMAND_ORDER = [
   'host', 'mcp', 'install', 'upgrade', 'doctor', 'inventory', 'status', 'uninstall',
   'init-repo', 'prepare', 'migrate', 'index', 'plan-new', 'plan-update', 'worktree', 'route', 'config',
-  'trust', 'resources', 'api', 'review', 'graph', 'formal',
+  'trust', 'resources', 'api', 'begin', 'review', 'finish', 'graph', 'formal',
     'orient', 'gate', 'verify', 'checks', 'exec', 'bash', 'validate-plan', 'compound', 'recall', 'get', 'edit', 'write', 'apply', 'todo', 'undo', 'search', 'lookup', 'tree', 'run', 'inspect', 'events', 'report',
   'knowledge', 'kb', 'consolidate', 'remember', 'correct', 'learning', 'learnings', 'eval-knowledge',
   'resolve',

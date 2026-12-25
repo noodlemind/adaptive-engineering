@@ -1,4 +1,5 @@
 import { MAX_PLAN_TASKS_PER_PHASE, PLAN_ACTIONS } from '../plan-decisions.mjs';
+import { PLAYBOOKS } from '../routing-policy.mjs';
 
 const LINE = { type: 'string', minLength: 1, pattern: '^[^\\u0000\\r\\n]+$' };
 const HASH = { type: 'string', pattern: '^[a-f0-9]{64}$' };
@@ -21,16 +22,23 @@ const CHANGES = record({
 });
 
 export function planCreationDecisionSchema() {
-  const common = {
-    version: { const: 1 }, slug: NAME, goal: LINE, acceptance: list(LINE), constraints: list(LINE, 0), scope: list(LINE),
-    check: LINE, intentSources: list(LINE, 0), status: { enum: ['open', 'planned', 'in-progress', 'needs-info'] },
-    notes: NOTES, phases: PHASES, verificationRecipe: LINE, playbook: LINE,
+  const full = {
+    type: { enum: ['feat', 'fix', 'docs', 'refactor', 'chore'] }, title: LINE,
+    risk: { enum: ['green', 'amber', 'red'] }, outputs: list(LINE), skillsUsed: list(NAME),
   };
-  return { type: 'object', oneOf: [
-    record({ ...common, format: { const: 'full' }, type: { enum: ['feat', 'fix', 'docs', 'refactor', 'chore'] }, title: LINE,
-      phases: { ...PHASES, description: 'For an executable full delivery, author the implementation and verification tasks that cover the acceptance criteria.' },
-      risk: { enum: ['green', 'amber', 'red'] }, outputs: list(LINE), skillsUsed: list(NAME), experiment: { type: 'object' } }, ['version', 'format', 'goal', 'acceptance']),
-    record({ ...common, format: { const: 'short' } }, ['version', 'format', 'goal', 'acceptance']),
+  const shared = record({
+    version: { const: 1 }, format: { enum: ['short', 'full'] }, slug: NAME, goal: LINE, acceptance: list(LINE),
+    constraints: list(LINE, 0), scope: list(LINE), check: LINE, intentSources: list(LINE, 0),
+    status: { enum: ['open', 'planned', 'in-progress', 'needs-info'] }, notes: NOTES,
+    phases: { ...PHASES, description: 'Omit for focused short plans. Each task requires explicit progress before completion.' },
+    verificationRecipe: { ...LINE, description: 'Existing verification SKILL.md only. Omit for a named check.' },
+    playbook: { enum: PLAYBOOKS, description: 'Only for a selected playbook.' },
+    ...full,
+  }, ['version', 'format', 'goal', 'acceptance']);
+  const fullOnly = Object.fromEntries(Object.keys(full).map(key => [key, false]));
+  return { ...shared, oneOf: [
+    { properties: { format: { const: 'short' }, constraints: { minItems: 1 }, ...fullOnly }, required: ['constraints'] },
+    { properties: { format: { const: 'full' } } },
   ] };
 }
 

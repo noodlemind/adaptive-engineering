@@ -1,3 +1,4 @@
+import { validLearningScope } from '../corpus/hooks/lib/decision-staging.mjs';
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import { gitMetadataEnvironment } from '../corpus/hooks/lib/product-diff.mjs';
 import { planRecordRoot, planHome, planTrustHome } from './plan-authority.mjs';
@@ -20,7 +21,7 @@ import { EXIT } from './style.mjs';
 import { positionalsOf } from './positionals.mjs';
 import { deriveGitContext } from './git-context.mjs';
 import { assertNoSymlinkAncestors, writeFileContainedExclusive, readFileNoFollow, readBoundedInput } from './fs-safe.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { completeAfterLearning, withPlanUpdateLock } from './plan-update.mjs';
 import { proofPrerequisites } from './completion.mjs';
 import { recordHash, readReviewRecord, publishReviewRecord, runtimeRecordPath } from './review.mjs';
 import { learningPointerRel, publicationTarget, learningPublicationCurrent } from './learning-record.mjs';
@@ -215,6 +216,7 @@ export function runInsightCompound({ workspace, copilotHome, flags, log = () => 
   if (tags) fmLines.push(`tags: ${tags}`);
   if (flags.trigger) fmLines.push(`trigger: ${yamlQuote(flags.trigger)}`);
   if (flags.claim) fmLines.push(`claim: ${yamlQuote(flags.claim)}`);
+  if (flags.lessonScope) fmLines.push(`applies: ${yamlQuote(flags.lessonScope.applies)}`, `does_not_apply: ${yamlQuote(flags.lessonScope.does_not_apply)}`);
   if (flags.derivedFrom != null) fmLines.push(`derived_from: ${flags.derivedFrom}`);
   // Only the fingerprint of the evidence line is stored; the line itself is
   // never written or shown (see evidence-fingerprint.mjs).
@@ -400,22 +402,27 @@ export function runInsightCompound({ workspace, copilotHome, flags, log = () => 
 
 async function runLearningDecision({ workspace, copilotHome, flags, log }) {
   if (flags.insight) throw new Error('A verified learning decision cannot be combined with --insight');
-  // A decision may carry the evidence line, so a terminal is never read.
-  if (flags.learningDecision === '-') refuseTerminalStdin('--learning-decision');
-  const text = flags.learningDecision === '-' ? readBoundedInput() : readFileNoFollow(path.resolve(workspace, flags.learningDecision), { maxBytes: 1024 * 1024 });
-  if (!text || Buffer.byteLength(text) > 1024 * 1024) throw new Error('Learning decision is missing, unreadable, or too large');
   let decision;
-  try {
-    decision = JSON.parse(text);
-  } catch (error) {
-    // The parser's message can quote the decision text, evidence line
-    // included, so only the position is reported.
-    const at = String(error?.message || '').match(/position (\d+)/);
-    throw new Error(`Learning decision is not valid JSON${at ? ` at position ${at[1]}` : ''}`);
+  if (flags.learningDecisionData && typeof flags.learningDecisionData === 'object' && !Array.isArray(flags.learningDecisionData)) {
+    decision = { ...flags.learningDecisionData };
+  } else {
+    // A decision may carry the evidence line, so a terminal is never read.
+    if (flags.learningDecision === '-') refuseTerminalStdin('--learning-decision');
+    const text = flags.learningDecision === '-' ? readBoundedInput() : readFileNoFollow(path.resolve(workspace, flags.learningDecision), { maxBytes: 1024 * 1024 });
+    if (!text || Buffer.byteLength(text) > 1024 * 1024) throw new Error('Learning decision is missing, unreadable, or too large');
+    try {
+      decision = JSON.parse(text);
+    } catch (error) {
+      // The parser's message can quote the decision text, evidence line
+      // included, so only the position is reported.
+      const at = String(error?.message || '').match(/position (\d+)/);
+      throw new Error(`Learning decision is not valid JSON${at ? ` at position ${at[1]}` : ''}`);
+    }
   }
   if (!decision || typeof decision !== 'object' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(decision.operation || '') || !['no-learning', 'publish'].includes(decision.decision)
-    || typeof decision.rationale !== 'string' || !decision.rationale.trim() || (decision.scope && !['private', 'global', 'ship-set-proposal'].includes(decision.scope)) || Object.keys(decision).some(key => !['operation', 'decision', 'rationale', 'scope', 'title', 'body', 'category', 'tags', 'trigger', 'claim', 'recalled', 'findings', 'missed', 'evidence_quote'].includes(key))) throw new Error('Learning decision requires operation, decision, rationale, and a supported publication scope');
+    || typeof decision.rationale !== 'string' || !decision.rationale.trim() || (decision.scope && !['private', 'global', 'ship-set-proposal'].includes(decision.scope)) || Object.keys(decision).some(key => !['operation', 'decision', 'rationale', 'scope', 'title', 'body', 'category', 'tags', 'trigger', 'claim', 'applies', 'does_not_apply', 'recalled', 'findings', 'missed', 'evidence_quote'].includes(key))) throw new Error('Learning decision requires operation, decision, rationale, and a supported publication scope — example: {"operation":"op-1","decision":"no-learning","rationale":"..."} or {"operation":"op-1","decision":"publish","scope":"private","title":"...","body":"...","rationale":"..."}');
   if (decision.decision === 'publish' && (typeof decision.title !== 'string' || !decision.title.trim() || typeof decision.body !== 'string' || !decision.body.trim() || decision.tags !== undefined && (!Array.isArray(decision.tags) || !decision.tags.every(tag => typeof tag === 'string')))) throw new Error('Publication requires authored title, body and optional text tags');
+  if (!validLearningScope(decision)) throw usageError('A scoped private publication requires trigger, claim, applies and does_not_apply as single lines of up to 240 characters each');
   if (decision.evidence_quote !== undefined) {
     // A decision file would leave the evidence line on disk, so a decision
     // carrying one must arrive on stdin.
@@ -467,10 +474,20 @@ async function runLearningDecision({ workspace, copilotHome, flags, log }) {
   const rel = `learning/${operation}.json`;
   const existing = readReviewRecord(recordRoot, rel, { home });
   compatible(existing);
-  const publish = captureDate => runInsightCompound({ workspace, copilotHome, flags: { ...flags, plan: selected.plan.path, title: decision.title, body: decision.body, category: decision.category, tags: Array.isArray(decision.tags) ? decision.tags.join(',') : '', trigger: decision.trigger, claim: decision.claim, evidenceQuote: null, evidenceFingerprint: decision.evidence_sha256 ? { sha256: decision.evidence_sha256, bytes: decision.evidence_bytes } : null, captureDate, operationSuffix: operation.slice(0, 16), publicationScope: decision.scope || 'private' }, log, kind: 'fix', home, authorizedPlan: selected.plan });
+  const publish = captureDate => runInsightCompound({
+    workspace, copilotHome, log, kind: 'fix', home, authorizedPlan: selected.plan,
+    flags: {
+      ...flags, plan: selected.plan.path, title: decision.title, body: decision.body, category: decision.category,
+      tags: Array.isArray(decision.tags) ? decision.tags.join(',') : '', trigger: decision.trigger, claim: decision.claim,
+      lessonScope: decision.applies ? { applies: decision.applies, does_not_apply: decision.does_not_apply } : null,
+      evidenceQuote: null, evidenceFingerprint: decision.evidence_sha256 ? { sha256: decision.evidence_sha256, bytes: decision.evidence_bytes } : null,
+      captureDate, operationSuffix: operation.slice(0, 16), publicationScope: decision.scope || 'private',
+    },
+  });
   if (flags.dryRun) return decision.decision === 'publish' ? { ...publish(existing?.captureDate), dryRun: true } : { pass: true, exitCode: 0, dryRun: true, decision: decision.decision, path: null, indexed: null };
-  publishReviewRecord(recordRoot, 'learning/.ready.json', { version: 1 }, { home });
   const pointer = learningPointerRel(selected.plan.path);
+  const replay = flags.complete && selected.plan.status === 'done';
+  if (!replay) publishReviewRecord(recordRoot, 'learning/.ready.json', { version: 1 }, { home });
   return withPlanUpdateLock(runtimeRecordPath(recordRoot, pointer, { home }), () => withPlanUpdateLock(runtimeRecordPath(recordRoot, rel, { home }), () => {
     const prior = readReviewRecord(recordRoot, rel, { home });
     compatible(prior);
@@ -482,9 +499,14 @@ async function runLearningDecision({ workspace, copilotHome, flags, log }) {
         if (authority && !authority.authorized) return { pass: false, exitCode: 2, kind: 'fix', path: null, indexed: null,
           blockedReason: `Memory decision required: ${authority.reason}`, memoryDecision: memory, learningRecord: rel };
       }
+      if (replay) {
+        if (readReviewRecord(recordRoot, pointer, { home })?.operation !== operation) throw new Error('Completed work has a different learning decision');
+        return { ...prior.result, learningRecord: rel, replayed: true };
+      }
       publishReviewRecord(recordRoot, pointer, { version: 1, operation, record: rel }, { home });
       return { ...prior.result, learningRecord: rel, replayed: true, ...recordFeedback(prior) };
     }
+    if (replay) throw new Error('Completed work requires the original, current learning decision');
     if (feedbackError) throw feedbackError;
     const pending = prior ? { ...prior, digest, ...(destination ? { destination } : {}) } : { version: 1, operation, digest, decision, ...(destination ? { destination } : {}), proof: checked.value, captureDate: new Date().toISOString().slice(0, 10), state: 'pending' };
     const fresh = proofPrerequisites({ workspace, plan: selected.plan, copilotHome });
@@ -520,7 +542,7 @@ async function runLearningDecision({ workspace, copilotHome, flags, log }) {
  */
 // The `ae compound` flags a read-only match refuses, as [flags key, flag name].
 const MATCH_EXCLUSIVE_FLAGS = [['learningDecision', '--learning-decision'], ['plan', '--plan'], ['insight', '--insight'], ['title', '--title'], ['body', '--body'], ['bodyFile', '--body-file'],
-  ['category', '--category'], ['tags', '--tags'], ['trigger', '--trigger'], ['claim', '--claim'], ['derivedFrom', '--derived-from'], ['evidenceQuote', '--evidence-quote'], ['enforcement', '--enforcement'], ['dryRun', '--dry-run']];
+  ['category', '--category'], ['tags', '--tags'], ['trigger', '--trigger'], ['claim', '--claim'], ['derivedFrom', '--derived-from'], ['evidenceQuote', '--evidence-quote'], ['enforcement', '--enforcement'], ['dryRun', '--dry-run'], ['complete', '--complete']];
 
 const usageError = (message, hint) => Object.assign(new Error(message), { code: 'E_USAGE', exit: EXIT.usage, hint });
 
@@ -747,5 +769,12 @@ async function runCompoundCore({ workspace, copilotHome, flags, log = () => {} }
 }
 
 export async function runCompound(options) {
-  return runCompoundCore(options);
+  const result = await runCompoundCore(options);
+  const { flags } = options;
+  if (flags.complete && result.pass && result.exitCode === 0) {
+    result.completed = completeAfterLearning({ ...options, planPath: result.plan || flags.plan });
+    result.terminal = result.completed.ok && !flags.dryRun;
+    if (!result.completed.ok) result.exitCode = 1;
+  }
+  return result;
 }

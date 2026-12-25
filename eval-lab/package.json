@@ -1,0 +1,9 @@
+{
+  "name": "ae-eval-lab",
+  "private": true,
+  "type": "module",
+  "description": "Isolated harness-agnostic evaluation and Meta-Harness lab for @clype/ae (kept separate from packages/ae)",
+  "dependencies": {
+    "@vercel/sandbox": "^1.0.0"
+  }
+}

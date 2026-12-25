@@ -1,6 +1,41 @@
 # Plans, gates and proof
 
+The `assembleTemplate` from `ae review prepare --compact --json` starts each reviewer at `pending`. Collect the review, replace flow placeholders with the actual entry point, case, expected behavior and observations, then set that reviewer's status to `completed`. Submitting the unchanged template blocks assembly. With `--verify --complete`, blocked assembly also stops verification and completion.
+
 What a plan records, how the implement gate and `ae verify` decide, and how hooks treat terminal commands. The overview is in [How Adaptive Engineering works](../adaptive-engineering.md).
+
+## Deliver a scoped change
+
+1. Run `ae begin --query "Describe the task"`. Inspect the suggested sources, tests, specs, trust, and pending intent. Use `ae orient --read --context-version 2 --deliver --query "Describe the task" --json` for the full context.
+2. Send the authored plan decision to `ae begin --file -` on stdin. This runs `ae plan-new --start`. Edit only after `gate.pass` is true. An existing plan needs its current revision and an amendment for scope changes.
+3. Run `ae review` after the last edit. Inspect the affected files, collect the required reviews and resolve findings. The command uses the active checkout plan and compares against `HEAD`. Specify `--plan` or `--base` to select another plan or base.
+4. Send the filled review template, including its packet ID and a top-level `learning_decision`, to `ae finish --file -`. Use the same plan and base. AE assembles the review, runs the trusted checks, and records learning and completion only on success.
+
+The `guidance` field recommends how much evidence to collect. For a local fix, reproduce the problem. For a shared API, inspect its callers. For a consequential change, check recovery as well as the successful path. Required reviewers and named checks still apply.
+
+For a single entry point, `ae review` can return a short template. Name the entry point on the first positive row of `flow_ledger`. Trace each other applicable class in its own row. You can omit `entry` in those rows when all refer to the same entry point. Put the remaining class names in that reviewer's `not_applicable` array. To keep a rationale, supply an entry such as `{"flow_class":"concurrency","reason":"The function is pure and shares no state."}`. A positive case always needs a trace. Every class in `flowClasses` must be accounted for. With several entry points or independent provider results, use full rows for each entry. Keep the packet reference exactly as supplied. AE resolves a short reference only when unique and checks the full current packet before accepting the review.
+
+`begin` and `review` can suggest a counterexample when the task involves ranking, retries, source claims or calculations. Use it to test the assumption against the product contract. On a configured host, the existing read-only `decision-agent` can assess a disputed finding using the bound caller and contract. Only the native completion hook can establish the invocation. A finding verdict grants no edit authority.
+
+For a private lesson, the optional fields `trigger`, `claim`, `applies` and `does_not_apply` travel together. The verified episode keeps its proof identity. A separate consolidation decision determines whether to reuse it. `ae begin` shows up to three relevant lessons with source state and exceptions. A changed source requires rechecking the claim, and an inferred lesson never grants permission. A routine task can still end with `no-learning`.
+
+When `terminal` is true, report the receipt. Repeating an identical request against current evidence returns the same completion ID. A changed decision, stale packet or invalid proof blocks replay. After edits, prepare a new review.
+
+For MCP delivery, call `ae_orient` with a query, `deliver: true` and `compact: true`. For focused changes, call `ae_begin` with a goal, nonempty arrays of acceptance criteria, constraints and exact scope paths, and a named check. It starts the same short plan as `ae begin --file -`. Use `ae_plan_new` with `start: true` for phases, a verification recipe, intent sources or a full plan. Require `gate.pass` before editing.
+
+When trusted checks need a matching test, delivery orientation lists them in `checkReadiness.requiresRelatedTests`. Scope a regression test if needed. `testPaths` shows up to four concrete test files named in a focused plan. Try the failing case before the fix. The returned `revision` identifies the plan. Use the intended Git comparison base, typically `HEAD`, for review. A configured check can still fall back to a type check. After edits, call `ae_review_prepare` with the plan, base and `compact: true`. Resolve any `missingTestTargets` and refresh the review after edits. Pass the plan, base and completed review and learning decision to `ae_finish`. It runs the same approved checks as `ae_verify`.
+
+For clients with selective discovery, expose `ae_orient`, `ae_begin`, `ae_review_prepare` and `ae_finish` directly. Keep the other tools discoverable for larger plans, scope changes, explicit progress and recovery.
+
+A short plan without phases has no tasks to check off. If you author phases, AE returns `pendingTasks` with the current revision in `expect`, the total remaining count, and up to 20 IDs. Inspect the task text before recording progress. A change to the product never completes a task automatically.
+
+Send only IDs you have completed through `ae_plan_update` with `compact: true` or `ae plan-update --plan <path> --file - --compact --json`. Supply a new operation ID and the exact observed revision. For example, a progress decision can look like this.
+
+```json
+{"version":1,"action":"progress","id":"implemented","expect":"<pendingTasks.expect>","progress":{"tasks":["P1T1"]}}
+```
+
+Use the returned revision for the next decision. A replay with `current: false` describes an older operation. Read current state before proceeding. An amendment may introduce new tasks or require a fresh gate.
 
 ## The plan lifecycle at a glance
 

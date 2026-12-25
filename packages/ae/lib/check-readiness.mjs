@@ -15,6 +15,16 @@ export function checkConfigurationCommand({ workspace, home, copilotHome, skills
   return command;
 }
 
+export function relatedTestRequirements(checks, names) {
+  return names.flatMap(check => {
+    if (typeof check !== 'string' || check.length > 160 || !Object.hasOwn(checks, check)) return [];
+    const config = checks[check];
+    if (!config?.related_tests || config.fallback_proof === 'behavior' || validateCommand(check, config)
+        || (config.proof && config.proof !== 'behavior')) return [];
+    return [{ check, mode: config.related_tests, whenMissing: config.fallback_proof ?? 'inconclusive' }];
+  });
+}
+
 /** Readiness means configured behavioral commands, never executed or adequate proof. */
 export function inspectCheckReadiness({ workspace, home, copilotHome, skillsHome }) {
   let source;
@@ -28,6 +38,7 @@ export function inspectCheckReadiness({ workspace, home, copilotHome, skillsHome
     const invalid = checks.map(name => ({ name, reason: validateCommand(name, loaded.checks[name]) })).filter(entry => entry.reason);
     const invalidNames = new Set(invalid.map(entry => entry.name));
     const behavioralChecks = checks.filter(name => !invalidNames.has(name) && (!loaded.checks[name].proof || loaded.checks[name].proof === 'behavior'));
+    const requiresRelatedTests = relatedTestRequirements(loaded.checks, behavioralChecks.slice(0, 20));
     const status = missing ? 'missing' : loaded.error ? 'invalid' : behavioralChecks.length ? 'ready' : invalid.length ? 'invalid' : !checks.length ? 'empty' : 'unusable';
     const message = bounded(loaded.error || (status === 'ready'
       ? 'Behavioral checks are configured; inspect their assertions and bind relevant checks to task criteria. This is not a verification pass.'
@@ -36,6 +47,7 @@ export function inspectCheckReadiness({ workspace, home, copilotHome, skillsHome
       : 'Engineer must inspect the project tests and prepare concrete named checks before starting delivery.'));
     return {
       status, ready: status === 'ready', source: source.path, sourceMode: source.mode,
+      ...(requiresRelatedTests.length ? { requiresRelatedTests } : {}),
       sourceDigest: loaded.sourceDigest || null, inspectionCommand: checkConfigurationCommand({ workspace, home, copilotHome, skillsHome, verb: 'list' }),
       checks: checks.slice(0, 20).map(name => name.slice(0, 160)), behavioralChecks: behavioralChecks.slice(0, 20).map(name => name.slice(0, 160)),
       invalid: invalid.slice(0, 8).map(entry => ({ name: entry.name.slice(0, 160), reason: bounded(entry.reason) })),

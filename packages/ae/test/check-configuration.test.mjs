@@ -12,6 +12,16 @@ import { approveProject, trustStatus } from '../lib/trust.mjs';
 import { projectStoreDir } from '../lib/project-layout.mjs';
 import { tokenizeShell } from '../corpus/hooks/lib/tool-payload.mjs';
 
+test('configuration accepts bounded related test settings and validates fallback argv', t => {
+  const f = fixture(t);
+  const check = { ...behavior, related_tests: 'js', max_related_tests: 2, fallback_command: [process.execPath, '--check', 'main.js'], fallback_proof: 'type-check' };
+  const configure = entry => configureCheckConfiguration({ ...f, input: { ...f.input, checks: { behavior: entry } }, dryRun: true });
+  assert.doesNotThrow(() => configure(check));
+  const { fallback_proof, ...unclassified } = check;
+  assert.throws(() => configure(unclassified), /fallback_proof/);
+  assert.throws(() => configure({ ...check, fallback_command: [' '] }), /fallback_command/);
+});
+
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const behavior = { command: [process.execPath, '--test', 'test/behavior.mjs'], proof: 'behavior' };
 function fixture(t, bytes = 'version: 1\nchecks: {}\n') {

@@ -30,6 +30,8 @@ export function matchesScope(file, allowed) {
   });
 }
 
+const EPHEMERAL_UNTRACKED_CACHE = /\.py[co]$|(?:^|\/)\.coverage$/;
+
 export function collectChangedFiles(workspace, base = null) {
   return cachedGitObservation(['changed', path.resolve(workspace), base], () => readChangedFiles(workspace, base));
 }
@@ -58,7 +60,8 @@ function readChangedFiles(workspace, base) {
     return { files: [], error: untracked.error?.message || String(untracked.stderr || '').trim() || 'git ls-files failed' };
   }
 
-  const files = [...new Set([...diff.stdout.split('\0'), ...untracked.stdout.split('\0')])]
+  const untrackedFiles = untracked.stdout.split('\0').filter((file) => !EPHEMERAL_UNTRACKED_CACHE.test(file));
+  const files = [...new Set([...diff.stdout.split('\0'), ...untrackedFiles])]
     .filter((file) => file && !file.startsWith('.harness/'))
     .sort();
   return { files, error: null };

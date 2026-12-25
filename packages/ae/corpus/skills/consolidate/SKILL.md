@@ -30,6 +30,8 @@ user-invocable: false
 
 Run `ae consolidate --candidates --json`. Read its episode clusters, active learning references, domain pressure, standing human decisions, omission counts and contract. Retrieve source records when an excerpt is insufficient. An episode entry may carry `evidence`: the `sha256_prefix` and `bytes` of one failing check line, never its text. To confirm it, re-run the check and pass its output to `ae compound --match-evidence <sha256_prefix> --evidence-bytes <bytes> --check-output <file>`.
 
+If an episode includes `decision_scope`, compare the claim and exceptions with the actual evidence. Preserve only supported conditions. Keep inferred lessons provisional.
+
 When the packet has a `feedback` section, it records whether recalled learnings helped and whether review findings were fixed. Its purpose is to keep memory honest: a learning listed in `review_required` was judged wrong in its current form, so check it against evidence before anything else. The right answer may be SUPERSEDE, a dispute recommended to the human, or NOOP. Counts alone never justify a change; `learning-operations.md` has the contract. Under `knowledge.feedback=on`, the packet lists learnings needing review first, then those with any `wrong` verdict, then the most exposed, so read in that order.
 
 ### Re-check

@@ -149,6 +149,57 @@ const decide = (f, value) => f.cli(['compound', '--plan', f.plan, '--learning-de
 
 const publish = (operation, extra = {}) => ({ operation, decision: 'publish', rationale: 'The export regression is reusable.', title: 'example export value', body: 'The example module must export the value two.', category: 'logic', ...extra });
 
+test('a verified private lesson binds applicability and exceptions to the proof and operation', t => {
+  const f = verifiedFixture(t);
+  const scope = { trigger: 'module export', claim: 'Check the public import path', applies: 'named exports', does_not_apply: 'default exports' };
+  const value = publish('scoped-lesson', scope);
+  const accepted = decide(f, value);
+  assert.equal(accepted.status, 0, accepted.stderr || accepted.stdout);
+  const out = JSON.parse(accepted.stdout);
+  const episode = fs.readFileSync(out.publishedPath, 'utf8');
+  assert.match(episode, /\nproof_identity: [a-f0-9]+/);
+  assert.match(episode, /\nverification: "/);
+  assert.match(episode, /\napplies: "named exports"/);
+  assert.match(episode, /\ndoes_not_apply: "default exports"/);
+  assert.equal(decide(f, value).status, 0);
+  assert.notEqual(decide(f, { ...value, does_not_apply: 'other package' }).status, 0);
+  for (const change of [{ applies: '' }, { applies: 'one\ntwo' }, { does_not_apply: undefined }, { trigger: null }, { claim: 3 }, { scope: 'global' }, { decision: 'no-learning' }]) {
+    const rejected = decide(f, { ...value, operation: 'invalid-scope', ...change });
+    assert.notEqual(rejected.status, 0, JSON.stringify(change));
+  }
+  assert.equal(fs.readFileSync(out.publishedPath, 'utf8'), episode);
+});
+
+test('a reviewed episode preserves scope through consolidation and recall for a different task', t => {
+  const f = verifiedFixture(t);
+  const learning = {
+    trigger: 'public module export', claim: 'The public import path can differ from the implementation module.',
+    applies: 'public package contract', does_not_apply: 'internal scripts only',
+  };
+  const pub = decide(f, publish('scoped-review', { ...learning, body: 'The assertion follows src/example.js through a public import.' }));
+  assert.equal(pub.status, 0, pub.stderr || pub.stdout);
+  const packet = consolidateCandidates({ workspace: f.ws, copilotHome: f.copilot, home: f.home });
+  const entry = packet.clusters.flatMap(c => c.episodes).find(e => e.title === 'example export value');
+  assert.deepEqual(entry.decision_scope, learning);
+  const recall = () => JSON.parse(f.cli(['begin', '--query', 'Fix public module export for strings']).stdout).recalledLearnings;
+  assert.equal(recall(), undefined, 'publishing an episode does not itself promote a lesson');
+  const opsPath = path.join(f.dir, 'reviewed.json');
+  const { claim, ...scope } = entry.decision_scope;
+  fs.writeFileSync(opsPath, JSON.stringify({ schema: 1, ops: [{
+    op: 'ADD', domain: 'logic', slug: 'imports', ...scope, body: claim, authority: 'inference',
+    why: 'A regression exposed a difference in the public binding.',
+    episodes: [{ path: entry.path, sha256: entry.sha256, kind: entry.kind, plan: f.plan }],
+  }] }));
+  const applied = applyOps({ workspace: f.ws, copilotHome: f.copilot, home: f.home, opsPath });
+  assert.equal(applied.exitCode, 0, JSON.stringify(applied));
+  const [lesson] = recall();
+  assert.equal(lesson.status, 'provisional');
+  assert.equal(lesson.advisory, true);
+  assert.equal(lesson.title, claim);
+  assert.equal(lesson.does_not_apply, learning.does_not_apply);
+  assert.ok(lesson.sources.includes('src/example.js'));
+});
+
 test('a publish decision stores only the evidence fingerprint, and no copy of the line reaches disk or any output', t => {
   const f = verifiedFixture(t);
   const accepted = decide(f, publish('quote-accepted', { evidence_quote: `\x1b[31m${QUOTE}\x1b[0m` }));

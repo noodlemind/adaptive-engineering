@@ -14,6 +14,15 @@ entryPoints:
   - "**/index.*"
   - "scripts/**"
   - "specs/formal/*.view.mjs"
+  - eval-lab/test/**
+  - eval-lab/meta-harness/loop.mjs
+  - eval-lab/studies/evo11/test/**
+  - eval-lab/studies/evo11/qualify.mjs
+  - eval-lab/studies/evo11/freeze.mjs
+  - eval-lab/studies/evo11/run.mjs
+  - eval-lab/studies/evo11/results.mjs
+  # Installed as the isolated sandbox entry point by vercel.mjs.
+  - eval-lab/studies/evo11/guest.mjs
 
 rules:
   - id: leaf-command-names

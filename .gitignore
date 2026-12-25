@@ -19,3 +19,13 @@ docs/research/
 
 # Local and CI test manifests and the full-suite receipt
 ci-test-results/
+
+# Eval lab live run traces and caches
+eval-lab/runs/
+eval-lab/.tmp/
+eval-lab/.cache/
+
+# Local Vercel link and pulled OIDC env files (never commit)
+.vercel/
+.env.local
+eval-lab/.env.local

@@ -5,32 +5,37 @@ import { fileURLToPath } from 'node:url';
 import { windowsTaskkillExecutable } from '../../corpus/hooks/lib/git-executable.mjs';
 import { validatePlanDecision } from '../plan-decisions.mjs';
 import { planCreationDecisionSchema, planUpdateDecisionSchema } from './plan-decision-schemas.mjs';
-import { canonicalizeStateHome } from '../paths.mjs';
+import { canonicalizeStateHome, harnessGlobalHome } from '../paths.mjs';
+import { resolveWorkspaceAttachmentPlugin } from '../workspace-attachment.mjs';
 
 // Explicit legacy stdio compatibility. No claim of the 2026 per-request protocol.
 export const MCP_PROTOCOL_VERSIONS = Object.freeze(['2025-11-25', '2025-03-26', '2024-11-05']);
 const DEFAULT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TEXT = { type: 'string', minLength: 1, maxLength: 4096 };
+const LIST = { type: 'array', items: TEXT, minItems: 1, maxItems: 64 };
+const FOCUSED = { goal: TEXT, acceptance: LIST, constraints: LIST, scope: LIST, check: TEXT };
 const DECISION = { type: 'object' };
 const DEFINITIONS = [
-  { name: 'ae_orient', command: 'orient', description: 'Read AE context for the startup-bound workspace. Set deliver for implementation and specify plan when resuming a known plan. Does not establish skill activation.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 }, deliver: { type: 'boolean' }, plan: TEXT }, read: true },
+  { name: 'ae_begin', command: 'begin', description: 'Start a focused plan after orientation. Give exact source and test paths and one named check. Require gate.pass before editing.', properties: FOCUSED, required: Object.keys(FOCUSED) },
+  { name: 'ae_orient', command: 'orient', description: 'For delivery provide a task query and set deliver and compact true. Pass plan when resuming.', properties: { query: TEXT, files: { type: 'array', items: TEXT, maxItems: 64 }, deliver: { type: 'boolean' }, plan: TEXT, compact: { type: 'boolean' } }, read: true },
   { name: 'ae_status', command: 'status', description: 'Read AE installation status. Set trustOnly to recheck current trust for this server’s checkout and state directory, including after terminal approval.', properties: { trustOnly: { type: 'boolean' } }, read: true },
   { name: 'ae_checks_list', command: 'checks', verb: 'list', description: 'Inspect named checks and the exact source digest for the startup-bound workspace without running commands.', properties: {}, read: true },
   { name: 'ae_checks_configure', command: 'checks', verb: 'configure', description: 'Prepare digest-bound named checks in the selected project configuration. Does not execute checks or approve trust; a person reviews the resulting commands before approval.', properties: { decision: DECISION }, required: ['decision'] },
   { name: 'ae_get_reference', command: 'get', description: 'Read a reference from the selected AE corpus. Not a substitute for required native skill activation.', properties: { reference: TEXT }, required: ['reference'], read: true },
   { name: 'ae_gate', command: 'gate', description: 'Ask the existing kernel for an implement gate on an accepted plan.', properties: { plan: TEXT }, required: ['plan'] },
   { name: 'ae_verify', command: 'verify', description: 'Run existing plan verification; repo-authored checks require the existing person-approved trust decision.', properties: { plan: TEXT, base: TEXT }, required: ['plan', 'base'] },
-  { name: 'ae_plan_new', command: 'plan-new', description: 'Submit a structured creation decision to the CLI writer; no decision file or shell quoting is needed. The CLI validates readiness and source bindings.', properties: { decision: planCreationDecisionSchema() }, required: ['decision'] },
-  { name: 'ae_plan_update', command: 'plan-update', description: 'Submit an action-specific decision using the observed plan revision. The CLI writes amendments and progress, validates state, and rejects stale revisions. No manual plan edit or decision file is needed.', properties: { plan: TEXT, decision: planUpdateDecisionSchema() }, required: ['plan', 'decision'] },
-  { name: 'ae_review_prepare', command: 'review', verb: 'prepare', description: 'Capture the accepted plan scope and current required review perspectives.', properties: { plan: TEXT, base: TEXT }, required: ['plan', 'base'] },
+  { name: 'ae_plan_new', command: 'plan-new', description: 'Use start true. For a focused change choose short, omit phases, include source and test paths and one named check. Require gate.pass.', properties: { decision: planCreationDecisionSchema(), start: { type: 'boolean' } }, required: ['decision'] },
+  { name: 'ae_plan_update', command: 'plan-update', description: 'Submit a decision against the observed revision. For progress, set compact and list only completed task IDs in progress.tasks.', properties: { plan: TEXT, decision: planUpdateDecisionSchema(), compact: { type: 'boolean' } }, required: ['plan', 'decision'] },
+  { name: 'ae_review_prepare', command: 'review', verb: 'prepare', description: 'Capture scoped review obligations. Set compact to return a results template.', properties: { plan: TEXT, base: TEXT, compact: { type: 'boolean' } }, required: ['plan', 'base'] },
   { name: 'ae_review_assemble', command: 'review', verb: 'assemble', description: 'Collect actual packet-bound review results. Reviewer declarations never authenticate an invocation.', properties: { plan: TEXT, packet: TEXT, decision: DECISION }, required: ['plan', 'packet', 'decision'] },
+  { name: 'ae_finish', command: 'finish', description: 'Submit the current review template and learning_decision, run trusted checks and return the completion receipt.', properties: { plan: TEXT, base: TEXT, decision: DECISION }, required: ['plan', 'base', 'decision'] },
   { name: 'ae_compound', command: 'compound', description: 'Submit a learning decision after current passed verification. Existing proof requirements remain authoritative.', properties: { plan: TEXT, decision: DECISION }, required: ['plan', 'decision'] },
 ];
 
 export function describeMcpTools() {
   return DEFINITIONS.map(item => ({ name: item.name, description: item.description,
     inputSchema: { type: 'object', properties: item.properties, required: item.required || [], additionalProperties: false },
-    annotations: { readOnlyHint: Boolean(item.read), destructiveHint: item.command === 'verify', openWorldHint: item.command === 'verify' },
+    annotations: { readOnlyHint: Boolean(item.read), destructiveHint: ['verify', 'finish'].includes(item.command), openWorldHint: ['verify', 'finish'].includes(item.command) },
   }));
 }
 
@@ -42,6 +47,7 @@ function validateArguments(definition, args) {
   for (const key of definition.required || []) if (!Object.hasOwn(args, key)) throw invalid(`Missing tool argument: ${key}`);
   for (const [key, value] of Object.entries(args)) {
     const type = definition.properties[key].type;
+    if (type === 'array' && value?.length < definition.properties[key].minItems) throw invalid(`Empty list: ${key}`);
     if (type === 'string' && (typeof value !== 'string' || !value.trim() || value.length > 4096 || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value))) throw invalid(`Invalid string argument: ${key}`);
     if (type === 'object' && !object(value)) throw invalid(`Invalid decision object: ${key}`);
     if (type === 'boolean' && typeof value !== 'boolean') throw invalid(`Invalid boolean argument: ${key}`);
@@ -55,9 +61,14 @@ function validateArguments(definition, args) {
 }
 
 function invocation(definition, args) {
+  if (definition.command === 'begin') {
+    return { argv: ['begin', '--file', '-'], stdin: JSON.stringify({ version: 1, format: 'short', ...args }) };
+  }
   if (definition.command === 'status' && args.trustOnly) return { argv: ['trust', 'status', '--dry-run'], stdin: '' };
   const argv = [definition.command];
-  if (definition.verb) argv.push(definition.verb);
+  if (definition.verb && !(definition.name === 'ae_review_prepare' && args.compact)) argv.push(definition.verb);
+  if (args.compact) argv.push('--compact');
+  if (args.start) argv.push('--start', '--compact');
   if (definition.command === 'orient') {
     argv.push('--read', '--context-version', '2');
     if (args.deliver) argv.push('--deliver');
@@ -101,6 +112,13 @@ export function startMcpServer({ workspace = process.cwd(), home, corpusHome, sk
   }
   workspace = fs.realpathSync(path.resolve(workspace));
   if (!fs.statSync(workspace).isDirectory()) throw new Error('MCP workspace must be a directory');
+  if (!corpusHome && !skillsHome) {
+    const attached = resolveWorkspaceAttachmentPlugin({ workspace, home: home || harnessGlobalHome() });
+    if (attached) {
+      corpusHome = attached.pluginRoot;
+      skillsHome = attached.skillsRoot;
+    }
+  }
   const bin = path.join(path.resolve(packageRoot), 'bin/ae.mjs');
   const version = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
   if (!fs.statSync(bin).isFile()) throw new Error('MCP requires the installed AE executable');
@@ -120,7 +138,7 @@ export function startMcpServer({ workspace = process.cwd(), home, corpusHome, sk
     request.argv.push('--json', '--no-events', '--workspace', workspace);
     if (home) request.argv.push('--ae-home', canonicalizeStateHome(home));
     if (corpusHome) request.argv.push('--copilot-home', path.resolve(corpusHome));
-    const env = { ...process.env, AE_HOST: 'mcp', HARNESS_HOST: 'mcp' };
+    const env = { ...process.env };
     if (skillsHome) env.AE_SKILLS_HOME = env.HARNESS_SKILLS_HOME = path.resolve(skillsHome);
     const child = spawn(process.execPath, [bin, ...request.argv], { cwd: workspace, env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });

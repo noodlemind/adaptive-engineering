@@ -16,6 +16,9 @@ import { checkoutRuntimeDir } from './project-layout.mjs';
 
 import { projectAuthorityFile } from './project-authority.mjs';
 import { scanFormalAntiCheat, validateFormalConfig } from './formal/anti-cheat.mjs';
+import { collectChangedFiles } from './plan-scope.mjs';
+import { reviewImpact } from './review-impact.mjs';
+import { RELATED_TEST_MODES, relatedImpactFiles, resolveRelatedTestArgs } from './related-tests.mjs';
 
 export const CHECKS_REL = '.ae-project/checks.yaml';
 
@@ -59,6 +62,13 @@ function declaredProof(config) {
   return null;
 }
 
+// Older records could report success after skipping tests or running an unclassified fallback.
+export function hasExecutedProof(check) {
+  return check?.status === 'passed' && !check.skippedRelatedTests &&
+    ['behavior', 'type-check', 'formal'].includes(check.proof) &&
+    (check.relatedTests?.length !== 0 || check.fallbackProof === check.proof);
+}
+
 export function validateCommand(name, config) {
   if (!config || !Array.isArray(config.command) || config.command.length === 0) {
     return `${name}.command must be a non-empty argv array`;
@@ -73,6 +83,23 @@ export function validateCommand(name, config) {
   if (config.proof !== undefined && config.proof !== 'type-check' && config.proof !== 'behavior' && config.proof !== 'formal') {
     return `${name}.proof must be type-check, behavior, or formal`;
   }
+  if (config.related_tests !== undefined && typeof config.related_tests !== 'boolean' && !RELATED_TEST_MODES.includes(config.related_tests)) {
+    return `${name}.related_tests must be a boolean or one of ${RELATED_TEST_MODES.join(', ')}`;
+  }
+  if (config.max_related_tests !== undefined && (!Number.isInteger(config.max_related_tests) || config.max_related_tests < 1 || config.max_related_tests > 10)) {
+    return `${name}.max_related_tests must be an integer from 1 to 10`;
+  }
+  if (config.fallback_command !== undefined) {
+    if (!Array.isArray(config.fallback_command) || config.fallback_command.length === 0 || !config.fallback_command.every((part) => typeof part === 'string' && part.length > 0)) {
+      return `${name}.fallback_command must be a non-empty argv array of non-empty strings`;
+    }
+  }
+  if (config.fallback_proof !== undefined && (!config.related_tests || !config.fallback_command ||
+      !['behavior', 'type-check'].includes(config.fallback_proof) ||
+      (config.fallback_proof === 'behavior' && declaredProof(config) !== 'behavior'))) {
+    return `${name}.fallback_proof requires related_tests and fallback_command and cannot upgrade the primary proof`;
+  }
+  if (config.related_tests && config.fallback_command && config.proof === 'formal') return `${name}.formal checks cannot substitute a fallback command`;
   const formalError = validateFormalConfig(name, config);
   if (formalError) return formalError;
   const artifactProblem = artifactPathsProblem(config.artifacts);
@@ -124,24 +151,47 @@ function observeCheckOutput(onChunk, redactText, overlap) {
   };
 }
 
-export async function runNamedCheck(workspace, name, config, { signal, onStdout, onStderr, copilotHome = null, events = null, recordRoot = workspace, home: harnessHome } = {}) {
-  const proof = declaredProof(config);
+export async function runNamedCheck(workspace, name, config, { signal, onStdout, onStderr, copilotHome = null, events = null, recordRoot = workspace, home: harnessHome, changedFiles = null, impactFiles = null, base = 'HEAD' } = {}) {
+  let proof = declaredProof(config);
   const finish = (result) => (proof == null ? result : { ...result, proof });
   const invalid = validateCommand(name, config);
   if (invalid) return finish(resultCheck(name, 'unavailable', invalid));
 
+  let resolvedArgv = config.command;
+  let relatedTestTargets = null;
+  if (config.related_tests) {
+    const scope = Array.isArray(changedFiles) ? { files: changedFiles } : collectChangedFiles(workspace, base);
+    if (scope.error) return resultCheck(name, 'inconclusive', scope.error);
+    const effectiveChanged = scope.files;
+    const targets = resolveRelatedTestArgs(workspace, {
+      mode: config.related_tests,
+      changedFiles: effectiveChanged,
+      impactFiles: impactFiles ?? relatedImpactFiles(reviewImpact({ workspace, home: harnessHome, files: effectiveChanged }), effectiveChanged),
+      maxFiles: config.max_related_tests ?? 3,
+    });
+    relatedTestTargets = targets;
+    if (targets.length > 0) {
+      resolvedArgv = [...config.command, ...targets];
+    } else if (Array.isArray(config.fallback_command) && config.fallback_command.length > 0) {
+      proof = config.fallback_proof ?? null;
+      resolvedArgv = [...config.fallback_command];
+    } else {
+      return resultCheck(name, 'inconclusive', 'No related tests matched. Configure a behavioral fallback or add a companion test.', { skippedRelatedTests: true });
+    }
+  }
+
   const timeoutSeconds = config.timeout_seconds ?? CHECK_TIMEOUT_DEFAULT_SECONDS;
 
-    const home = copilotHome ?? resolveCopilotHome(null);
+  const home = copilotHome ?? resolveCopilotHome(null);
   const cfg = resolveConfig({ copilotHome: home, home: harnessHome, workspace, projectTrusted: isProjectTrusted({ workspace, copilotHome: home, home: harnessHome }) });
-    if (cfg.errors.length) {
-    return finish({
-      status: 'unavailable',
-      reason: 'refusing to run: the harness configuration has errors',
+  if (cfg.errors.length) {
+    const reason = 'refusing to run: the harness configuration has errors';
+    return finish(resultCheck(name, 'unavailable', reason, {
+      reason, configurationError: true,
       hint: `run \`ae config validate\` — first error: ${cfg.errors[0]}`,
-    });
+    }));
   }
-    const allowlisted = cfg.values['checks.env_allowlist'] === true;
+  const allowlisted = cfg.values['checks.env_allowlist'] === true;
   const envReport = allowlisted ? buildChildEnv({ allow: cfg.values['exec.allow_env'] }) : null;
 
   const { controls, networkWrapper, degraded } = resolveControls({
@@ -162,7 +212,7 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
   const checkEnv = { ...(envReport ? envReport.env : process.env), ...(artifactDir ? { HARNESS_CHECK_ARTIFACT_DIR: artifactDir } : {}) };
   delete checkEnv.NODE_TEST_CONTEXT;
   const execution = await runProcess({
-    argv: [...networkWrapper, ...config.command],
+    argv: [...networkWrapper, ...resolvedArgv],
     cwd: workspace,
     env: checkEnv,
     timeoutMs: timeoutSeconds * 1000,
@@ -183,7 +233,7 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
     exec: {
       shell: false,
       check: name,
-      argv: config.command,
+      argv: resolvedArgv,
             cwd: canonicalPath(workspace),
       timeoutSeconds,
       env: envReport
@@ -202,6 +252,8 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
     truncated: execution.truncated,
     outputTruncation: execution.outputTruncation,
     durationMs: execution.durationMs,
+    ...(relatedTestTargets?.length === 0 && proof ? { fallbackProof: proof } : {}),
+    ...(relatedTestTargets ? { relatedTests: relatedTestTargets } : {}),
     ...(execution.cancellationNotice ? { execution: { status: execution.status, pid: execution.pid, groupId: execution.groupId, groupReaped: execution.groupReaped, provenanceError: execution.provenanceError,
       cancellationNotice: execution.cancellationNotice, treeTermination: execution.treeTermination } } : {}),
     ...(artifactRoot ? { artifactRoot } : {}),
@@ -228,6 +280,9 @@ export async function runNamedCheck(workspace, name, config, { signal, onStdout,
   }
   if (execution.status === 'failed') {
     return finish(resultCheck(name, 'failed', `Exited with status ${execution.exitCode}`, { ...output, exitCode: execution.exitCode }));
+  }
+  if (relatedTestTargets?.length === 0 && !proof) {
+    return resultCheck(name, 'inconclusive', 'Fallback ran without fallback_proof. Declare the proof it provides.', { ...output, exitCode: 0 });
   }
   if (proof === 'formal') {
     const antiCheat = scanFormalAntiCheat({

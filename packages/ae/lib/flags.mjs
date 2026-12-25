@@ -96,7 +96,12 @@ export function parseFlags(argv) {
     effectivePolicy: false,
     dryRun: false,
     shared: false,
+    attach: null,
     trust: false,
+    compact: false,
+    verify: false,
+    start: false,
+    complete: false,
     verbose: false,
     json: false,
     preserveKnowledge: true,
@@ -185,7 +190,18 @@ export function parseFlags(argv) {
     const a = scan[i];
     if (a === '--dry-run') flags.dryRun = true;
     else if (a === '--shared') flags.shared = true;
+    else if (a === '--attach' || a.startsWith('--attach=')) {
+      const value = a === '--attach' ? scan[++i] : a.slice('--attach='.length);
+      if (!['cli', 'mcp', 'both'].includes(value)) {
+        invalidFlag('--attach', value, 'must be cli, mcp, or both');
+      }
+      flags.attach = value;
+    }
     else if (a === '--trust') flags.trust = true;
+    else if (a === '--compact') flags.compact = true;
+    else if (a === '--verify') flags.verify = true;
+    else if (a === '--start') flags.start = true;
+    else if (a === '--complete') flags.complete = true;
     else if (a === '--verbose' || a === '-v') flags.verbose = true;
     else if (a === '--json') flags.json = true;
     else if (a === '--effective-policy') flags.effectivePolicy = true;
