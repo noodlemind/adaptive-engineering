@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { discoverRelatedTestFiles, resolveRelatedTestArgs } from '../lib/related-tests.mjs';
+import { buildRecommendedTestCmd, discoverRelatedTestFiles, resolveRelatedTestArgs } from '../lib/related-tests.mjs';
 import { behavioralProof } from '../lib/verify.mjs';
 import { runNamedCheck, validateCommand } from '../lib/checks.mjs';
 
@@ -104,6 +104,29 @@ test('new regression tests precede inferred companions and stay visible with tra
   changedFiles.push('tests/second.test.mjs');
   fs.writeFileSync(path.join(f.workspace, changedFiles[2]), 'export {};');
   assert.deepEqual(resolveRelatedTestArgs(f.workspace, { mode: 'js', changedFiles, maxFiles: 1 }), changedFiles.slice(1));
+});
+
+test('a passing companion cannot mask an edited failing Node test', async t => {
+  const f = makeRepo(t, { 'test/flag.test.mjs': 'export {};' });
+  fs.writeFileSync(path.join(f.workspace, 'test/flag.test.mjs'), "import assert from 'node:assert/strict'; assert.equal(1 + 1, 2);");
+  fs.writeFileSync(path.join(f.workspace, 'test/extra-test.mjs'), "throw Error('extra regression failed');");
+  const check = await runNamedCheck(f.workspace, 'unit', {
+    command: [process.execPath, '--test'], related_tests: 'js', max_related_tests: 1, proof: 'behavior',
+  }, { home: f.home, copilotHome: f.copilotHome });
+  assert.equal(check.status, 'failed');
+  assert.match(check.stdout + check.stderr, /extra regression failed/);
+  assert.deepEqual(check.relatedTests, ['test/extra-test.mjs', 'test/flag.test.mjs']);
+  assert.equal(buildRecommendedTestCmd(f.workspace, check.relatedTests), 'node --test test/extra-test.mjs test/flag.test.mjs');
+});
+
+test('JS and TS test names survive discovery without selecting unrelated helpers or data', t => {
+  const tests = ['src/test-cart.js', 'test.js', 'test/checkout.mjs', 'tests/cart_test.cjs', 'tests/view.spec.tsx'];
+  const changedFiles = [...tests, 'src/cart.js', 'tests/helper.js', 'test/cases.json'];
+  const f = makeRepo(t, Object.fromEntries(changedFiles.map(file => [file, ''])));
+  for (const mode of ['js', true]) {
+    const args = resolveRelatedTestArgs(f.workspace, { changedFiles, mode, maxFiles: 1 });
+    assert.deepEqual(args.toSorted(), tests);
+  }
 });
 
 test('surface conditional proof before planning and the actual missing test before finish', t => {
