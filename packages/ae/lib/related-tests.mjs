@@ -15,6 +15,8 @@ const DJANGO_LABEL_RE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
 const SAFE_REL_RE = /^[^\0\r\n]+$/;
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const isJsTest = file => /[._-](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file)
+  || /(?:^|\/)test(?:-[^/]+|\/.*)?\.[cm]?[jt]s$/.test(file);
 
 function fileStemLower(rel) {
   const base = path.posix.basename(String(rel || '').replace(/\\/g, '/'));
@@ -174,7 +176,7 @@ export function selectRelatedTestArgs(candidates, mode, changedFiles, maxFiles =
   }
 
   const pyFiles = candidates.filter(f => f.endsWith('.py'));
-  const jsFiles = candidates.filter(f => /\.(?:test|spec)\.[cm]?[jt]s$/i.test(f));
+  const jsFiles = candidates.filter(isJsTest);
 
   if (mode === 'py') return select(pyFiles);
   if (mode === 'js') return select(jsFiles);
@@ -192,7 +194,7 @@ export function buildRecommendedTestCmd(workspace, relatedTests = []) {
     }) || 'pytest';
     return `${pytestBin} ${pyFiles.join(' ')}`;
   }
-  const jsFiles = relatedTests.filter(f => /\.(?:test|spec)\.[cm]?[jt]s$/i.test(f)).slice(0, 3);
+  const jsFiles = relatedTests.filter(isJsTest).slice(0, 3);
   if (jsFiles.length) return `node --test ${jsFiles.join(' ')}`;
   return null;
 }

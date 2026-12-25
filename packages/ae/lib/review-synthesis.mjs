@@ -24,7 +24,7 @@ const flowText = value => typeof value === 'string' && value.trim() !== '' && va
 const HOP = /^([^\0\r\n]{1,512}):(\d+)$/;
 // The covering test is named by its file path first, such as `test/x.test.mjs: rejects empty input`.
 const testPath = value => /^[^\s:]+/.exec(value)?.[0] || '';
-export const TEST_FILE = /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\.[A-Za-z0-9]+$|(?:^|\/)test_[^/]+\.py$|Tests?\.[A-Za-z]+$/;
+export const TEST_FILE = /(?:^|\/)(?:tests?|specs?|__tests__)\/|[._-](?:test|spec)\.[A-Za-z0-9]+$|(?:^|\/)test(?:-[^/]+)?\.[cm]?[jt]s$|(?:^|\/)test_[^/]+\.py$|Tests?\.[A-Za-z]+$/;
 
 /**
  * Line counts of workspace files, for binding ledger hops and tests to real code. Returns null for a path
