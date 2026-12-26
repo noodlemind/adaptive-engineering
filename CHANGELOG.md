@@ -5,6 +5,18 @@ All notable changes to Adaptive Engineering (`@clype/ae`) will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0](https://github.com/noodlemind/adaptive-engineering/compare/v1.1.0...v1.2.0) (2026-12-26)
+
+
+### Features
+
+* **ae:** guide delivery and verify outcomes across matched trials ([#149](https://github.com/noodlemind/adaptive-engineering/issues/149)) ([a2862e5](https://github.com/noodlemind/adaptive-engineering/commit/a2862e5cd7b520f8a58dcac5f2eff076c1b42247))
+
+
+### Bug Fixes
+
+* **ae:** close remaining host, inventory, and review-tour P1s ([#148](https://github.com/noodlemind/adaptive-engineering/issues/148)) ([88c7cb3](https://github.com/noodlemind/adaptive-engineering/commit/88c7cb35200f8ce3b5ff24411e9ffab00be56375))
+
 ## [1.1.0](https://github.com/noodlemind/adaptive-engineering/compare/v1.0.1...v1.1.0) (2026-12-16)
 
 
