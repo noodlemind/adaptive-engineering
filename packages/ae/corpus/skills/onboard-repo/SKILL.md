@@ -44,7 +44,7 @@ Present the exact prepared commands and `.ae-project/` policy files concisely to
 
 If the user approved trust and requested formal coverage (or the codebase has high-risk state machines, concurrency, retries, policy rules, or parsers):
 1. Read `<copilot-home>/skills/create-primitive/references/formal-verification.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/create-primitive/references/formal-verification.md --json` prints the same file.
-2. Pick the strongest high-risk promise and let the question pick the tool (TLA+/Quint for ordering/concurrency, Z3/SMT for policy/arithmetic constraints, Kani/CBMC/Lean for code/unbounded invariants).
+2. Pick the strongest high-risk promise and let the question pick the tool (TLA+/Quint for ordering/concurrency, Z3/SMT for policy/arithmetic constraints, Kani/CBMC/Lean for code/unbounded invariants). Explain the consequence, check cost and residual gap. Preserve mandatory verification.
 3. Prove the check can catch a real fault using a temporary scratch mutation, register it under `proof: formal` with `covered_files` and `sync_commit`, and emit Mermaid diagrams via `ae formal statechart` when TLC is available.
 
 ## Phase 6 — Persist Delta-Aware Repo KB

@@ -15,7 +15,7 @@ Review architectural fit and concrete maintenance risk within the supplied scope
 - Compare changes with established patterns. Apply SOLID where it prevents a concrete defect.
 - Check API compatibility, versioning, and migration paths. Unmigrated breaking changes are P1.
 - Assess synchronous bottlenecks and query patterns against plausible growth.
-Ignore formatting, naming preferences, speculative frameworks, and abstractions without a second use.
+Ignore formatting and speculative frameworks. Even one caller can justify a boundary that owns a contract. Name the consumer and reason for change.
 ## Output
 Follow the supplied review packet and findings schema when present.
 Otherwise return located findings with evidence, impact, severity, confidence, and a specific correction.

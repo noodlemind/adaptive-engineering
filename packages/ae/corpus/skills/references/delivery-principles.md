@@ -7,6 +7,7 @@ For code changes, read `<copilot-home>/skills/engineer/references/performance-en
 | Name | Rule |
 |---|---|
 | smallest-change | The diff is the smallest change that meets the spec. |
+| review-budget | Distinguish defaults from required coverage. |
 | prove-with-evidence | A pass is the named check output, not a claim that it passed. |
 | behavior-not-implementation | Tests assert the observed behavior. |
 | bind-before-lock | The routing snapshot on the plan is the contract. |
@@ -30,11 +31,11 @@ For code changes, read `<copilot-home>/skills/engineer/references/performance-en
 
 ## smallest-change
 
-The diff is the smallest change that meets the spec. Reuse the code that is already there. Do not add a helper, option, dependency, abstraction, or comment unless the plan names it. Validate only at a real boundary. A real boundary is untrusted input, auth, persistence, or a process edge. Three similar lines are enough until a fourth appears.
+The diff is the smallest change that meets the spec. Reuse the code that is already there. Do not add a helper, option, dependency, abstraction, or comment unless the plan names it. Validate only at a real boundary. A real boundary is untrusted input, auth, persistence, or a process edge. Preserve required behavior, recovery and tests. Prefer less coupling among complete options. Repetition warrants inspection only. If a necessary remedy exceeds scope, request an amendment.
 
 ## review-budget
 
-Review the finished diff once before `ae verify`, not after each task. Cap the default at three. A fix re-dispatches only the files the fix touched. Stop after two rounds. Count a finding only when it names a defect in the spec.
+Review the finished diff once before `ae verify`, not after each task. Cap the default at three. Preserve demonstrated harm outside repair scope. Apply only authorized in-scope corrections. A reviewed edit requires a new packet and all required reviewers and checks. Stop after two rounds and report unresolved findings.
 
 ## prove-with-evidence
 

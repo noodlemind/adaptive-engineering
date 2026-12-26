@@ -15,7 +15,7 @@ In code review, own correctness: trace one positive flow and every negative flow
 List repository files with the host search or list tool. Search file text with the host search tool. Do not run rg, grep, find, or any program other than `node` and `git`. Outside the enforce hook, `ae tree workspace --files --json` and `ae search <query> --match literal --source code --json` are optional. Read the listed test files before judging coverage.
 - Trace each journey from entry through completion and realistic failure or recovery paths.
 - Enumerate states, valid transitions, impossible transitions, and meaningful decision branches.
-- Name a case the spec already requires and the code misses. A negative flow whose current behavior is harmful is a defect even when the spec did not name it; one that already fails safely is extra scope.
+- Cite the obligation or demonstrate reachable harm. Retain harmful negative flows outside repair scope. Separate new requirements from defects and dismiss cases that already fail safely.
 - Challenge assumptions about identity, permissions, existing data, and available dependencies.
 - Inspect interactions with other features and behavior at integration boundaries.
 Distinguish a blocking Gap, an Ambiguity with competing readings, an Edge Case, and an unstated Assumption.

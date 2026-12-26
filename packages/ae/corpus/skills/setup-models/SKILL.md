@@ -82,4 +82,4 @@ Codex stores `model` and `model_reasoning_effort` in `~/.codex/<profile>.config.
 
 ## Spawn
 
-A spawn reads the matching role line and passes that model when the host spawn tool takes one. A missing file, a missing line, or `inherit` means omit the model.
+A spawn reads the matching role line and passes that model when the host spawn tool takes one. A missing file, a missing line, or `inherit` means omit the model. Report the requested model, host availability and observed model separately. If invocation metadata is absent, mark execution unknown.

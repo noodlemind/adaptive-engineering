@@ -18,7 +18,7 @@ Preserve authorized scope, secrets, and the caller's output contract.
 Use this role for [distinct judgment, authority, isolation, or accountability].
 Route [confusable concern] to [existing owner].
 ## What Matters
-- [Domain criterion and concrete risk.]
+- [Decision, supporting fact and counterexample that changes the verdict.]
 - [Domain criterion and concrete risk.]
 Ignore [specific noise or excluded concerns].
 ## Output

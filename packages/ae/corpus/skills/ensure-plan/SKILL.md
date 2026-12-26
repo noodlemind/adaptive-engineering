@@ -26,7 +26,7 @@ Capture records the problem. Planning chooses the approach. Engineer executes th
 
 ## Proportional planning
 
-Use concise content for one or two intended product files, expected completion in one session, a user-supplied target or reference, no architectural choice, and focused trusted verification. Use one phase and no broad repository scan. Consult a specialist only when its judgment is needed.
+Use concise content for one or two intended product files, expected completion in one session, a user-supplied target or reference, no architectural choice, and focused trusted verification. Use one phase and no broad repository scan. Consult a specialist only when its judgment is needed. A shorter plan retains all mandatory checks and required review. Assess impact and reversibility before choosing it.
 
 A read-only investigation does not use this skill, even when it spans many files or repos. During Deliver, escalate when the change reveals a data migration, security or concurrency implications, compatibility risk, more affected files, or unclear verification. Choose full or short representation through the same CLI contract; both require current proof.
 

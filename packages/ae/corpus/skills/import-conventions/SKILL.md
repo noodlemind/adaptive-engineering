@@ -64,7 +64,7 @@ For each area, extract:
 
 ### Step 3: Choose the primitive
 
-Classify with `/create-primitive`: deterministic reusable operation → Harness; contextual judgment protocol → skill; separate perspective or authority → agent; scoped convention → instruction; product assertion → product check. Inspect existing capabilities with `ae resources list --json` and source retrieval before choosing the smallest useful addition. A framework name alone is not promotion evidence.
+If no version-matched convention is supported, skip authoring and report the evidence gap. Otherwise classify with `/create-primitive`: deterministic reusable operation → Harness; contextual judgment protocol → skill; separate perspective or authority → agent; scoped convention → instruction; product assertion → product check. Inspect existing capabilities with `ae resources list --json` and source retrieval before choosing the smallest useful addition. A framework name alone is not promotion evidence.
 
 ### Step 4: Author and validate
 
@@ -84,8 +84,8 @@ A calling skill supplies scope and prior authorization. Read `<copilot-home>/ski
 
 - **Source not accessible** (private repo, broken URL): Report the error, suggest providing a local path or pasting the relevant docs.
 - **Source too large** (monorepo, massive framework): Ask the user which modules/packages to focus on. Don't try to analyze everything.
-- **No clear conventions found**: Report what was found, generate a minimal instruction file with what's available, note gaps.
-- **Existing instruction overlap**: If an instruction file already exists for this language/framework, ask whether to merge or create a separate file.
+- **No clear conventions found** — Report the inspected version, observations and missing evidence. Create no instruction from absent, obsolete or contradictory examples.
+- **Existing instruction overlap** — Reuse an adequate rule. Resolve material conflicts before an authorized update.
 
 ## Guardrails
 
