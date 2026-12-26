@@ -29,6 +29,8 @@ const pages = [
   ['docs/reference/capability-lifecycle.md', 'reference/capability-lifecycle.md', '/reference/capability-lifecycle/', 'Adaptive capability lifecycle'],
   ['docs/reference/model-preferences.md', 'reference/model-preferences.md', '/reference/model-preferences/', 'Model preferences'],
   ['docs/reference/vscode-delivery-qualification.md', 'reference/vscode-delivery-qualification.md', '/reference/vscode-delivery-qualification/', 'VS Code delivery qualification'],
+  ['docs/write-ups/index.md', 'write-ups/index.md', '/write-ups/', 'Write-ups'],
+  ['docs/write-ups/deterministic-harness-for-agentic-sdlc.md', 'write-ups/deterministic-harness-for-agentic-sdlc.md', '/write-ups/deterministic-harness-for-agentic-sdlc/', 'Adaptive Engineering: A Deterministic Harness for Agentic SDLC'],
 ];
 const permalinks = new Map(pages.map(([input, , permalink]) => [input, permalink]));
 
@@ -67,7 +69,7 @@ function rewriteProse(content, input) {
 for (const [input, destination, permalink, title] of pages) {
   const content = rewriteLinks(fs.readFileSync(path.join(root, input), 'utf8'), input);
   fs.mkdirSync(path.dirname(path.join(output, destination)), { recursive: true });
-  fs.writeFileSync(path.join(output, destination), `---\nlayout: default\ntitle: ${title}\npermalink: ${permalink}\n---\n\n${content}`);
+  fs.writeFileSync(path.join(output, destination), `---\nlayout: default\ntitle: ${JSON.stringify(title)}\npermalink: ${permalink}\n---\n\n${content}`);
 }
 fs.writeFileSync(path.join(output, '_config.yml'), `title: Adaptive Engineering\nrepository: ${repository}\nbaseurl: /${repository.split('/')[1]}\nmarkdown: kramdown\nexclude: [README.md]\n`);
 console.log(output);

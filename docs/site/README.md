@@ -2,9 +2,9 @@
 
 The Markdown files are the only source. `scripts/build-docs.mjs` copies the published pages into a Jekyll site and rewrites their relative links: a link to another published page becomes a site link, and any other repository link points to the file on GitHub. The repository identity and base path come from the workflow context.
 
-To add a page, list it in `scripts/build-docs.mjs` and in the pull-request paths of `.github/workflows/docs.yml`, and add it to the navigation in `_layouts/default.html` if it should appear there. CI checks that the two lists match.
+To add a page or write-up (for example under `docs/write-ups/`), list it in `scripts/build-docs.mjs` and in both `on.pull_request.paths` and `on.push.paths` of `.github/workflows/docs.yml`, and add it to the navigation in `_layouts/default.html` if it should appear there. CI checks that the lists match.
 
-Pull requests build a site artifact. To publish, enable Pages with the GitHub Actions source and run the **Documentation** workflow with publication selected. See [GitHub's custom workflow instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+Pull requests build a site artifact, and pushes to `main` touching the documentation or write-up inputs automatically publish to GitHub Pages. To enable Pages in repository settings, select **GitHub Actions** as the source; manual publication via **workflow_dispatch** (`publish: true`) also remains available. See [GitHub's custom workflow instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
 
 ## Releasing the package
 

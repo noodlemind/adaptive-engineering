@@ -141,17 +141,20 @@ test('native Windows log capture preserves the real suite exit code', { skip: pr
   }
 });
 
-test('documentation triggers cover every canonical build input and retain manual publishing', () => {
+test('documentation triggers cover every canonical build input on PR and main push', () => {
   const docs = workflow('docs');
-  const paths = docs.on.pull_request.paths;
+  const prPaths = docs.on.pull_request.paths;
+  const pushPaths = docs.on.push.paths;
+  assert.ok(docs.on.push.branches.includes('main'));
   const builder = fs.readFileSync(new URL('scripts/build-docs.mjs', root), 'utf8');
   const inputs = [...builder.matchAll(/\['([^']+\.md)',/g)].map(match => match[1]);
   assert.ok(inputs.length >= 3);
   for (const input of [...inputs, 'docs/site/**', 'scripts/build-docs.mjs', '.github/workflows/docs.yml']) {
-    assert.ok(paths.includes(input), input);
+    assert.ok(prPaths.includes(input), `pull_request.paths missing ${input}`);
+    assert.ok(pushPaths.includes(input), `push.paths missing ${input}`);
   }
   assert.equal(docs.on.workflow_dispatch.inputs.publish.default, false);
-  assert.equal(docs.jobs.deploy.if, "github.event_name == 'workflow_dispatch' && inputs.publish");
+  assert.equal(docs.jobs.deploy.if, "(github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)");
 });
 
 test('package qualification filters its inputs, cancels stale runs and keeps both exact archive installs', () => {

@@ -22,6 +22,37 @@ on:
       - 'docs/reference/capability-lifecycle.md'
       - 'docs/reference/model-preferences.md'
       - 'docs/reference/vscode-delivery-qualification.md'
+      - 'docs/write-ups/index.md'
+      - 'docs/write-ups/deterministic-harness-for-agentic-sdlc.md'
+      - 'docs/site/**'
+      - 'docs/diagrams/animated/**'
+      - 'scripts/build-docs.mjs'
+      - '.github/workflows/docs.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'README.md'
+      - 'docs/getting-started.md'
+      - 'docs/using-ae.md'
+      - 'docs/hosts.md'
+      - 'docs/adaptive-engineering.md'
+      - 'docs/migration/ae.md'
+      - 'docs/reference/project-setup.md'
+      - 'docs/reference/plans-and-proof.md'
+      - 'docs/reference/verification.md'
+      - 'docs/reference/context.md'
+      - 'docs/reference/structural-knowledge.md'
+      - 'docs/reference/workspace-layout-detection.md'
+      - 'docs/reference/domains.md'
+      - 'docs/reference/flows.md'
+      - 'docs/reference/performance.md'
+      - 'docs/reference/experiments.md'
+      - 'docs/reference/capability-lifecycle.md'
+      - 'docs/reference/model-preferences.md'
+      - 'docs/reference/vscode-delivery-qualification.md'
+      - 'docs/write-ups/index.md'
+      - 'docs/write-ups/deterministic-harness-for-agentic-sdlc.md'
       - 'docs/site/**'
       - 'docs/diagrams/animated/**'
       - 'scripts/build-docs.mjs'
@@ -38,7 +69,7 @@ permissions:
 
 concurrency:
   group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -61,7 +92,7 @@ jobs:
           path: _site
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     needs: build
     runs-on: ubuntu-latest
     permissions:

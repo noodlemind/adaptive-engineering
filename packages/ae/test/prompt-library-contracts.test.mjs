@@ -122,7 +122,7 @@ test('docs surface is the adaptive engineering explanation', () => {
     .readdirSync(docsRoot)
     .filter((name) => !name.startsWith('.') && !excludedTopLevel.has(name))
     .sort();
-  assert.deepEqual(topLevel, ['adaptive-engineering.md', 'diagrams', 'getting-started.md', 'hosts.md', 'migration', 'reference', 'site', 'using-ae.md']);
+  assert.deepEqual(topLevel, ['adaptive-engineering.md', 'diagrams', 'getting-started.md', 'hosts.md', 'migration', 'reference', 'site', 'using-ae.md', 'write-ups']);
   assert.equal(exists('docs/architecture'), false, 'docs/architecture should be removed');
   for (const name of supersededArchitectureDocs) {
     assert.equal(exists(`docs/${name}`), false, `docs/${name} should be removed`);

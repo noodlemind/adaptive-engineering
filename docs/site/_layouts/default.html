@@ -3,48 +3,492 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>{{ page.title | escape }} · Adaptive Engineering</title>
   <style>
-    :root { color-scheme: light dark; font: 17px/1.65 system-ui, sans-serif; }
-    body { max-width: 820px; margin: auto; padding: 2rem 1.25rem 5rem; }
-    nav { display: flex; flex-wrap: wrap; gap: 1.25rem; padding-bottom: 2rem; border-bottom: 1px solid #8885; }
-    a { color: light-dark(#1752a2, #9fc5ff); text-underline-offset: .2em; }
-    h1, h2, h3 { line-height: 1.25; margin-top: 2rem; }
-    pre { overflow: auto; padding: 1rem; background: #8881; border: 1px solid #8883; }
-    code { font-size: .88em; }
-    img { max-width: 100%; height: auto; }
-    table { display: block; overflow: auto; border-collapse: collapse; }
-    td, th { padding: .5rem .75rem; border: 1px solid #8884; text-align: left; }
-    :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
-    footer { margin-top: 4rem; font-size: .9em; border-top: 1px solid #8885; padding-top: 1rem; }
+    :root {
+      --bg-light: #fcfcfd;
+      --bg-dark: #0f1318;
+      --surface-light: #f3f5f8;
+      --surface-dark: #171d24;
+      --text-light: #161b22;
+      --text-dark: #e6edf3;
+      --muted-light: #57606a;
+      --muted-dark: #9aa6b2;
+      --border-light: #d0d7de;
+      --border-dark: #303843;
+      --link-light: #0f52ba;
+      --link-dark: #8cbcff;
+      --accent-light: #0f52ba;
+      --accent-dark: #7db4ff;
+      --code-bg-light: #f1f4f8;
+      --code-bg-dark: #161c23;
+      --quote-bg-light: #f5f8fc;
+      --quote-bg-dark: #141c27;
+      --table-head-light: #eef2f6;
+      --table-head-dark: #1b232c;
+      --table-stripe-light: #f8fafc;
+      --table-stripe-dark: #13181f;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --border: var(--border-light);
+      --link: var(--link-light);
+      --accent: var(--accent-light);
+      --code-bg: var(--code-bg-light);
+      --quote-bg: var(--quote-bg-light);
+      --table-head: var(--table-head-light);
+      --table-stripe: var(--table-stripe-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --border: var(--border-dark);
+        --link: var(--link-dark);
+        --accent: var(--accent-dark);
+        --code-bg: var(--code-bg-dark);
+        --quote-bg: var(--quote-bg-dark);
+        --table-head: var(--table-head-dark);
+        --table-stripe: var(--table-stripe-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --link: light-dark(var(--link-light), var(--link-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
+        --quote-bg: light-dark(var(--quote-bg-light), var(--quote-bg-dark));
+        --table-head: light-dark(var(--table-head-light), var(--table-head-dark));
+        --table-stripe: light-dark(var(--table-stripe-light), var(--table-stripe-dark));
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      color: var(--text);
+      font: 1.0625rem/1.68 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .skip-link {
+      position: absolute;
+      inset-block-start: -100%;
+      inset-inline-start: 1rem;
+      z-index: 100;
+      padding: 0.5rem 0.85rem;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      text-decoration: none;
+    }
+    .skip-link:focus { inset-block-start: 0.75rem; }
+
+    .site-header {
+      border-block-end: 1px solid var(--border);
+      background-color: var(--bg);
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.25rem;
+      max-inline-size: min(100%, 54rem);
+      margin-inline: auto;
+      padding: 0.9rem 1.25rem;
+    }
+
+    .header-inner > * {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .site-logo {
+      font-weight: 700;
+      font-size: 1rem;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .site-nav {
+      display: flex;
+      align-items: center;
+    }
+
+    .menu-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.4rem 0.7rem;
+      font: inherit;
+      font-size: 0.9375rem;
+      font-weight: 500;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      cursor: pointer;
+      anchor-name: --menu-button;
+    }
+
+    .site-menu {
+      list-style: none;
+      margin: 0;
+      padding: 0.5rem;
+    }
+
+    .site-menu[popover] {
+      position: fixed;
+      inset: auto;
+      inset-block-start: 4.25rem;
+      inset-block-start: anchor(--menu-button bottom);
+      inset-inline-end: 1rem;
+      inline-size: min(80dvw, 20rem);
+      max-inline-size: calc(100dvw - 2rem);
+      block-size: fit-content;
+      max-block-size: calc(100dvh - 6rem);
+      margin-block-start: 0.5rem;
+      overflow: auto;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+    }
+
+    .site-menu a {
+      display: inline-block;
+      padding: 0.35rem 0.55rem;
+      font-size: 0.9375rem;
+      color: var(--text);
+      text-decoration: none;
+      border-block-end: 2px solid transparent;
+      border-radius: 4px;
+    }
+
+    .site-menu a:hover {
+      color: var(--link);
+    }
+
+    .site-menu a[aria-current="page"] {
+      font-weight: 600;
+      color: var(--link);
+      border-block-end-color: currentColor;
+    }
+
+    .site-menu[popover] a {
+      display: block;
+      padding: 0.55rem 0.75rem;
+    }
+
+    [popover]:is(:popover-open, .\:popover-open) {
+      display: block;
+    }
+
+    @supports not selector(:popover-open) {
+      [popover]:not(.\:popover-open) {
+        display: none;
+      }
+    }
+
+    .site-header.is-wide .menu-button {
+      display: none;
+    }
+
+    .site-header.is-wide .site-menu {
+      position: static;
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      inline-size: auto;
+      max-inline-size: none;
+      block-size: auto;
+      max-block-size: none;
+      overflow: visible;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+
+    .site-header.is-wide .site-menu::backdrop {
+      display: none;
+    }
+
+    .site-header.is-measuring * {
+      transition: none !important;
+    }
+
+    main {
+      max-inline-size: min(100%, 48rem);
+      margin-inline: auto;
+      padding: 2rem 1.25rem 3.5rem;
+    }
+
+    h1, h2, h3, h4 {
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+      margin-block: 2rem 0.75rem;
+    }
+    h1 { font-size: clamp(1.75rem, 3vw, 2.25rem); margin-block-start: 0.5rem; }
+    h2 { font-size: 1.45rem; padding-block-end: 0.35rem; border-block-end: 1px solid var(--border); }
+    h3 { font-size: 1.18rem; }
+
+    a {
+      color: var(--link);
+      text-underline-offset: 0.2em;
+    }
+
+    p, ul, ol { margin-block: 0.9rem; }
+    li + li { margin-block-start: 0.3rem; }
+
+    blockquote {
+      margin-inline: 0;
+      margin-block: 1.25rem;
+      padding: 0.75rem 1rem;
+      background: var(--quote-bg);
+      border-inline-start: 3px solid var(--accent);
+      border-radius: 0 6px 6px 0;
+    }
+    blockquote > :first-child { margin-block-start: 0; }
+    blockquote > :last-child { margin-block-end: 0; }
+
+    pre {
+      overflow: auto;
+      padding: 0.95rem 1.1rem;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      line-height: 1.5;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.875em;
+    }
+    :not(pre) > code {
+      padding: 0.12em 0.35em;
+      background: var(--code-bg);
+      border-radius: 4px;
+    }
+
+    img { max-inline-size: 100%; block-size: auto; }
+
+    .table-wrapper {
+      overflow-x: auto;
+      max-inline-size: 100%;
+      margin-block: 1.5rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    table {
+      border-collapse: separate;
+      border-spacing: 0;
+      inline-size: 100%;
+      font-size: 0.9375rem;
+    }
+
+    thead th {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 1;
+      background: var(--table-head);
+      font-weight: 600;
+    }
+
+    th, td {
+      padding: 0.55rem 0.8rem;
+      border-block-end: 1px solid var(--border);
+      border-inline-end: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th:last-child, td:last-child { border-inline-end: 0; }
+    tbody tr:last-child td { border-block-end: 0; }
+    tbody tr:nth-child(even) td { background: var(--table-stripe); }
+
+    details {
+      margin-block: 1.25rem;
+      padding: 0.75rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    summary { cursor: pointer; font-weight: 600; }
+
+    .mermaid {
+      margin-block: 1.5rem;
+      overflow-x: auto;
+    }
+
+    :focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 3px;
+    }
+
+    footer {
+      max-inline-size: min(100%, 48rem);
+      margin-inline: auto;
+      padding: 1.25rem 1.25rem 3rem;
+      font-size: 0.9rem;
+      color: var(--muted);
+      border-block-start: 1px solid var(--border);
+    }
+
+    @media (forced-colors: active) {
+      .site-menu a[aria-current="page"] {
+        border-block-end-color: Highlight;
+      }
+      .menu-button, .site-menu[popover], pre, .table-wrapper {
+        border-color: ButtonBorder;
+      }
+    }
   </style>
 </head>
 <body>
-  <nav aria-label="Documentation">
-    <a href="{{ '/' | relative_url }}">Adaptive Engineering</a>
-    <a href="{{ '/getting-started/' | relative_url }}">Getting started</a>
-    <a href="{{ '/using-ae/' | relative_url }}">Using AE</a>
-    <a href="{{ '/hosts/' | relative_url }}">Hosts</a>
-    <a href="{{ '/concept/' | relative_url }}">How it works</a>
-    <a href="{{ '/migration/' | relative_url }}">Migration</a>
-    <a href="https://github.com/{{ site.repository }}">Source</a>
-  </nav>
-  <main>{{ content }}</main>
-  <footer>Documentation is maintained in the repository.</footer>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="site-logo" href="{{ '/' | relative_url }}">Adaptive Engineering</a>
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="2" y="3" width="12" height="1.5" rx="0.75"></rect>
+            <rect x="2" y="7.25" width="12" height="1.5" rx="0.75"></rect>
+            <rect x="2" y="11.5" width="12" height="1.5" rx="0.75"></rect>
+          </svg>
+          <span>Menu</span>
+        </button>
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="{{ '/write-ups/' | relative_url }}"{% if page.url contains '/write-ups/' %} aria-current="page"{% endif %}>Write-ups</a></li>
+          <li><a href="{{ '/getting-started/' | relative_url }}"{% if page.url == '/getting-started/' %} aria-current="page"{% endif %}>Getting started</a></li>
+          <li><a href="{{ '/using-ae/' | relative_url }}"{% if page.url == '/using-ae/' %} aria-current="page"{% endif %}>Using AE</a></li>
+          <li><a href="{{ '/hosts/' | relative_url }}"{% if page.url == '/hosts/' %} aria-current="page"{% endif %}>Hosts</a></li>
+          <li><a href="{{ '/concept/' | relative_url }}"{% if page.url == '/concept/' %} aria-current="page"{% endif %}>How it works</a></li>
+          <li><a href="{{ '/migration/' | relative_url }}"{% if page.url == '/migration/' %} aria-current="page"{% endif %}>Migration</a></li>
+          <li><a href="https://github.com/{{ site.repository }}">Source</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main-content">{{ content }}</main>
+  <footer>Documentation and write-ups are maintained in the repository.</footer>
   <script type="module">
+    if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
+      import('https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js');
+    }
+
+    const header = document.querySelector('.site-header');
+    const headerInner = document.querySelector('.header-inner');
+    const menu = document.getElementById('site-menu');
+    let lastCollapsedWidth = 0;
+
+    function syncNavLayout(forceMeasure = false) {
+      if (!header || !headerInner || !menu) return;
+      const currentWidth = header.clientWidth;
+      if (!forceMeasure && !header.classList.contains('is-wide') && currentWidth <= lastCollapsedWidth) {
+        return;
+      }
+
+      const wasOpen = !header.classList.contains('is-wide') && menu.matches(':popover-open');
+      header.classList.add('is-measuring', 'is-wide');
+      menu.removeAttribute('popover');
+
+      const fitsInline = headerInner.scrollWidth <= headerInner.clientWidth;
+      if (fitsInline) {
+        lastCollapsedWidth = 0;
+      } else {
+        header.classList.remove('is-wide');
+        menu.setAttribute('popover', 'auto');
+        lastCollapsedWidth = currentWidth;
+        if (wasOpen && typeof menu.showPopover === 'function') {
+          try { menu.showPopover(); } catch {}
+        }
+      }
+
+      requestAnimationFrame(() => header.classList.remove('is-measuring'));
+    }
+
+    if (header && menu && 'ResizeObserver' in window) {
+      const ro = new ResizeObserver(() => syncNavLayout(false));
+      ro.observe(header);
+      ro.observe(menu);
+      syncNavLayout(true);
+    }
+
+    for (const table of document.querySelectorAll('main table')) {
+      if (table.closest('.table-wrapper')) continue;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'table-wrapper';
+      wrapper.tabIndex = 0;
+      wrapper.setAttribute('role', 'region');
+      let label = 'Data table';
+      let prev = table.previousElementSibling;
+      while (prev) {
+        if (/^H[1-6]$/.test(prev.tagName) && prev.textContent.trim()) {
+          label = prev.textContent.trim();
+          break;
+        }
+        prev = prev.previousElementSibling;
+      }
+      wrapper.setAttribute('aria-label', label);
+      table.replaceWith(wrapper);
+      wrapper.appendChild(table);
+    }
+
     // kramdown emits code.language-mermaid; with Rouge the language class sits on the wrapper div.
     const blocks = [...document.querySelectorAll('pre > code.language-mermaid, .language-mermaid pre > code')];
     if (blocks.length) {
       const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.esm.min.mjs');
-      for (const code of blocks) {
+      const sources = new Map();
+      const diagrams = blocks.map((code) => {
         const diagram = document.createElement('div');
         diagram.className = 'mermaid';
-        diagram.textContent = code.textContent;
+        const src = code.textContent;
+        diagram.textContent = src;
+        sources.set(diagram, src);
         (code.parentElement.closest('.language-mermaid') || code.parentElement).replaceWith(diagram);
-      }
-      const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default' });
-      await mermaid.run({ querySelector: 'div.mermaid' });
+        return diagram;
+      });
+      const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+      const renderMermaid = async () => {
+        for (const diagram of diagrams) {
+          diagram.removeAttribute('data-processed');
+          diagram.textContent = sources.get(diagram) || '';
+        }
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          theme: darkQuery.matches ? 'dark' : 'default',
+        });
+        await mermaid.run({ nodes: diagrams });
+      };
+      await renderMermaid();
+      darkQuery.addEventListener('change', () => { void renderMermaid(); });
     }
   </script>
 </body>

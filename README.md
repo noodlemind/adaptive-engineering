@@ -94,6 +94,7 @@ Host setup installs hooks that apply to every repository you open with that host
 | [Using AE](docs/using-ae.md) | Ask well, read results, work with a team, troubleshoot |
 | [Hosts](docs/hosts.md) | Per-host setup, capabilities and limits |
 | [How Adaptive Engineering works](docs/adaptive-engineering.md) | Understand the Engineer, the Harness and how capability grows |
+| [Write-ups](docs/write-ups/index.md) | Engineering deep-dives on the deterministic harness, SDLC architecture and formal V&V |
 | [Reference](docs/adaptive-engineering.md#reference) | Detailed contracts for plans, verification, domains and more |
 | [CLI reference](packages/ae/README.md) | Every `ae` command |
 | [Migration guide](docs/migration/ae.md) | Move from the older `harness` command and `~/.harness` state |
