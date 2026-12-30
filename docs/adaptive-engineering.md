@@ -1,4 +1,4 @@
-# How Adaptive Engineering works
+# How AE Works
 
 Adaptive Engineering (AE) has two parts. The Engineer decides what to do. The Harness checks the work and keeps the record.
 
@@ -6,16 +6,26 @@ The Engineer is the model in your coding host, following one shared contract. Th
 
 You start with those two parts and nothing else. Skills, specialist agents and scoped instructions are acquired later, when the work shows they are needed. That is the "adaptive" part: the system grows from proven work, within authority a person has granted.
 
-For installation, see [Getting started](getting-started.md). For daily use, see [Using AE](using-ae.md).
+To install AE, start with the [Quickstart](getting-started.md). For daily use, see [Daily Workflow](using-ae.md).
 
 ## Core pillars
 
-1. **Judgment separated from determinism.** [The Engineer](#the-engineer) owns semantic reasoning, mode selection and design trade-offs; [the Harness](#the-harness) owns deterministic orientation, plan locking, edit gates, check execution and completion records. Only Deliver mode can mutate product files.
-2. **Formal and deterministic verification and validation.** [Formal and deterministic verification and validation](#formal-and-deterministic-verification-and-validation) pushes correctness down the 7-layer Verification Ladder into types, static analysis, behavioral tests and Layer-4 formal methods (`ae formal` with TLA+/TLC, Quint, Z3, Kani/CBMC or Lean 4), while locking validation to `content-v1` specs, negative-flow tracing and source-linked review tours.
-3. **Explicit human authority and fail-closed trust.** [Plans, checks and trust](#plans-checks-and-trust) bind execution to argv-only named checks approved per person and per machine via `ae trust approve`. Routine scoped actions can use bounded native `decision-agent` receipts; missing checks, altered commands or unobserved reviews fail closed.
-4. **Earned, adaptive capability.** [How capability is acquired](#how-capability-is-acquired) starts standalone and skill-first, acquiring specialist reviewers or durable skills only when real tasks expose a gap, under explicit consent and evaluation evidence.
-5. **Verified, governed compounding memory.** [How knowledge compounds](#how-knowledge-compounds) separates private verified episodes (plus explicit `ae remember` teachings), consolidated learnings and reviewed corpus behavior—kept accurate by feedback verdicts, stale-binding re-checks and human governance.
-6. **Host-first portability and epistemic honesty.** One Engineer contract compiles into your host's native primitives with zero `.harness/` clutter in your repository, while [What AE does not claim](#what-ae-does-not-claim) states exact qualification and verification limits up front.
+1. **Judgment is separate from determinism.** [The Engineer](#the-engineer) reasons, picks the mode and weighs trade-offs. [The Harness](#the-harness) orients, locks plans, gates edits, runs checks and records completion.
+2. **Correctness is checked, not claimed.** [Verification and validation](#formal-and-deterministic-verification-and-validation) push each property to the cheapest deterministic check that can decide it, from types up to formal methods.
+3. **People hold authority.** [Plans, checks and trust](#plans-checks-and-trust) tie execution to named checks that each person approves on each machine. A missing check, a changed command or an unobserved review fails closed.
+4. **Capability is earned.** [Skills and specialists](#how-capability-is-acquired) are added when real work exposes a gap, with consent and evaluation evidence.
+5. **Knowledge compounds under governance.** [Lessons](#how-knowledge-compounds) come from verified work or from you directly, and people can confirm, dispute or retire them.
+6. **Your host stays yours.** One Engineer contract runs in each supported host and leaves no `.harness/` directory in your repository. [What AE does not claim](#what-ae-does-not-claim) states the limits.
+
+## Where AE fits
+
+AE runs inside your coding host and works with the specs you already write. It replaces neither.
+
+| Layer | Primary job | Where it stops | How AE relates |
+| --- | --- | --- | --- |
+| **Agent hosts** (Claude Code, Codex, Cursor, Pi) | Model loop, context, tool calls and extensions | No delivery contract that spans hosts, hashes specs or gates completion on proof | On [supported hosts](hosts.md), AE installs its skills, roles and hooks |
+| **Spec-driven kits** (Spec Kit, BMAD) | Structured PRDs, epics, stories and spec templates | The spec is the deliverable; edits are not gated and the final bytes are not verified | AE reads PRD, story, Kiro and OpenSpec layouts as intent sources and holds delivery to them |
+| **Adaptive Engineering** | Locked intent, edit gates, verification, independent review and governed memory | Not a model runtime or an LLM wrapper | Adds deterministic engineering governance to the host and model you chose |
 
 ## The Engineer
 
@@ -54,7 +64,7 @@ flowchart TD
 
 The Harness is deterministic. Given the same plan, files and checks, it gives the same answer. It owns the things a model should not be trusted to judge about its own work:
 
-- **Orientation.** `ae orient` builds a small context pack: relevant specs, plans, prior learnings, and the files near the change. When a resumed plan's last `ae verify` failed, or the head, plan or workspace changed since it ran, the pack lists `ae verify` with the reason right after any readiness step, so the session checks for leftover breakage before new work. A policy, trust or check change keeps it in the usual verify position, before compound, with a note to recover trust or repair checks first. Evidence that is only older than its time limit is reported as expired without reordering. This is advisory, is omitted while the gate or worktree isolation is blocked, and changes no gate.
+- **Orientation.** `ae orient` builds a small context pack: relevant specs, plans, prior learnings, and the files near the change. If a resumed plan's last verification failed, or the code changed since it ran, the pack suggests running `ae verify` before new work.
 - **The plan.** Plans are stored outside your repository, in `~/.ae/projects/<repo-id>/plans/`. The Harness writes headings, IDs, dates and progress. The Engineer supplies the decisions.
 - **The gate.** Before Deliver edits a product file, the plan must be locked and an implement gate granted. Host hooks deny edits that have no gate.
 - **Verification.** `ae verify` runs the checks the plan names and records the result. A missing check is not a pass.
@@ -73,7 +83,7 @@ orient → lock intent → gate → work → review → verify → compound → 
 
 </details>
 
-1. **Orient.** The Harness gathers context, including any in-repository specs it finds (`intentSources`). Besides `spec/`, ADR, RFC and intent paths, discovery recognises BMAD-style PRDs (`docs/prd.md`, `docs/prd/`), epics and stories (`docs/epics/`, `docs/stories/*.story.md`), Kiro spec documents (`.kiro/specs/<feature>/`), and OpenSpec specs and changes. General documents such as `ARCHITECTURE.md` stay out of this list; index them through a domain spec source instead. These layout documents are offered to new plans; the implement gate requires them only once a plan records them, so earlier plans keep passing.
+1. **Orient.** The Harness gathers context, including the in-repository specs it finds (`intentSources`): `spec/`, ADR and RFC paths, BMAD-style PRDs, epics and stories, Kiro specs, and OpenSpec changes. A spec binds a plan only once the plan records it.
 2. **Lock intent.** The Engineer writes a plan: goal, scope, acceptance criteria, and which checks prove each criterion. The Harness locks it and records a hash of each spec it depends on.
 3. **Gate.** The Harness grants the implement gate. Issue work on the default branch of your main checkout is refused; `ae worktree --slug <name>` opens an isolated worktree.
 4. **Work.** The Engineer edits within the plan's scope and runs focused tests as it goes.
@@ -120,14 +130,14 @@ sequenceDiagram
   E-->>You: What changed, evidence, review, learning
 ```
 
-The Stop hook holds the session open until completion is proven on Claude Code and Codex; on Cursor it is advisory, and the terminal host has no hooks. See [Hosts](hosts.md).
+The Stop hook holds the session open until completion is proven on Claude Code and Codex; on Cursor it is advisory, and the terminal host has no hooks. See [Supported Hosts](hosts.md).
 
 Four principles shape this loop:
 
 - **Host-first.** The Engineer works in your editor or terminal agent, with your model. AE adds no model loop of its own on this path.
 - **Kernel-always.** Orient, plan lock, gate and verify run in the Harness on every Deliver task, even when no specialist is loaded.
 - **Agent-optional.** A specialist is consulted only when the task needs that judgment.
-- **Benchmark-test-only.** AE also has an optional unattended agent loop (`ae agent`). It exists for measured evaluations, not for normal delivery.
+- **Benchmark-test-only.** Unattended model loops belong to measured evaluations, not to normal delivery. The `ae` CLI does not ship one.
 
 ### Runtime postures
 
@@ -157,7 +167,7 @@ reviews:
 
 Each acceptance criterion maps to the checks that prove it. A plan with no accepted named check stays an unlocked draft. Under `content-v1`, editing a locked spec invalidates the gate and the proof until someone explicitly accepts the new text. If shipped behavior contradicts a spec, update the spec in the same change rather than silently rewriting it from the code.
 
-The full plan, review and evidence contract is in [Plans, gates and proof](reference/plans-and-proof.md).
+See [Plans & Gates](reference/plans-and-proof.md) for the full plan and review rules.
 
 ### Named checks
 
@@ -169,7 +179,7 @@ You do not write check files by hand. The Engineer reads your project's test set
 
 Before any project-defined command runs, a person approves the project's policy and checks with `ae trust approve`. Approval is stored per person and per machine, and it is bound to the exact bytes of the policy files. If someone changes a check command, approval is withdrawn until it is reviewed again. Installing AE, passing a health check, or cloning a team's configuration never grants trust.
 
-Project configuration is private by default, under `~/.ae/projects/<repo-id>/authority/`, so nothing new appears in your repository. `ae init-repo --shared` writes it to `.ae-project/` instead, for a team to review and commit. See [Project setup and trust](reference/project-setup.md).
+Project configuration is private by default, under `~/.ae/projects/<repo-id>/authority/`, so nothing new appears in your repository. `ae init-repo --shared` writes it to `.ae-project/` instead, for a team to review and commit. See [Project Setup & Trust](reference/project-setup.md).
 
 ### Enforcement modes
 
@@ -205,7 +215,7 @@ When a task needs something the catalog lacks, the Engineer does one bounded ref
 
 </details>
 
-An internal `decision-agent`, running in the host on a small model where the host allows, judges exact actions and readiness. It cannot grant trust or user authority, and neither a model verdict nor a recurrence count can authorize a merge. After internal review, repair and passing verification, `ae review tour` gives the person a source-linked tour of the change for final review. See [Adaptive capability lifecycle](reference/capability-lifecycle.md).
+An internal `decision-agent`, running in the host on a small model where the host allows, judges exact actions and readiness. Its receipt covers only the action it judged. It cannot grant trust or user authority, and it cannot authorize a merge. See [Adaptive capability lifecycle](reference/capability-lifecycle.md).
 
 A capability moves through five states: candidate, experimental, active, deprecated and retired. Promotion to active needs a trigger eval (it activates when it should, and not when it should not), an outcome eval (using it produces better results), and recorded promotion evidence. Retirement leaves a tombstone, so a later task can see the overlap with whatever replaced it, and upgrades remove retired files.
 
@@ -237,134 +247,109 @@ flowchart LR
   learnings -->|"reviewed corpus change"| behavior["Behavior<br/>skill, agent or instruction"]
 ```
 
-1. **Episodes.** After `ae verify` passes, the Engineer records what the task taught as a private solution episode in `~/.ae/projects/<repo-id>/docs/solutions/`. An episode can cite the one failing line of check output that showed the lesson (`evidence_quote`, a single line of up to 600 bytes). Harness never stores or shows that line: it keeps only a fingerprint, the SHA-256 of the line after normalisation (a leading byte-order mark and terminal escape sequences removed, Unicode NFC applied, both ends trimmed), plus its length. The line is accepted only on stdin, never in argv: pipe it to `--evidence-quote -` from a command that never names it (for example `sed -n '<N>p' <check-log>`), run in the host shell rather than through `ae bash`, `ae exec` or the TUI `!`, or put it in a learning decision piped to `--learning-decision -`; Harness refuses an evidence line from a decision file. `/consolidate` sees the fingerprint prefix and length, and confirms the evidence by re-running the check and matching its output with `ae compound --match-evidence <prefix> --evidence-bytes <bytes> --check-output <file>`. `ae remember` records something a person teaches directly. Episodes never leave your machine on their own.
-2. **Learnings.** `/consolidate` clusters episodes into learnings, stored in a local Git repository at `~/.ae/knowledge/<repo-id>/`, outside your working tree. Only `ae` commands write that store: `ae consolidate --apply` and `ae remember` add learnings, and `ae learning` changes their status. `ae orient` injects the best-matching learnings into the next task's context.
+1. **Episodes.** After `ae verify` passes, the Engineer records what the task taught as a private episode in `~/.ae/projects/<repo-id>/docs/solutions/`. An episode can cite the one failing line of check output that showed the lesson. The Harness accepts that line only on stdin and stores its SHA-256 fingerprint and length, never the text. Episodes never leave your machine on their own.
+2. **Learnings.** `/consolidate` clusters episodes into learnings, stored in a local Git repository at `~/.ae/knowledge/<repo-id>/`, outside your working tree. Only `ae` commands write that store: `ae consolidate --apply` adds what consolidation found, `ae remember` records something you teach directly, and `ae learning` changes a learning's status. `ae orient` injects the best-matching learnings into the next task's context.
 3. **Behavior.** A pattern that should change how every task runs becomes a skill, agent or instruction, through a reviewed change to the corpus.
+
+A person can confirm, dispute, retire or promote a learning with `ae learning`. The governance ledger records each decision and reapplies it when learnings are rebuilt. Insights from unverified investigation (`ae compound --insight`) stay separate and are never promoted automatically.
 
 ### Feedback on recall and review
 
-AE records which learnings each context pack delivered for a plan. When the work finishes, the learning decision can say whether each one `helped`, was `irrelevant` or was `wrong`, and whether each review finding was `fixed` or `dismissed`. Harness checks every ID against what the plan actually saw and writes the verdicts to an immutable record in `~/.ae/projects/<repo-id>/feedback/`, so verdicts from every worktree reach consolidation. Each disposition carries Harness's own observation of whether the latest review still reports the finding, and the record cites the decision agent's latest readiness receipt for the plan, so outcomes can later measure how well that agent judged readiness.
+AE records which learnings each context pack delivered for a plan. When the work finishes, the learning decision can mark each one `helped`, `irrelevant` or `wrong`, and each review finding `fixed` or `dismissed`. The Harness checks every ID against what the plan actually saw, then writes an immutable record under `~/.ae/projects/<repo-id>/feedback/` that all worktrees share.
 
-That citation comes from a per-plan readiness index that decision compaction keeps in the decision archive. When an index write is refused or the index can't be read, the receipt still archives and the plan is noted, and `ae resources decision` with `operation: "status"` reports a `readiness-index` warning. The warning says which plans' indexes may name an older receipt than the newest one archived. It can also count plans that may be stale but are no longer tracked one by one, along with how far reconciliation has got. Feedback records for a noted plan cite its newest archived receipt; for a plan that is only counted, not yet reconciled, the citation may name an older receipt until the warning clears. Status is read-only: it only reports the warning. Retrying noted index writes and reconciling untracked plans from the request archive, at most one bounded slice every 30 seconds, happen only on decision `prepare` and `record`. Guarded tool calls never do either. The warning clears once every noted plan's index holds its newest receipt and a full sweep finishes with no unreadable record and no refused write.
+`ae knowledge feedback <off|suggest|on>` controls who reads those records:
 
-The index is derived from the request archive, so AE rebuilds it rather than keeping a bad copy. The exception is an index written by a newer AE version: it is kept and never rebuilt over, its plan stays noted, and citations use the noted receipt. An index file that reads but holds no valid index, such as an empty or truncated file left by a crash, is replaced with the receipt at hand, and its plan is counted until a fresh sweep has checked it against every record. The same goes for a request record that the index or a note names: if it reads but proves nothing, because it is empty, truncated or fails its hash, the index is rebuilt from the receipt at hand and the sweep names the record. A read that fails, such as `EMFILE`, `EIO` or `EACCES`, keeps the file and is retried later.
+| Setting | Effect |
+| --- | --- |
+| `off` (default) | Records verdicts and changes nothing else |
+| `suggest` | Shows verdicts to `/consolidate`, adds exposure and verdict counts to `ae learnings` and `ae knowledge status`, and has `ae doctor` point out learnings delivered five or more times without helping |
+| `on` | Also makes consolidation due when a learning was judged `wrong`, and puts disputed learnings first |
 
-**Durability.** A problem with an archive file never makes compaction fail a decision operation. Request records, task budget records and index files are flushed to disk before they are published where the filesystem allows it. A request or task budget record whose flush fails for any reason is published unflushed. An index file is published unflushed on a filesystem that cannot flush; any other flush failure, such as `EIO`, refuses that index write, which is noted and retried like any other. The directory is not flushed after a record is linked or renamed into place, so a crash soon after a pass can still lose a just-published record. That is a known residual.
-
-**Crash-left records.** If a crash leaves the name of a request that is still live holding an empty or partial file, the next archive of that request replaces it with the verified record, and the plan is counted until a fresh sweep has checked it. A record left that way for a request that is no longer live is never replaced, because nothing live can rebuild it. A lookup of that request by `status`, `record` or a repeated `prepare` names the file: `status` reports it in an `archive` warning and shows the request as missing, and `record` and `prepare` refuse. The same applies to a symlink or other non-regular entry at its name. Restore the record from a backup, or move it out of the archive. The request then reads as unknown: `status` reports it missing, `record` refuses it, and preparing the same input again starts it fresh under its task's remaining budget. A task budget record left empty or partial yields to the live copy of the task, if there is one, and is then replaced. Without a live copy the budget can't be verified, so it fails closed: `prepare` and `record` refuse with an error that names the `tasks/` file, and `status` reports it. Restore the file from a backup, or delete it, which resets that task's budget.
-
-**Archived requests are read-only.** A retained request record is never overwritten. If it differs from the live copy only in when the receipt was consumed, and it already records a consumption, it stands and the live copy retires. A request looked up from the archive, for example by `status`, `record` or a repeated `prepare`, is read-only evidence. `record` replays its receipt if it has one and refuses if it has none; prepare a new request instead. The next compaction drops it, and the task budget the lookup brought in, from the live state without writing either back. It refreshes the plan's readiness index only from the archived record's own receipt. A decision-agent observation or child spawn for a request that is already archived, or whose task time budget has expired, is refused.
-
-**Records that can't be archived.** When a request or task budget is due to retire but its record can't be archived, it stays in the live decision state. Causes include:
-
-- a read that fails now;
-- a record over 2 MiB, which is never read or replaced;
-- a regular file where a directory on its path belongs;
-- a refused write, or a directory that can't be created;
-- a symlinked directory on its path;
-- a symlink or other non-regular entry at its name;
-- a record written by a newer AE version;
-- a valid retained record that disagrees with the live copy.
-
-Each of these leaves an `archive` warning in `status`, with the number of records held live and up to eight files, each with its reason and remedy. An entry at the name of a request that is not yet due to retire isn't looked at, so it is reported only once the request is due. While the warning stands, decision `prepare` and `record` retry those records at most once every 5 seconds. Any pass, guarded tool calls included, retries them while the live decision state is over 512 KB, because such a state compacts on every pass. Otherwise guarded tool calls don't retry them. A record archives on the first such retry after you fix the cause. Until then the live state keeps growing. If it fills, decision operations fail with an error that names these records, instead of telling you to wait for budgets to expire. `status`, `prepare` and `record` report a task budget record that can't be used the same way, and `prepare` and `record` refuse until it is fixed, because the budget can't be verified. A lookup of an archived request whose record can't be used makes `prepare` and `record` refuse with the matching remedy, and `status` report it. For example, a regular file might stand where the `requests` directory belongs.
-
-**Sweep warnings.** Some states don't clear on their own. The `readiness-index` warning names the files involved, by archive-relative name under the archive path it prints, up to eight at a time, and says "(first N)" when it found more. Each file is listed with the reason it couldn't be used, and the remedy for that reason:
-
-- An index file that is a symlink or not a regular file is never followed or replaced. Remove it, and the next `prepare` or `record` rebuilds it.
-- An index file written by a newer AE version is kept and not used. Use that version, or remove the file, and the next `prepare` or `record` rebuilds it.
-- An index file that couldn't be read or written, for example because of its permissions or because the `readiness` directory is a symlink, is kept. Make the file and a real `readiness` directory readable and writable, or remove the file, and the next `prepare` or `record` rebuilds it.
-- If the archive's `requests` path is a regular file, a symlink or otherwise not a readable real directory, no sweep can list it. Make it a real, readable directory.
-- An archived request record written by a newer AE version, or larger than 2 MiB, is kept and not used, and stops every sweep from finishing clean. Use that newer version, or move the record out of the archive; it can then no longer be looked up by ID.
-- An archived request record that can't be read or proves nothing, including one that is a symlink or not a regular file, stops every sweep from finishing clean. An entry at the name of a request that is still live is skipped here; the `archive` warning reports it. This includes a record whose failed read stops an index write. Make it readable, restore it from a backup, or move it out of the archive if it can't be restored; that request can then no longer be looked up by ID.
-- An archive with more than 65,536 request records is more than one sweep can list, so no sweep can complete. Move request records you no longer need to look up by ID out of the archive's `requests` directory.
-
-`ae knowledge feedback <off|suggest|on>` controls who reads those records. `off`, the default, only records them. `suggest` shows them to `/consolidate` as evidence, including learnings judged wrong in their current form and each reviewer's fixed and dismissed counts. `suggest` also adds `exposed`, `helped`, `wrong` and `last_exposed` columns to `ae knowledge status`, `ae knowledge --status` and `ae learnings`, and `ae doctor` reports learnings exposed five or more times without a single `helped` verdict as an advisory pruning hint (K8). An exposure is one context pack that delivered the learning, so the count is of `ae orient` runs, not distinct plans. Exposure counts are summed over the plans in the current worktree, because exposure records live there; exposures recorded in other worktrees, or under a domain parent's record root, are not counted. Counts are lower bounds: each plan's record keeps its 64 most recent (learning, layer) entries, and an entry evicted and delivered again starts counting from one. Each entry counts one learning in one layer, credited to the layer whose line the pack rendered, so a branch twin's exposures don't count for the golden learning; when a pack renders both the golden line and its twin's line, only the golden is credited. Branch-layer counts are not tied to a branch bucket: after switching branches, a branch learning with the same ID inherits the earlier branch's count. Verdicts come from the project store, cover every worktree and are tallied over the full history. Status rows list learnings with any exposure or a `helped` or `wrong` verdict; `irrelevant` verdicts appear only in the `/consolidate` packet. `on` also lets an unresolved `wrong` verdict make consolidation due, and orders the `/consolidate` packet's learnings with `review_required` first, then learnings with any `wrong` verdict, then the most exposed. Under `off` every one of these outputs is byte-identical to a release without feedback. No state grants authority: feedback never retires, disputes, confirms or promotes a learning. Knowledge modes `off`, `freeze` and `capture-only` read feedback as `off`.
+Exposure counts cover the current worktree and are lower bounds. Feedback never retires, disputes, confirms or promotes a learning by itself.
 
 ### Re-checking learnings
 
-`ae consolidate --candidates --recheck` asks `/consolidate` to re-check active learnings against later evidence. It reads only Harness records: exposure records, verification evidence, the run journal, review observations, feedback records and the learning store. It never reads host transcripts, because they are not authenticated. The `recheck` section lists exposed learnings whose source bindings changed, learnings judged wrong in their current form, named checks (from `checks.yaml`, not Harness's own gate rows) or commands that failed in at least two plans, review findings that recur by perspective and file across at least two plans, and learning bodies that cite a learning or path that no longer exists. Each list is capped at 10 entries with omission counts. No raw check output or finding title text is shown: a failure cluster lists each failing record's sanitized check name, status, exit code, signal, timestamp, stdout and stderr line counts and a short output hash, with a hint to re-run the check to see its output, and a finding cluster shows only title hashes, severities and lines. Identity fields are shown only when an allowlist vouches for them: a check name only when the workspace's checks configuration declares it, a run-journal command only when it is a command the `ae` command registry defines, a finding category only when it is a review perspective Harness defines, and a finding file or plan only when it is an existing file in the checkout or the project's plan store. Anything else shows as a short digest, however safe it looks. Evidence record paths are not listed, because the records hold retained output. A plan in the project's external plan store is shown by its file name, which `ae verify --plan <name>` accepts, so the home directory never appears. Timeouts count as failures. A check killed by a signal is recorded `unavailable` and never clusters. Finding clusters are informational: they never make consolidation due, no answer clears them, and their `finding-cluster:<id>` IDs are refused by `--derived-from`. Past 4,096 entries in a record directory the scan is a sample, reported in `omitted.directories`.
+`ae consolidate --candidates --recheck` compares active learnings with later evidence. It uses only Harness records, never host transcripts, and lists:
 
-A cluster is evidence, not an episode. To turn one into a learning, the agent captures an insight with `ae compound --insight --derived-from failure-cluster:<id>` and cites it in an ordinary ADD or STRENGTHEN, so `ae consolidate --apply` stays the sole writer and the learning names the cluster it answers. The cluster ID names the failing check, not specific records: when an ADD, STRENGTHEN, SUPERSEDE or MERGE consumes the insight episode, apply records the answer and its time on the knowledge ledger, whatever the `knowledge.recheck` setting. The cluster then clears in every branch, whatever branch recorded the answer, and stays cleared if the episode file is later edited or deleted. `ae knowledge purge` of that episode removes its ledger entry too, so the cluster reopens. A failure timestamped after the answer, the same day included, also reopens it. A NOOP does not answer a cluster. To see a failure, the agent re-runs the check as the cluster's hint says; it does not read evidence records or run output.
+- learnings that were delivered and whose source files have since changed, or that were judged wrong;
+- named checks or commands that failed in two or more plans;
+- review findings that recur across two or more plans, for information only;
+- learnings that cite a learning or path that no longer exists.
 
-`ae knowledge recheck <off|suggest|on>` controls who reads re-check signals. `off`, the default, leaves packets and status byte-identical. `suggest` lets `--recheck` add the section; status names the state, and due is unchanged. `on` also scans on each status, computing only what decides due (stale exposed learnings and named-check evidence clusters among the newest 128 evidence records by modification time; the packet reads more as context, but only that window decides due, so status and the packet agree), and makes consolidation due when three exposed learnings have stale bindings or one named-check failure cluster spans three plans. Run-journal clusters are context only, because a failed run cannot tell a gate refusal from a broken check. No state grants authority, and knowledge modes `off`, `freeze` and `capture-only` read re-check as `off`.
+The list never shows raw check output or finding titles. To see a failure, the agent re-runs the check.
 
-A person can confirm, dispute, retire or promote a learning with `ae learning`. The governance ledger records each decision and reapplies it when learnings are rebuilt. Episodes from unverified investigation (`ae compound --insight`) stay separate and are never promoted automatically.
+A recurring failure is evidence, not a lesson. To act on one, the agent captures an insight with `ae compound --insight --derived-from failure-cluster:<id>` and cites it during consolidation. Applying that consolidation clears the failure from the list; a later failure of the same check brings it back.
+
+`ae knowledge recheck <off|suggest|on>` controls who reads these signals. `off` is the default. `suggest` lets `--recheck` report them. `on` also makes consolidation due when three delivered learnings have stale sources, or when one named check has failed across three plans.
+
+### Decision records
+
+Decision-agent receipts are archived as read-only evidence, and feedback records cite the latest readiness receipt for a plan. AE never overwrites an archived request or guesses at a damaged one. If a crash or filesystem fault leaves a record unusable, any decision that depends on it is refused until the record is fixed. `ae resources decision` with `operation: "status"` names the affected files, the reason and the remedy for each.
+
+Derived indexes rebuild on the next decision `prepare` or `record`. While a fault stands, the affected records stay in the live decision state, which can eventually fill and block new decisions, so fix a reported file promptly. A crash immediately after a write can still lose the record that was just published.
 
 ## Where state lives
 
 | What | Where |
 | --- | --- |
 | Host integration (skills, agents, hooks) | The host's configuration directory, for example `~/.claude`, `~/.codex` or `~/.cursor` |
-| Plans, private configuration, solution episodes | `~/.ae/projects/<repo-id>/` |
+| Plans, private configuration, episodes, feedback records | `~/.ae/projects/<repo-id>/` |
 | Learnings | `~/.ae/knowledge/<repo-id>/` |
 | Knowledge search index | `~/.ae/index/<repo-id>/knowledge/` |
 | Trust approvals | `~/.ae/trust-index/<project-id>.yaml` |
-| Recall and review feedback records | `~/.ae/projects/<repo-id>/feedback/` |
-| Runtime evidence for one checkout | `~/.ae/checkouts/<checkout-id>/` (externalized; zero `.harness/` clutter; legacy `.harness/` stays readable) |
-| Repo KB and optional Blink workspace | `~/.ae/projects/<repo-id>/` or configured `blink.home` (`ae config set blink.home <path>`) |
+| Runtime evidence for one checkout | `~/.ae/checkouts/<checkout-id>/` (a legacy `.harness/` directory stays readable) |
+| Repository Knowledge Base | `~/.ae/projects/<repo-id>/`, or your [Blink workspace](reference/project-setup.md#blink-storage) if you configure one |
 | Shared team configuration (optional) | `.ae-project/` in the repository |
 
 The `--ae-home <path>` option selects a different root for one command; `AE_HOME` sets it for every command. The state home must be outside the product checkout. Every checkout maps to one repository ID: the normalized `origin` remote, or the path of the main worktree when there is no remote. Linked worktrees share it.
 
 ## Formal and deterministic verification and validation
 
-AE treats **Verification** (*did we build it right?*) and **Validation** (*did we build the right thing?*) as complementary, deterministic disciplines. Both bind evidence to the exact SHA-256 bytes of specs, source files and test artifacts so later edits automatically invalidate stale proof.
+**Verification** asks whether we built it right. **Validation** asks whether we built the right thing. AE does both with deterministic code where it can, and binds the evidence to the SHA-256 of the specs, sources and artifacts involved, so a later edit makes stale proof visible.
 
 ### The Verification Ladder
 
-The best coding-agent factories are built with deterministic code, reserving model judgment for what code cannot verify. AE organizes quality checks around seven layers ([verification-ladder.md](../packages/ae/corpus/skills/references/verification-ladder.md)):
+Push each property down to the lowest layer that can decide it, and keep model judgment for what code cannot check. The full version is in [verification-ladder.md](../packages/ae/corpus/skills/references/verification-ladder.md).
 
-1. **Codebase shape** — Make illegal states unrepresentable with types and deep module boundaries, refactor repo-wide changes via AST codemods, and delete dead code and legacy APIs so agents never copy wrong patterns (`/architect`).
-2. **Static analysis** — Catch defects before anything runs via type checkers, linters, `ae graph audit` (checking `.ae-project/boundaries.yaml` import rules, Tarjan circular-dependency detection, and orphan modules/exports), and `resources validate`.
-3. **Testing** — Prefer integration, end-to-end, golden/snapshot, property-based/fuzz, differential, contract, and mutation tests over isolated mock-heavy unit tests (`ae verify`).
-4. **Formal methods** — Prove critical invariants across all inputs with TLA+/Quint, Z3/SMT, Kani/CBMC, Lean/Coq, or design by contract when state-space complexity justifies it ([formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/formal-verification.md)), enforced via `proof: formal` checks (`ae formal detect`, `status`, `audit`, `statechart`) and continuous drift maintenance ([maintain-formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/maintain-formal-verification.md)).
-5. **Runtime** — Enforce assertions and invariants in execution, deterministic simulation testing (DST), record-and-replay, observability tracing, and feature flags/canaries.
-6. **The feedback loop** — Keep CI gates, hermetic builds, sandboxes, fast test loops, delta-aware Repo KB (`ae kb` / `/onboard-repo` surfacing `repoDelta` in `ae orient`), and evals immediately runnable by the Engineer.
-7. **Agent judgment** — Apply rules, skills, and multi-persona review **only** for intent, trade-offs, and semantics that Layers 1–6 cannot decide.
+| Layer | What it does | In AE |
+| --- | --- | --- |
+| **1. Codebase shape** | Makes illegal states unrepresentable, keeps module boundaries narrow, removes dead code | `/architect` |
+| **2. Static analysis** | Catches defects before anything runs: types, lint, import rules, dependency cycles, orphan modules | `ae graph audit` |
+| **3. Testing** | Integration, end-to-end, golden, property, fuzz and contract tests, preferred over mock-heavy unit tests | `ae verify` |
+| **4. Formal methods** | Proves an invariant across interleavings or inputs that tests rarely reach | `ae formal`, `proof: formal` checks |
+| **5. Runtime** | Assertions, deterministic simulation, record and replay, tracing, canaries | Your product's own tooling |
+| **6. Feedback loop** | Fast, hermetic checks and a current picture of the repository | `ae orient`, `ae kb` |
+| **7. Agent judgment** | Reviews intent and trade-offs that layers 1–6 cannot decide | The Engineer and its reviewers |
 
-### Formal verification (TLA+, SMT and proof tools)
+### Formal verification
 
-Critical properties whose failure is costly—such as lock expiry, retry interleavings, crash recovery or boolean RBAC policies—can bind repository-local `proof: formal` checks into `.ae-project/checks.yaml` and `ae verify`:
+When a failure would be costly and ordinary tests rarely reach it, such as a lock expiry, a retry interleaving or an access rule, a project can register a `proof: formal` check. The property picks the tool: TLA+/TLC or Quint for ordering, Z3 for policy and arithmetic, Kani or CBMC for Rust and C, Lean 4 or Coq for unbounded proofs.
 
-- **Let the property pick the verifier.** Use TLA+/TLC or Quint for event ordering, retries, locks and state machines; Z3/SMT or Design by Contract for policy, RBAC and arithmetic guards; Kani/CBMC for C/Rust memory and bounds checks; Lean 4/Coq for unbounded proofs; and Layer-3 property/fuzz tests plus Layer-5 deterministic simulation testing when no formal verifier applies.
-- **No fake proofs.** `ae formal audit` and `ae verify` fail closed on incomplete-proof escapes (`sorry`, `Admitted.`, `native_decide`, custom `axiom`, Z3 `unknown`, TLC `Rules not checked`, zero states or zero invariants), and every `proof: formal` check requires a mandatory negative control—a deliberate scratch fault proven to trigger failure—before handoff.
-- **Drift-tracked and readable without knowing TLA+.** Every `proof: formal` entry declares `formal.covered_files` and `formal.sync_commit` so `ae formal status` and `ae orient` (`repoDelta`) flag drift whenever guarded source files change. `ae formal statechart` turns real TLC counterexamples and `--view` domain labels into plain Mermaid (`chart.mmd`) highlighting broken rules and shortest failure paths.
-- **Honest scope.** `ae formal detect` probes locally installed tools without bundling or downloading binaries, and an abstract `proof: formal` pass complements rather than replaces required `proof: behavior` checks. See [Selected formal verification](reference/verification.md#selected-formal-verification) and [formal-verification.md](../packages/ae/corpus/skills/create-primitive/references/formal-verification.md).
+The Harness rejects unfinished proofs, flags a spec when the code it covers changes, and turns TLC counterexamples into Mermaid charts. A formal pass strengthens behavioral checks and never replaces them. See [Formal verification](reference/verification.md#formal-verification).
 
-### Deterministic validation
+### Validation
 
-A formally consistent model still fails if the shipped system diverges from human intent or breaks real user flows. AE enforces deterministic validation alongside verification:
+A consistent model can still describe the wrong product. AE ties validation to four rules:
 
-- **Locked `content-v1` specs.** Specs selected in `intent_sources` are hashed when the plan locks. Contradicting a locked spec requires an explicit plan amendment rather than silently rewriting the spec from the code.
-- **Criteria-to-check mapping.** Every acceptance criterion maps to trusted, argv-only named checks in `.ae-project/checks.yaml`, run by the Harness without a shell.
-- **Flow-traced negative testing.** Every code review packet reserves a seat for `spec-flow-analyzer` to trace one positive flow and all negative flow classes (malformed input, boundary, dependency failure, concurrency, old state, abuse, cross-boundary) anchored to real files and line numbers.
-- **Real-path drives and review tours.** Product verification recipes drive real user paths with cleanup and preserved evidence ([Product verification](reference/verification.md)), and `ae review tour` generates a source-linked walkthrough of before/after behavior for human review.
+- **Specs are locked.** Specs a plan selects are hashed when it locks. Changing one takes an explicit amendment.
+- **Every criterion has a check.** Each acceptance criterion maps to a trusted named check.
+- **Negative flows are traced.** Every code review reserves a seat for `spec-flow-analyzer`, which traces a positive flow and the ways it can fail through real files and lines.
+- **Real paths are driven.** [Product verification drives](reference/verification.md#product-verification-drives) exercise the paths a person uses, and `ae review tour` gives the reviewer a source-linked walkthrough of the change.
 
 ## What AE does not claim
 
 - **Native host behavior is not proven by setup.** `ae host setup` reports `nativeQualification: unverified`. Configured hooks and passing fixtures do not prove that a particular host version loaded them or blocked a real edit. Qualify the host, version and OS you rely on.
-- **Hosts differ.** Claude Code and Codex can block completion from a Stop hook; Cursor's stop follow-up is advisory. The terminal host has no hooks. See [Hosts](hosts.md).
+- **Hosts differ.** Claude Code and Codex can block completion from a Stop hook; Cursor's stop follow-up is advisory. The terminal host has no hooks. See [Supported Hosts](hosts.md).
 - **Checks prove what they test.** A passing verify means the named checks passed on these bytes. It does not judge whether the checks are adequate; that judgment belongs to the Engineer and its reviewers.
 - **No model-quality numbers here.** Mechanical tests cover the Harness. Comparative model outcomes need their own evaluation and are not claimed in these docs.
 
 ## Reference
 
-Detailed contracts for each part of the system:
-
 | Page | Covers |
 | --- | --- |
-| [Project setup and trust](reference/project-setup.md) | `init-repo`, private and shared configuration, trust, named-check recovery, repository IDs |
-| [Plans, gates and proof](reference/plans-and-proof.md) | Plan schemas, structured workflow, reviews, evidence, terminal hooks, worktrees, playbooks |
-| [Product verification](reference/verification.md) | Verification recipes, formal checks, workflow invariants |
-| [Context and recovery](reference/context.md) | Context packs, expandable context, post-merge recovery, recovery ownership |
-| [Structural knowledge](reference/structural-knowledge.md) | `ae graph`, impact analysis, structural indexes |
-| [Workspace binding](reference/workspace-layout-detection.md) | Monorepos, multi-repository tasks |
-| [Domains](reference/domains.md) | Delivery across several repositories |
-| [Flow models and diagrams](reference/flows.md) | Descriptive application maps, local diagram rendering |
-| [Performance analysis](reference/performance.md) | Journey-based performance reports |
-| [Bounded experiments](reference/experiments.md) | Measured, budgeted optimization attempts |
-| [Adaptive capability lifecycle](reference/capability-lifecycle.md) | Discovery consent, acquisition, the decision-agent, approval tiers, review tours |
-| [Model preferences](reference/model-preferences.md) | Choosing a model per role |
-| [VS Code delivery qualification](reference/vscode-delivery-qualification.md) | Qualifying live VS Code Copilot hooks, MCP tools and session targets |
-| [CLI reference](../packages/ae/README.md) | Commands, exit codes, packaging |
-| [Harness tool contract](../packages/ae/corpus/skills/references/harness-tool-contract.md) | The exact CLI contract the Engineer follows |
+| [CLI Reference](../packages/ae/README.md) | Every `ae` command, output formats and exit codes |
+| [Project Setup & Trust](reference/project-setup.md) | `ae init-repo`, policy and checks, trust, configuration, Blink, APIs and boundary rules |
+| [Plans & Gates](reference/plans-and-proof.md) | Plan format, spec locking, the implement gate, review and completion |
+| [Verification & Formal V&V](reference/verification.md) | `ae verify`, `ae graph audit`, `ae formal` and product drives |
+
+Internal engineering contracts live under `docs/reference/` in the repository.

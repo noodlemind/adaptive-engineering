@@ -1,4 +1,4 @@
-# Using AE
+# Daily Workflow
 
 You work with AE by talking to the Engineer in your host. The `ae` command is mostly for the Engineer; you use it to set things up, approve checks and look at what was recorded.
 
@@ -43,19 +43,18 @@ If verification fails, the task is not done. The Engineer goes back to work or t
 | `ae begin`, `ae review`, `ae finish` | [Deliver a scoped change](reference/plans-and-proof.md#deliver-a-scoped-change) with the CLI |
 | `ae checks list` | See the named checks and where they are configured |
 | `ae trust status` / `ae trust approve` | Review and approve the project's checks and policy |
-| `ae graph audit` | Audit import boundaries, dependency cycles and orphan modules |
-| `ae formal status` | Check Layer-4 formal specs for drift against covered files |
-| `ae kb status` | Check Repository Knowledge Base freshness and sync drift |
-| `ae api list` | Inspect registered zero-secret API connections |
+| `ae graph audit` | [Audit](reference/verification.md#architectural-audits) import boundaries, dependency cycles and orphan modules |
+| `ae formal status` | Check whether [formal specs](reference/verification.md#formal-verification) still match the code they cover |
+| `ae kb status` | Check whether the Repository Knowledge Base is current |
+| `ae api list` | See the API connections the Engineer can use |
 | `ae config show` | Show effective user and project configuration |
 | `ae worktree --slug <name>` | Open an isolated worktree for a task |
 | `ae learnings` | Browse what AE has learned here |
 | `ae remember` | Teach a durable fact |
 | `ae report --growth` | See how knowledge has grown, from the local event log |
-| `ae tui` | Open the session ledger, a terminal view of the same commands |
 | `ae help <command>` | Usage and options for any command |
 
-Most commands accept `--json` for scripts and `--dry-run` to show what it would change; `ae help <command>` lists the options each one supports. The full list is in the [CLI reference](../packages/ae/README.md).
+Most commands accept `--json` for scripts and `--dry-run` to show what it would change; `ae help <command>` lists the options each one supports. The full list is in the [CLI Reference](../packages/ae/README.md).
 
 ## Working with a team
 
@@ -67,16 +66,16 @@ By default each person's AE configuration is private. To share it:
 
 Learnings stay on each machine unless the team deliberately opts in with `ae knowledge commit repo`.
 
-## Onboarding, Repo KB, Blink and APIs
+## Optional extras
 
-- **Repository onboarding (`/onboard-repo` and `ae kb`).** Run `/onboard-repo` in your host to initialize the repo, build structural and knowledge indexes, audit boundaries (`ae graph audit`), probe local formal verifiers (`ae formal detect`), prepare named checks for a single `ae trust approve`, and populate a delta-aware Repository Knowledge Base (`ae kb status`, `ae kb delta`, `ae kb show`, `ae kb sync`). `ae orient` surfaces `repoDelta` when commits or merges touch tracked sections or formal specs.
-- **Persistent global AE home (`ae.home`).** Run `ae config set ae.home '<path>'` once to set your default AE state directory globally across CLI commands, hooks, and installed hosts (and refresh existing host bindings automatically); run `ae config unset ae.home` to return to the default `~/.ae`. Explicit `--ae-home` and `AE_HOME` still override it per command or shell.
-- **Optional centralized Blink storage.** Set `ae config set blink.home <path>` (with `blink.mode` `fs`, `dual`, or `blink` and optional `blink.notebook`) to keep clean Markdown plans, sealed plan trails, learnings, Repo KB notes, and API notes in isolated `project/<repo-id>` and `ae/integrations` Blink notebooks outside product repositories.
-- **Zero-secret API integration (`ae api`).** Register API connections with `ae api register` and store tokens over stdin via `ae api secret set <name>` so secrets never enter `argv` or shell history. The read-only `api-integrator` role and `ae api call` enforce host/method allowlists and explicit `--allow-mutate` boundaries.
+- **Repository Knowledge Base.** `/onboard-repo` records the architecture, main flows and state machines. `ae kb status` shows what is out of date, and `ae orient` tells the Engineer when commits touch a recorded section.
+- **A different state directory.** `ae config set ae.home '<path>'` moves the default away from `~/.ae` for the CLI, the hooks and installed hosts. `ae config unset ae.home` restores it.
+- **Blink storage.** Keep plans, learnings and notes as Markdown in a [Blink workspace](reference/project-setup.md#blink-storage).
+- **API connections.** Let the Engineer [call an API](reference/project-setup.md#api-connections) without seeing the credential.
 
 ## Troubleshooting
 
-**An edit is denied with `missing-implement-gate`.** The hook found no accepted plan and gate for this repository. In Deliver mode the Engineer handles this itself. If you see it in a repository where you did not mean to use AE, start the host with `HARNESS_ENFORCEMENT=observe`, or remove the integration. See [Hosts](hosts.md#hooks-apply-to-every-repository).
+**An edit is denied with `missing-implement-gate`.** The hook found no accepted plan and gate for this repository. In Deliver mode the Engineer handles this itself. If you see it in a repository where you did not mean to use AE, start the host with `HARNESS_ENFORCEMENT=observe`, or remove the integration. See [Supported Hosts](hosts.md#hooks-apply-to-every-repository).
 
 **Trust is `untrusted`.** No one has approved this project's checks on this machine, or the checks changed since approval. Run `ae trust status` to see the pinned files, review them, then run `ae trust approve`.
 
@@ -86,6 +85,6 @@ Learnings stay on each machine unless the team deliberately opts in with `ae kno
 
 **Codex does not run the hooks.** Codex asks you to review new hooks. Open `/hooks` in Codex and trust the AE hooks.
 
-**Hooks fail after you moved or deleted the clone.** The global `ae` command and the hooks point into your clone. Clone again, run `npm install -g ./packages/ae`, then `ae upgrade --host <id>`.
+**Hooks fail after you moved or deleted the clone.** If you installed from source, the global `ae` command and the hooks point into your clone. Clone again, run `npm install -g ./packages/ae`, then `ae upgrade --host <id>`.
 
-**The wrong repository ID.** After you add or rename a Git remote, the repository ID changes. `ae knowledge migrate-store --dry-run` shows what it would copy from the old ID; run it again without `--dry-run` to merge. See [Project setup and trust](reference/project-setup.md).
+**The wrong repository ID.** After you add or rename a Git remote, the repository ID changes. `ae knowledge migrate-store --dry-run` shows what it would copy from the old ID; run it again without `--dry-run` to merge. See [Repository identity](reference/project-setup.md#repository-identity).

@@ -15,18 +15,18 @@ Coding agents are fast, and they are confident whether or not they are right. Fo
 - **Lessons that evaporate.** What one session learned is gone in the next.
 - **Probabilistic checks on deterministic invariants.** Happy-path unit tests miss race conditions, policy edge cases and spec drift; chat-level reasoning cannot prove an invariant holds across reachable states.
 
-AE answers each one with a mechanism rather than a prompt. Host hooks deny product edits until a plan is locked. `ae verify` runs the project's own named checks and records the result against the exact bytes, while `ae formal` binds TLA+/TLC, SMT and other Layer-4 verifiers with anti-cheat audits and drift tracking. A Deliver task records a lesson only after its checks pass, or you can teach AE directly with `ae remember` so verified learnings return in the next task's context.
+AE answers each one with a mechanism rather than a prompt. Host hooks deny product edits until a plan is locked. `ae verify` runs your project's own checks and ties the result to the exact bytes. Lessons are recorded only after those checks pass, or when you teach one with `ae remember`. For the properties tests cannot settle, `ae formal` connects verifiers such as TLA+ and Z3 to the same evidence.
 
 ## Core pillars
 
-1. **Judgment separated from determinism.** The Engineer (your host model) decides intent, design and trade-offs; the Harness (`ae`, which never calls a model) owns orientation, plan locking, edit gates, check execution and completion records. Only Deliver mode can edit files.
-2. **Formal and deterministic verification and validation.** Verification (*did we build it right?*) pushes invariants down the 7-layer Verification Ladder—types, static boundary checks (`ae graph audit`), integration/property tests (`ae verify`), and Layer-4 formal methods (`ae formal` with TLA+/TLC, Quint, Z3, Kani/CBMC or Lean 4, enforcing anti-cheat audits, mandatory negative controls, `sync_commit` drift tracking and Mermaid statechart counterexamples). Validation (*did we build the right thing?*) binds locked `content-v1` specs, criterion-to-check mappings, `spec-flow-analyzer` positive and negative flow tracing, real-path verification drives and `ae review tour` to the exact shipped bytes. See [Formal and deterministic verification and validation](docs/adaptive-engineering.md#formal-and-deterministic-verification-and-validation) and [Selected formal verification](docs/reference/verification.md#selected-formal-verification).
-3. **Explicit human authority and fail-closed trust.** Named checks are argv arrays run without a shell and require per-person, per-machine `ae trust approve` pinned to exact file bytes. Scoped routine actions may use bounded native `decision-agent` receipts; humans keep final authority over trust, scope and merge. Missing checks or unobserved reviews fail closed.
-4. **Earned, adaptive capability.** Start standalone with one Engineer and the Harness. Skills, specialist reviewers and scoped instructions are acquired only when real work exposes a gap, under explicit consent, and promoted to `active` only with evaluation evidence.
-5. **Verified, governed compounding memory.** Lessons flow through three single-writer tiers—private verified episodes (or explicit `ae remember` teachings), a Git-backed learning store injected by `ae orient`, and reviewed corpus behavior—kept accurate by recall feedback, stale-binding re-checks and human governance (`ae learning`).
-6. **Host-first portability and epistemic honesty.** One Engineer contract projects natively into Claude Code, Codex, Cursor, Terminal or GitHub Copilot with zero `.harness/` clutter committed to your repository. AE explicitly names what it does not prove, including `nativeQualification: unverified` until qualified on your host and OS.
+1. **Judgment is separate from determinism.** Your model decides intent, design and trade-offs. The `ae` CLI, which never calls a model, locks plans, gates edits, runs checks and keeps the record.
+2. **Correctness is checked, not claimed.** Each property goes to the cheapest deterministic check that can decide it, from types and tests to [formal methods](docs/reference/verification.md#formal-verification).
+3. **People hold authority.** Project commands run only after you approve them on your machine. A missing check or review fails closed.
+4. **Capability is earned.** Skills and specialist reviewers are added when real work exposes a gap, with your consent.
+5. **Knowledge compounds under governance.** Lessons from verified work return in the next task, and you can confirm, dispute or retire them.
+6. **Your host stays yours.** One contract runs in each supported host, with no `.harness/` directory in your repository.
 
-Read [How Adaptive Engineering works](docs/adaptive-engineering.md#core-pillars) for the full architecture behind these pillars.
+[How AE Works](docs/adaptive-engineering.md) explains the architecture behind them.
 
 ## How it works
 
@@ -60,8 +60,6 @@ flowchart TD
 
 </details>
 
-Read [How Adaptive Engineering works](docs/adaptive-engineering.md) for the full model.
-
 ## Quick start
 
 Requires Node.js 20+, Git and a supported host.
@@ -73,7 +71,7 @@ ae host setup --host claude-code     # or codex, cursor, terminal
 cd ~/code/your-project && ae init-repo
 ```
 
-Or install from a local source checkout instead:
+Or install from a source checkout:
 
 ```bash
 git clone https://github.com/noodlemind/adaptive-engineering.git
@@ -82,22 +80,23 @@ npm ci --prefix packages/ae
 npm install -g ./packages/ae
 ```
 
-Then open your project in the host and either run `/onboard-repo` (to index the repo, trace architecture/flows/state machines into the delta-aware `ae kb` Repo KB, prepare checks for a single `ae trust approve`, and set up optional Layer-4 `ae formal` checks) or start `/engineer` directly (`/engineer` in Claude Code and Cursor, `$engineer` in Codex). [Hosts](docs/hosts.md#set-up-a-host) covers the others.
+Then open your project in the host and run `/onboard-repo` to index the repository and prepare its checks, or go straight to `/engineer <what you want>`. In Codex, mention `$engineer`; [Supported Hosts](docs/hosts.md#set-up-a-host) covers the others.
 
-Host setup installs hooks that apply to every repository you open with that host. Read [Getting started](docs/getting-started.md) before you install, including how to try AE in advisory mode.
+Host setup installs hooks that apply to every repository you open with that host. Read the [Quickstart](docs/getting-started.md) before you install, including how to try AE in advisory mode.
 
 ## Documentation
 
 | Read | To |
 | --- | --- |
-| [Getting started](docs/getting-started.md) | Install, connect a host and run a first task |
-| [Using AE](docs/using-ae.md) | Ask well, read results, work with a team, troubleshoot |
-| [Hosts](docs/hosts.md) | Per-host setup, capabilities and limits |
-| [How Adaptive Engineering works](docs/adaptive-engineering.md) | Understand the Engineer, the Harness and how capability grows |
-| [Write-ups](docs/write-ups/index.md) | Engineering deep-dives on the deterministic harness, SDLC architecture and formal V&V |
-| [Reference](docs/adaptive-engineering.md#reference) | Detailed contracts for plans, verification, domains and more |
-| [CLI reference](packages/ae/README.md) | Every `ae` command |
-| [Migration guide](docs/migration/ae.md) | Move from the older `harness` command and `~/.harness` state |
+| [Quickstart](docs/getting-started.md) | Install, connect a host and run a first task |
+| [How AE Works](docs/adaptive-engineering.md) | Understand the Engineer, the Harness and how capability grows |
+| [Daily Workflow](docs/using-ae.md) | Ask well, read results, work with a team, troubleshoot |
+| [Supported Hosts](docs/hosts.md) | Set up each host and know its limits |
+| [Migrating to ae](docs/migration/ae.md) | Move from the older `harness` command and `~/.harness` state |
+| [CLI Reference](packages/ae/README.md) | Look up a command or an exit code |
+| [Project Setup & Trust](docs/reference/project-setup.md) | Configure checks, trust, storage and API connections |
+| [Plans & Gates](docs/reference/plans-and-proof.md) | See what a plan records and what blocks an edit |
+| [Verification & Formal V&V](docs/reference/verification.md) | Choose and run checks, audits and formal verification |
 
 ## Supported hosts
 
@@ -107,16 +106,13 @@ Host setup installs hooks that apply to every repository you open with that host
 | Codex | `ae host setup --host codex` | Yes | Yes |
 | Cursor | `ae host setup --host cursor` | Yes | Advisory |
 | Terminal | `ae host setup --host terminal` | No hooks; manual CLI | No |
-| GitHub Copilot | `ae install --configure-vscode` (legacy) | VS Code and Copilot CLI | See [Hosts](docs/hosts.md) |
+| GitHub Copilot | `ae install --configure-vscode` (legacy) | VS Code and Copilot CLI | See [Supported Hosts](docs/hosts.md) |
 
 ## Status
 
-AE is at version 1.0.0. `ae --version` prints the version you installed.
+AE is at version 1.1.0. `ae --version` prints the version you installed.
 
-- **Installable CLI (`@clype/ae`).** Install globally via `npm install -g @clype/ae` or pack/install from source (`npm install -g ./packages/ae`).
-- **Zero `.harness/` workspace runtime clutter.** Product repositories store project authority under `.ae-project/`, per-project trust in `~/.ae/trust-index/`, SQLite WAL structural indexes under `~/.ae/index/`, checkout session state in `~/.ae/checkouts/<checkout-id>/`, and host assets compiled dynamically by `lib/hosts/`.
-- **Optional centralized Blink workspace (v0.11.0 CLI & `--batch`).** Configure `ae config set blink.home <path>` (`blink.mode` `fs|dual|blink`) to store clean Markdown plans, sealed plan trails, learnings, API integration profiles/notes (`ae api`), and trust mirrors in isolated `project/<repo-id>` and `ae/integrations` notebooks (`blink-mcp` is excluded).
-- **Native behavior is not certified.** Setup reports `nativeQualification: unverified`. The mechanics are covered by automated tests on Linux and Windows, but a configured hook is not proof that a particular host version loaded it. Try AE on the host, version and OS you plan to rely on.
+- **Native behavior is not certified.** Automated tests cover the mechanics on Linux and Windows, but they do not prove that your host loaded the hooks. Setup reports `nativeQualification: unverified` for that reason. Try AE on the host, version and OS you plan to rely on.
 - **Hooks are global.** Host setup affects every repository you open with that host. Use `HARNESS_ENFORCEMENT=observe` while evaluating.
 - **`ae doctor` is for the legacy Copilot install.** On other hosts use `ae host status`.
 

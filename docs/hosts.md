@@ -1,4 +1,4 @@
-# Hosts
+# Supported Hosts
 
 AE runs inside the coding host you already use. `ae host setup` installs the Engineer, the skills, the specialist agents and the lifecycle hooks into that host's own configuration directory.
 
@@ -78,100 +78,41 @@ ae doctor --target vscode       # health of the installed surface
 
 `ae host setup --host copilot-vscode` (or `copilot-cli`, `copilot-intellij`) runs the same installer. IntelliJ customizations can be healthy while native lifecycle hooks are unavailable, so edits there are not gated.
 
-The installer writes one flat Copilot hook bundle under the selected `COPILOT_HOME/hooks`. Both VS Code session targets can use this format. The Copilot harness discovers its user hooks from `COPILOT_HOME` or `~/.copilot`; `chat.hookFilesLocations` is for the legacy Local harness. If you selected a custom Copilot home, make that same home available to the session's execution host. The hook launcher and workspace-bound MCP server use the Node executable selected during setup. If Node moves, rerun `ae upgrade` from the intended Node installation using the same home overrides.
+The installer writes one hook bundle under `COPILOT_HOME/hooks`. The Copilot harness finds it in `COPILOT_HOME` or `~/.copilot`, so if you chose a custom home, set it in the environment that runs the session. Hooks and the MCP server use the Node executable from setup; if Node moves, rerun `ae upgrade` with the same home overrides.
 
 Refresh an existing Copilot install with `ae upgrade --host copilot-vscode` (or `copilot-cli`, `copilot-intellij`). `ae upgrade --require-existing` refuses the upgrade when the selected lock is missing. Remove VS Code or CLI with `ae uninstall --target vscode` (or `cli`). Remove IntelliJ with `ae host remove --host copilot-intellij`. `ae uninstall --target` refuses a Copilot home shared by multiple surfaces; run `ae uninstall` without `--target` only when removing all of them.
 
-`ae doctor --target vscode` checks installed assets and exercises hook scripts in a fixture. In the actual Copilot session, check the Session Target and look for AE under **Chat: Open Customizations → Hooks / MCP Servers**. Confirm that an AE tool runs against the checkout shown in the session. Follow the [VS Code delivery qualification](reference/vscode-delivery-qualification.md) for the full check.
+`ae doctor --target vscode` checks the installed files and tries the hook scripts on a fixture. It cannot see your live session. In VS Code, open **Chat: Open Customizations → Hooks / MCP Servers**, look for AE, and confirm that an AE tool runs against the checkout you have open. The [VS Code delivery qualification](reference/vscode-delivery-qualification.md) has the full check.
 
 ## Details
 
 ### Setup guarantees
 
-`ae host setup`, `status` and `remove` take `--host`, optional `--config-home`,
-`--skills-home` and `--ae-home`, plus `--json`. Use the same root overrides for
-later status/removal. `--dry-run` reports intended mutations without publishing
-them. Setup tracks file ownership, merges owned hook groups with existing user
-configuration and refuses conflicting unowned or modified assets. Removal
-preserves user changes and unrelated configuration; it does not remove project
-state or approve trust.
+`ae host setup`, `status` and `remove` accept `--config-home`, `--skills-home` and `--ae-home`. Use the same values each time. None of them approves trust or changes project state.
 
-| Host | Default configuration | Default skills | Important boundary |
+| Host | Configuration | Skills | Limits |
 | --- | --- | --- | --- |
-| Claude Code | `~/.claude` | `~/.claude/skills` | Main-agent delegation and subagent mode have different capabilities. |
-| Codex | `~/.codex` | `~/.agents/skills` | Review/trust configured hooks with `/hooks`; parent permissions remain authoritative. |
-| Cursor | `~/.cursor` | `~/.cursor/skills` | Stop follow-up is advisory and bounded, not hard completion blocking. |
-| Terminal | `<AE_HOME>/terminal` | `<AE_HOME>/terminal/skills` | Manual CLI use; no native hooks or isolated agent registration. |
+| Claude Code | `~/.claude` | `~/.claude/skills` | The main agent and subagents have different capabilities. |
+| Codex | `~/.codex` | `~/.agents/skills` | Trust the hooks with `/hooks`. The parent session's permissions still apply. |
+| Cursor | `~/.cursor` | `~/.cursor/skills` | The stop follow-up is advisory; it cannot block completion. |
+| Terminal | `<AE_HOME>/terminal` | `<AE_HOME>/terminal/skills` | You run the CLI. No hooks and no isolated agents. |
 
-`AE_SKILLS_HOME` selects the native skill root independently of the configuration
-root. This lets direct CLI reads and native activation checks resolve Codex's
-separate skills directory rather than infer it from `~/.codex`. Host setup
-translates known corpus-root references and supplies matching instruction
-criteria. Native before/after-tool, context and completion bridges reuse the
-existing kernel. Unknown native tool effects are refused; an arbitrary MCP
-namespace is not a blanket read-only exception.
+Hooks refuse a tool when they cannot tell what it changes. Coming from an MCP server does not exempt it.
 
-Setup reports declared capabilities and `nativeQualification: unverified`.
-Neither generated configuration nor automated event fixtures proves the host
-loaded its hooks, blocked an actual native edit, or completed a model-driven
-journey. No user host configuration or trust is changed by this repository's
-automated disposable fixtures. Qualify the actual runtime/version, surface, OS,
-settings and mutation paths before relying on a native enforcement claim.
+Setup reports `nativeQualification: unverified`. Generated files and passing fixtures do not prove that your host loaded the hooks or blocked a real edit. Before you rely on enforcement, try it on the host version, operating system and settings you use.
 
-### Native personal resources
+### Personal skills and roles
 
-`ae resources create skill <name> --file - --copilot-home <config> --skills-home <skills>`
-accepts a schema 1 JSON decision on stdin containing the complete skill text.
-It requires a current selected-host binding and validates the skill before
-publication. Shipped setup-owned skills cannot be replaced by this writer;
-changing a personal skill requires its observed `expectedDigest`. Personal
-skills survive host removal.
+`ae resources create skill <name> --file -` adds a personal skill to a host from a JSON decision on stdin, after validating it. `create agent` and `create instruction` do the same for roles and rules, and need your direct authorization or a standing grant that covers them.
 
-`resources list`, `show` and `validate` with the same selected roots discover
-native skills and inspect managed role/rule bytes. This is resource-format and
-asset-integrity evidence, not native invocation proof. `resources create agent|instruction` accepts schema 1 canonical host-neutral text and projects it through the selected native writer. It requires direct authorization or a current matching standing grant; updates require the observed native `expectedDigest`. The writer cannot replace arbitrary unowned or setup-owned assets. Personal roles begin pending reload; approved delegation reconciliation and an exact source-bound first-invocation action receipt allow a controlled native availability check. Only the correlated successful completion marks that current role available. The retained observation reports `loadedSourceHash: unverified`, since a hook event does not attest a host's cached definition. Codex instruction files are context-routed. Terminal resources remain manual. Refuse an unmapped type rather than using a Copilot-format fallback.
+These commands cannot replace a file that setup owns or one AE does not manage. Personal skills survive `ae host remove`. `ae resources list`, `show` and `validate` check format and integrity, not whether the host uses the resource.
 
-### Local tools and portable distribution
+### MCP server
 
-`ae mcp serve --workspace <repo> --copilot-home <config> --skills-home <skills>`
-starts a local stdio server bound to the selected workspace and roots. Its twelve
-fixed tools forward authored decisions and operations to the existing CLI;
-there is no new model loop, network listener or generic shell/tool broker. The
-implemented compatibility versions are `2025-11-25`, `2025-03-26` and
-`2024-11-05`; the server does not claim the 2026 per-request MCP protocol.
-Existing trust, native skill-read evidence, review and proof requirements still
-apply. MCP guards routed AE operations, not unrelated host tools.
+`ae mcp serve --workspace <repo>` starts a local stdio server for one repository. It offers a fixed set of AE tools that call the same CLI, with the same trust, review and proof rules. It has no model loop, network listener or general shell tool, and it governs only AE operations, not your host's other tools.
 
-`ae_checks_list` reports the bound workspace's selected check source and digest.
-`ae_status` with `trustOnly: true` reads current project trust for that same
-checkout and AE state directory. After terminal approval, the Engineer rechecks
-that binding before it resumes the plan.
-`ae_checks_configure` forwards the bounded configuration decision without
-executing its commands or granting trust, so MCP delivery has the same recovery
-path as the CLI.
+`ae install --configure-vscode` registers the server in your VS Code profile and leaves other servers and approval settings alone. A running server stays bound to the checkout it started in, so reconnect after you open a worktree.
 
-`ae install --configure-vscode` also configures this server in the VS Code user
-profile. The Copilot harness can receive the eligible profile definition by editor
-forwarding. With the server available, startup resolves `${workspaceFolder}` and
-keeps that checkout bound for the server's lifetime. Reconnect in the opened
-worktree to bind its root. Setup preserves other servers and approval settings.
-Native MCP trust remains a host decision. Authored configuration conflicts are
-reported before installation writes.
-`ae upgrade` refreshes profiles already configured for the selected Copilot home.
-When the owned profiles agree, a bare upgrade reuses their AE and skills homes.
-Use `--configure-vscode` to configure previously unconfigured profiles.
+### Portable package
 
-Plan tools advertise action-specific decision schemas. Orient, status and plan
-operations return a shared `workflow` containing the current plan revision and
-candidate decisions. These facts grant no mutation authority. Where a supported
-host supplies user-prompt events, new intent stays pending until a successful
-plan decision records its disposition. Direct managed-plan edits are refused;
-missing host observations remain explicitly unobserved.
-
-`ae host export --output-directory <new-directory> --workspace <repo>` writes an
-Agent Plugins 1.0 package into a new directory. It contains skills, specialist
-judgment criteria and an MCP configuration explicitly bound to that existing
-Git workspace. The client still needs a compatible installed `ae` CLI and
-Node.js >=20. Export does not install hooks or native agents, embed credentials,
-grant trust or establish independent review provenance. Export again for a
-different workspace; the plugin directory is never inferred to be the product.
+`ae host export --output-directory <new-directory> --workspace <repo>` writes an Agent Plugins package with the skills, reviewer criteria and an MCP configuration for that repository. The client still needs Node.js 20 or later and a compatible `ae`. The package contains no hooks, native agents or credentials and grants no trust. Export again for each repository.

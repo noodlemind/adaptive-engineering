@@ -24,24 +24,11 @@ const sections = [
     ['docs/hosts.md', 'hosts.md', '/hosts/', 'Supported Hosts', 'Setup, capabilities and limits for Claude Code, Codex, Cursor, Terminal and GitHub Copilot.'],
     ['docs/migration/ae.md', 'migration.md', '/migration/', 'Migrating to ae', 'Move from the older harness command and ~/.harness state.'],
   ] },
-  { title: 'Write-ups', pages: [
-    ['docs/write-ups/index.md', 'write-ups/index.md', '/write-ups/', 'Essays & Deep Dives', 'Long-form engineering notes on harness design, delivery gates and formal verification.'],
-    ['docs/write-ups/deterministic-harness-for-agentic-sdlc.md', 'write-ups/deterministic-harness-for-agentic-sdlc.md', '/write-ups/deterministic-harness-for-agentic-sdlc/', 'Deterministic Harness for Agentic SDLC', 'Why prompt-only guardrails hit a ceiling, and how a deterministic harness gates, verifies and records agent work.', 'A Deterministic Harness for Agentic SDLC'],
-  ] },
   { title: 'Reference', pages: [
-    ['docs/reference/project-setup.md', 'reference/project-setup.md', '/reference/project-setup/', 'Project Setup & Trust', 'Repository initialization, project configuration, trust approval and named checks.'],
-    ['docs/reference/plans-and-proof.md', 'reference/plans-and-proof.md', '/reference/plans-and-proof/', 'Plans, Gates & Proof', 'What a plan records, and how the implement gate and ae verify decide.'],
-    ['docs/reference/verification.md', 'reference/verification.md', '/reference/verification/', 'Verification & Formal V&V', 'Product verification recipes, optional formal checks and the workflow invariants.'],
-    ['docs/reference/context.md', 'reference/context.md', '/reference/context/', 'Context & Recovery', 'How orientation builds bounded context, and who owns recovery after an interruption.'],
-    ['docs/reference/structural-knowledge.md', 'reference/structural-knowledge.md', '/reference/structural-knowledge/', 'Structural Knowledge', 'Dependency and impact evidence, snapshots and architectural boundary audits.'],
-    ['docs/reference/workspace-layout-detection.md', 'reference/workspace-layout-detection.md', '/reference/workspace-layout-detection/', 'Workspace Binding', 'How ae orient binds a command to one repository and its project store.'],
-    ['docs/reference/domains.md', 'reference/domains.md', '/reference/domains/', 'Multi-Repo Domains', 'Workspace layout, shared intent and delivery that spans several repositories.'],
-    ['docs/reference/flows.md', 'reference/flows.md', '/reference/flows/', 'Flow Models & Diagrams', 'Descriptive application maps and local diagram rendering.'],
-    ['docs/reference/performance.md', 'reference/performance.md', '/reference/performance/', 'Performance Analysis', 'Read-only performance reports for declared user journeys.'],
-    ['docs/reference/experiments.md', 'reference/experiments.md', '/reference/experiments/', 'Bounded Experiments', 'Measured, budgeted experiments on a tracked candidate file.'],
-    ['docs/reference/capability-lifecycle.md', 'reference/capability-lifecycle.md', '/reference/capability-lifecycle/', 'Capability Lifecycle', 'How the Engineer discovers, acquires, promotes and retires capability.'],
-    ['docs/reference/model-preferences.md', 'reference/model-preferences.md', '/reference/model-preferences/', 'Model Preferences', 'Choose a model per role, or let every role inherit the session model.'],
-    ['docs/reference/vscode-delivery-qualification.md', 'reference/vscode-delivery-qualification.md', '/reference/vscode-delivery-qualification/', 'VS Code Qualification', 'How delivery reliability is trialled and scored in VS Code.'],
+    ['packages/ae/README.md', 'reference/cli.md', '/reference/cli/', 'CLI Reference', 'Every ae command, with output formats and exit codes.'],
+    ['docs/reference/project-setup.md', 'reference/project-setup.md', '/reference/project-setup/', 'Project Setup & Trust', 'Repository initialization, project configuration, trust approval, Blink storage, API connections and boundary rules.'],
+    ['docs/reference/plans-and-proof.md', 'reference/plans-and-proof.md', '/reference/plans-and-proof/', 'Plans & Gates', 'What a plan records, and how the implement gate, review and completion decide.'],
+    ['docs/reference/verification.md', 'reference/verification.md', '/reference/verification/', 'Verification & Formal V&V', 'Behavioral checks, boundary audits, formal verification and product drives.'],
   ] },
 ];
 const pages = sections.flatMap((section) => section.pages.map(([input, destination, permalink, label, description, title = label]) => (

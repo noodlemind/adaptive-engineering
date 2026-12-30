@@ -166,7 +166,7 @@ test('documentation build publishes navigation, search and raw Markdown for ever
   assert.equal(result.status, 0, result.stderr);
   const read = file => fs.readFileSync(path.join(output, file), 'utf8');
   const navigation = JSON.parse(read('_data/navigation.json'));
-  assert.deepEqual(navigation.map(section => section.title), ['Get Started', 'Guides', 'Write-ups', 'Reference']);
+  assert.deepEqual(navigation.map(section => section.title), ['Get Started', 'Guides', 'Reference']);
   const urls = navigation.flatMap(section => section.pages.map(page => page.url));
   const records = JSON.parse(read('search-index.json'));
   const markdown = fs.readdirSync(path.join(output, 'raw'), { recursive: true }).map(String).filter(file => file.endsWith('.md'));

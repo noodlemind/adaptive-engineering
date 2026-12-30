@@ -3,25 +3,25 @@
 `ae` is the Harness in [Adaptive Engineering](../../README.md). It configures a coding host from the shared corpus and runs the deterministic kernel the Engineer works through: orient, gate, verify and compound. It never calls a model on the host path.
 
 - Package: **`@clype/ae`** · command: **`ae`** · MIT · Node.js 20 or later
-- Guides: [Getting started](../../docs/getting-started.md) · [Using AE](../../docs/using-ae.md) · [Hosts](../../docs/hosts.md)
-- Concepts: [How Adaptive Engineering works](../../docs/adaptive-engineering.md)
+- Guides: [Quickstart](../../docs/getting-started.md) · [Daily Workflow](../../docs/using-ae.md) · [Supported Hosts](../../docs/hosts.md)
+- Concepts: [How AE Works](../../docs/adaptive-engineering.md)
 - Agent contract: [harness-tool-contract.md](corpus/skills/references/harness-tool-contract.md)
 
 ## Install
 
-`ae` is published as **`@clype/ae`** on npm (`Node >= 20`, plus Git on `PATH`; flow models and formal verification also need Git 2.45+ with `--no-lazy-fetch`).
+Requires Node.js 20 or later and Git on `PATH`.
 
 ```bash
 npm install -g @clype/ae
 ```
 
-Or install from a local repository checkout:
+Or, from a source checkout:
 
 ```bash
 npm install -g ./packages/ae
 ```
 
-That links the `ae` command to this checkout. Then connect a host:
+The second form links `ae` to the checkout. Then connect a host:
 
 ```bash
 ae host list
@@ -29,98 +29,95 @@ ae host setup --host claude-code
 ae host status --host claude-code
 ```
 
-Choose `claude-code`, `codex`, `cursor` or `terminal`. `copilot-vscode`, `copilot-cli` and `copilot-intellij` run the legacy Copilot installer, which `ae install` also provides. After updating the package, run `ae upgrade --host <id>` with the same root overrides you used for setup. See [Hosts](../../docs/hosts.md) for capabilities, the global-hooks caveat and removal.
+Choose `claude-code`, `codex`, `cursor` or `terminal`. The `copilot-vscode`, `copilot-cli` and `copilot-intellij` hosts run the legacy Copilot installer, as `ae install` does. After updating the package, run `ae upgrade --host <id>`. [Supported Hosts](../../docs/hosts.md) covers capabilities, removal and the hooks' global effect.
 
 ## Commands
 
-Run `ae help <command>` for usage and options. Most commands accept `--json`, `--dry-run`, `--workspace`, `--ae-home` and `--no-color`. The exceptions are `ae tui`, which is interactive and rejects `--json`, and `ae mcp serve`, which always speaks JSON-RPC over stdio.
+Run `ae help <command>` for usage and options. Most commands accept `--json`, `--dry-run`, `--workspace`, `--ae-home` and `--no-color`.
 
 ### Setup
 
 | Command | Purpose |
 | --- | --- |
-| `host list` / `setup` / `status` / `remove` | Select a host, merge owned files and hooks, inspect drift, or remove unchanged owned files |
-| `host export` | Write a portable Agent Plugins package bound to one Git workspace |
-| `mcp serve` | Serve twelve fixed AE operations over workspace-bound local stdio |
-| `upgrade --host <id>` | Refresh an existing host integration from the current package |
-| `install` / `upgrade` / `doctor` / `status` / `uninstall` | Legacy Copilot installation, its health checks and removal |
-| `init-repo` | Private project setup; `--shared` writes reviewable team policy and checks |
-| `prepare` | Starter `docs/specs/overview.md` and `docs/adr/0000-architecture.md` when missing |
-| `migrate` | Move older plans, solutions and state homes into the current layout |
+| `host list` / `setup` / `status` / `remove` | Connect, inspect or disconnect a coding host |
+| `host export` | Write a portable Agent Plugins package for one repository |
+| `mcp serve` | Serve a fixed set of AE tools over local stdio |
+| `upgrade --host <id>` | Refresh a host integration after updating the package |
+| `install` / `upgrade` / `doctor` / `status` / `uninstall` | Manage the legacy Copilot installation |
+| `init-repo` | Set up a repository; `--shared` writes reviewable team configuration |
+| `prepare` | Write starter spec and architecture documents when they are missing |
 | `trust status` / `approve` / `revoke` | Review and approve the project's policy and checks |
 | `checks list` / `show` / `configure` / `run` | Inspect, configure or run named checks |
-| `config show` / `get` / `set` / `validate` | Read or update user and project configuration (including optional Blink workspace keys) |
-| `inspect config` / `permissions` / `workspace` / `tools` | Inspect effective configuration, permissions, tools and workspace provenance |
-| `resources` | List, validate or create personal skills in a selected host |
-| `inventory` | Optional local snapshot of installed editors and extensions |
-| `resolve` | Print the resolved `ae` CLI path for agents |
+| `config show` / `get` / `set` / `unset` / `validate` | Read or change [settings](../../docs/reference/project-setup.md#configuration) |
+| `api list` / `show` / `register` / `remove` / `secret` / `call` / `save` | Manage and call [API connections](../../docs/reference/project-setup.md#api-connections) |
+| `resources` | List, validate or create skills, agents and instructions |
+| `inventory show` / `refresh` | Snapshot installed editors and extensions |
+| `migrate` | Move older plans, solutions and state homes into the current layout |
 
-`ae doctor` and `ae status` describe the legacy Copilot installation. On Claude Code, Codex, Cursor and terminal, use `ae host status`. Per-role models are a user rule written by the `setup-models` skill; see [model preferences](../../docs/reference/model-preferences.md).
+`ae doctor` and `ae status` describe the legacy Copilot installation. On other hosts, use `ae host status`.
 
-### Deliver path
+### Deliver
 
 | Command | Purpose |
 | --- | --- |
-| `orient` | Context pack and recall; `--read` returns the work contract |
-| `plan-new` / `plan-update` | Create or amend a plan from an authored decision file |
-| `gate` | Lock the plan and grant the implement gate |
+| `begin` | Inspect a task, or start a plan and check the gate |
+| `review` | Prepare the review for the active plan |
+| `finish` | Submit the review and learning decision, verify and complete |
+| `orient` | Build the context pack; `--read` returns the full work contract |
+| `plan-new` / `plan-update` / `validate-plan` | Create, amend or validate a plan |
+| `gate` | Check the plan and grant the implement gate |
 | `worktree --slug <name>` | Open a linked worktree for issue work |
-| `review prepare` / `review assemble` | Capture the change for review and collect results |
-| `verify` | Run named checks and record evidence |
-| `compound` | Record a learning or no-learning decision after a passed verify; `--insight` captures investigation notes |
-| `report` | `--growth` knowledge scoreboard, `--facts` source-bound inventory |
-| `recall` / `get` / `search` / `lookup` / `tree` | Retrieval |
-| `graph deps` / `dependents` / `path` / `explain` / `impact` / `audit` | Bounded structural evidence and architectural boundary/cycle/orphan auditing; see [structural knowledge](../../docs/reference/structural-knowledge.md) |
-| `formal detect` / `status` / `audit` / `statechart` | Detect local Layer-4 verifiers, check `sync_commit` drift, audit specs and emit TLA+ Mermaid statecharts; see [formal verification](../../docs/reference/verification.md#selected-formal-verification) |
-| `kb status` / `delta` / `show` / `sync` | Inspect and sync delta-aware Repository Knowledge Base sections and sync watermarks |
-| `api list` / `show` / `register` / `remove` / `secret` / `call` / `save` | Manage zero-secret API connections and authenticated calls (secrets read via stdin, never argv) |
-| `flows` / `diagrams` | Descriptive flow models and local diagrams; see [flows](../../docs/reference/flows.md) |
-| `domain` | Delivery across several repositories; see [domains](../../docs/reference/domains.md) |
-| `performance analyze` | Journey-based performance reports; see [performance](../../docs/reference/performance.md) |
-| `experiment` | Bounded, budgeted experiments; see [experiments](../../docs/reference/experiments.md) |
-| `edit` / `write` / `apply` / `undo` | Governed mutations (`undo` is operator-only) |
-| `exec` / `bash` | Governed process and shell execution |
-| `todo` | Durable playbook worklist |
-| `route` | Show a plan routing snapshot without writing |
-| `validate-plan` / `index` / `events` / `run` | Plan validation, indexes, event ledger, prior runs |
+| `review prepare` / `assemble` / `tour` | Capture a change for review, collect results, record a walkthrough |
+| `verify` | Run the plan's named checks and record evidence |
+| `compound` | Record a learning decision; `--insight` captures an unverified note |
+| `todo` | Track the steps of a playbook |
+| `route` | Show which skills and reviewers a plan would use |
 
-The full plan, review and evidence contract is in [Plans, gates and proof](../../docs/reference/plans-and-proof.md).
+[Plans & Gates](../../docs/reference/plans-and-proof.md) describes how these fit together.
+
+### Analyze
+
+| Command | Purpose |
+| --- | --- |
+| `graph deps` / `dependents` / `path` / `explain` / `impact` | Trace imports between files |
+| `graph audit` | Report broken boundaries, cycles and orphan modules; see [Architectural audits](../../docs/reference/verification.md#architectural-audits) |
+| `formal detect` / `status` / `audit` / `statechart` | Work with formal specs; see [Formal verification](../../docs/reference/verification.md#formal-verification) |
+| `kb status` / `delta` / `show` / `sync` | Inspect and update the Repository Knowledge Base |
+| `index` | Rebuild the knowledge index; `--structural` rebuilds the import graph |
+| `recall` / `get` / `search` / `lookup` / `tree` | Find plans, learnings, files and symbols |
+
+### Run and inspect
+
+| Command | Purpose |
+| --- | --- |
+| `edit` / `write` / `apply` / `undo` | Edit files under the gate; only a person can `undo` |
+| `exec` / `bash` | Run a process or shell command under the gate |
+| `inspect config` / `permissions` / `workspace` / `tools` | Show what is in effect and where it came from |
+| `run` / `events` | Browse earlier runs and the event log |
+| `report` | `--growth` shows knowledge over time; `--facts` lists source-bound facts |
+| `resolve` | Print the path of the `ae` CLI |
 
 ### Knowledge
 
-Learnings live in a local, never-pushed store at `~/.ae/knowledge/<repo-id>/`. `consolidate --apply` and `remember` write learning content; `learning` changes a learning's status.
+Learnings live in a local store at `~/.ae/knowledge/<repo-id>/` that AE never pushes.
 
 | Command | Purpose |
 | --- | --- |
-| `knowledge` | Mode `on` / `suggest` / `off`, purge, `migrate-store`, optional `commit repo` mirror |
-| `consolidate` | `--status` · `--candidates` · `--apply --ops` · `--rebuild` |
-| `remember` / `correct` / `learning` / `learnings` | Teach · record authority/scope correction · retire, dispute, confirm or promote · list |
-| `eval-knowledge` | Deterministic retrieval proxy, not a model-graded benefit |
+| `knowledge` | Show status, set the mode, purge, or run `migrate-store` |
+| `knowledge commit repo` | Mirror active learnings into the repository, for teams that opt in |
+| `consolidate` | Turn episodes into learnings |
+| `remember` / `correct` | Teach a fact, or correct one |
+| `learnings` | List what AE has learned here |
+| `learning retire` / `dispute` / `confirm` / `promote` | Change a learning's status |
+| `eval-knowledge` | Measure retrieval, without a model |
 
-Trust gradient: episodes stay private, learnings stay local, and shared behavior changes only through a reviewed pull request, unless a team opts in with `knowledge commit repo`.
+### Removed in 1.0.0
 
-### Session Ledger (`tui`)
-
-`ae tui` opens a terminal view of the same registry. It is a projection of the kernel, not a second Engineer. A fresh `ae tui` does not set up a host; it keeps an existing legacy Copilot installation current.
-
-```text
-/ palette   ! shell   ? help   shift+tab  commands→assist→plan
-tree · learnings · walkthrough · agent on|off · config set · gate menu · runs
-```
-
-### Optional agent (opt-in add-on)
-
-```bash
-ae config set agent.enabled true --scope user   # default off
-ae agent "task" --profile autonomous --verify-cmd "node ./v.mjs"
-ae agent "task" --dry-run --json
-```
-
-Profiles: `autonomous` (default), `deliver` and `benchmark`. The unattended loop exists for measured evaluations. It is not the Adaptive Engineering product runtime; the host Engineer and the kernel are. The `deliver` profile uses the same hooks and completion proof as the host path. See [eval/README.md](eval/README.md) and [context and recovery](../../docs/reference/context.md#optional-agent-loop).
+`agent`, `model`, `tui`, `domain`, `flows`, `diagrams`, `performance` and `experiment` are no longer commands. `ae agent` was an opt-in add-on for measured evaluations, never part of normal delivery.
 
 ## Output and exits
 
-Human output uses ledger rows (`✓` / `!` / `✗`, ASCII under `NO_COLOR`). `--json` output is unstyled.
+Human output is plain ASCII when `NO_COLOR` is set. `--json` output is never styled.
 
 | Exit | Meaning |
 | --- | --- |
@@ -134,39 +131,21 @@ Human output uses ledger rows (`✓` / `!` / `✗`, ASCII under `NO_COLOR`). `--
 | 7 | network |
 | 130 | interrupted |
 
-Gate and verify keep their policy-driven exits. A nonzero exit never grants mutation or completion authority.
+`gate` and `verify` follow the project's enforcement mode. Under `warn` or `observe` they exit 0 even when they report a failure, so scripts should read the JSON result.
 
 ## CI plan diagnostics
 
-The supplied manual workflow template `.github/workflow-templates/harness-plan-verification.yml` runs plan diagnostics with an explicit checksum-pinned archive and a committed plan. It does not transfer local approvals, run product checks or establish delivery completion. Private plans are unavailable on a fresh CI runner until a team deliberately shares them.
+The manual workflow template `.github/workflow-templates/harness-plan-verification.yml` runs plan diagnostics against a committed plan, using a checksum-pinned archive. It does not transfer approvals, run product checks or prove completion. Private plans are not available in CI unless a team shares them.
 
-## Validate and pack
+## Develop
 
-From `packages/ae/`:
+From `packages/ae/` in a source checkout:
 
 ```bash
 npm ci
-npm run prepack
-npm pack
-```
-
-`prepack` runs `check:release`, which checks package and bridge versions, CLI entry points, bundled dependencies, corpus assets and prompt budgets using package-local files. An offline-installed archive can run the same validator and be repacked without the parent repository. `npm run check:repo` runs the repository contract tests and needs a full checkout.
-
-## Maintainers
-
-```bash
-cd packages/ae
 npm test
-npm version patch --no-git-tag-version
-npm pack
+npm run check:repo   # repository contract tests
+npm pack             # runs check:release first
 ```
 
-`package.json` is the release authority. `npm version` updates it and both root version fields in `package-lock.json` together. Use a patch for compatible fixes and prompt maintenance, a minor for new compatible behavior, and a major for incompatible contracts. `check:release` runs before and after `npm version` and before `npm pack` or `npm publish`.
-
-The bundled VS Code bridge has its own version in `vscode-extension/package.json`. Increment it when bridge behavior or metadata changes. Agent and skill files ship under the CLI version.
-
-```text
-bin/ae.mjs   lib/   test/   eval/   corpus/   config/
-```
-
-Node 20+ and Git (2.45+ for flow models and formal verification). Runtime libraries are `yaml`, Pele and D2/WASM. Pinned Tree-sitter grammars ship inside the package, so no native parser build or runtime download is needed. Diagram rendering uses bundled assets only. See [third-party notices](THIRD-PARTY-NOTICES.md).
+Runtime dependencies ship inside the package, so installing it builds nothing and downloads no parsers. See [third-party notices](THIRD-PARTY-NOTICES.md).

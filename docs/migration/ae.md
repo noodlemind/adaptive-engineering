@@ -1,22 +1,25 @@
-# Migrate to `ae`
+# Migrating to ae
 
-Adaptive Engineering uses the `ae` command, distributed as `@clype/ae`. The source package is `packages/ae`. This guide is for people who used the older `harness` command, its `~/.harness` state home, or a checkout of the repository under its former name, `prompt-library`. New users should start with [Getting started](../getting-started.md).
+This guide is for people who used the older `harness` command, its `~/.harness` state home, or a checkout of the repository under its former name, `prompt-library`. New users should start with the [Quickstart](../getting-started.md).
 
 The repository is now `noodlemind/adaptive-engineering`. GitHub redirects the old URLs, but update your remotes; see [After the repository rename](#after-the-repository-rename).
 
 ## Install the package
 
-Install from a checkout, or from an archive built by the package candidate workflow:
-
 ```sh
-npm ci --prefix packages/ae
-npm pack ./packages/ae --pack-destination /path/to/artifacts
-npm install -g /path/to/artifacts/clype-ae-<version>.tgz
+npm install -g @clype/ae
 ```
 
-Then refresh the host you use. For GitHub Copilot in VS Code, run `ae install --configure-vscode`, check it with `ae doctor --target vscode`, and reload VS Code. For Claude Code, Codex or Cursor, run `ae host setup --host <id>` or, for an existing integration, `ae upgrade --host <id>`. Standard installs use `npm install -g @clype/ae`. The archive exposes `ae`; a fresh installation does not claim a `harness` executable. An owned legacy Copilot shim is retargeted to the same runtime during upgrade. An unrelated command is preserved.
+Then refresh the host you use:
 
-Before upgrading, retain the previous package archive and a backup of the Copilot home and its managed bridge extension directory. Installation replaces managed assets, so these are separate from the saved-state backup described below. To roll back installation, restore those snapshots and reinstall the previous archive. Keep the candidate archive and checksum with its qualification results.
+| Host | Command |
+| --- | --- |
+| Claude Code, Codex, Cursor | `ae host setup --host <id>`, or `ae upgrade --host <id>` for an existing integration |
+| GitHub Copilot in VS Code | `ae install --configure-vscode`, then `ae doctor --target vscode`, then reload VS Code |
+
+A new installation provides `ae` only. During an upgrade, a legacy Copilot `harness` shim that AE owns is pointed at the new runtime; an unrelated `harness` command is left alone.
+
+Upgrading replaces managed files. To be able to roll back, first copy your Copilot home and note the version you are leaving.
 
 ## Move existing saved work
 
@@ -67,15 +70,13 @@ Package metadata and documentation links already point to the renamed repository
 
 ## Recover learnings that are still on disk
 
-An empty `learnings/` directory is the shell created the first time a checkout is opened. It is not evidence that a learning file was deleted. Learning files are written only by `ae consolidate --apply` and `ae remember`. A store whose git history has never contained a file under `learnings/` never received either command. `config.json` with `"commit": "none"` skips only the checkout mirror at `docs/knowledge/learnings/`. Schema 2 is the current store schema and accepts writes. `ae compound` and `ae remember` write episode files to `projects/<id>/docs/solutions/` in the harness home. A global publication writes `~/.copilot/knowledge/solutions/`. The harness home has no `knowledge/solutions/` directory. From the product checkout, point the command at the home you want to repair:
+An empty `learnings/` directory does not mean learnings were deleted. AE creates the directory when it first opens a checkout, and only `ae consolidate --apply` and `ae remember` write files to it. If a learning you expect is missing, it may be stored under another ID for the same repository. From the product checkout, point the command at the home you want to repair:
 
 ```sh
 ae knowledge migrate-store --ae-home ~/.harness --dry-run --json
 ae knowledge migrate-store --ae-home ~/.harness --json
 ```
 
-Run the command from any directory inside the product checkout. The dry run writes nothing. Its JSON `merges` array is the list of existing ids for this repo: each row has `fromId`, `toId`, and `namespace` (`knowledge` or `projects`). `stableId` is the id they merge into, and `repo` is the origin URL or the main worktree path. The real run copies a missing learning, store config, or project file only when the destination does not already have that file. A destination file with different bytes is left alone and reported as a conflict. Source directories are never deleted or overwritten. A second run reports `unchanged`. The search covers ids whose path is the main worktree, another worktree, a directory inside those trees, or an older spelling of those paths (including macOS `/var` and `/private/var`), plus learning files still stored in that store's git history, a `docs/knowledge/learnings/` mirror in the checkout, and the same ids in the home named by a migration receipt. It does not import unrelated `local-*` directories from other checkouts.
+The dry run writes nothing and lists each ID it would merge under `merges`. The real run copies files the destination lacks. It never overwrites or deletes: a file that differs is reported as a conflict. A second run reports `unchanged`.
 
-## Qualification
-
-Source tests and isolated archive checks do not establish native editor acceptance. Release notes state the exact archive digest and distinguish automated Windows checks from native editor runs. Publication requires an owner-controlled npm name and chosen license terms.
+The search covers other worktrees and older spellings of the same path, learnings still in the store's Git history, a `docs/knowledge/learnings/` mirror in the checkout, and the home named by a migration receipt. It does not import learnings from unrelated checkouts.
