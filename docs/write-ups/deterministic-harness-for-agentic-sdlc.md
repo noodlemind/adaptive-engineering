@@ -1,23 +1,19 @@
-[← Back to Write-ups](index.md)
-
-# Adaptive Engineering: A Deterministic Harness for Agentic SDLC
+# A Deterministic Harness for Agentic SDLC
 
 > **The Engineer decides. The Harness checks the work and keeps the record.**
 
 Coding agents crossed an inflection point when models stopped being autocomplete and started executing multi-step engineering loops: reading repositories, editing multiple files, running tests, and recovering from errors. Yet the unit of reliability did not automatically scale with the unit of generation.
 
-If you give a frontier coding model a bare terminal and a high-level goal across multiple sessions or context compactions, the same four failure modes surface regardless of which model you pick:
+Give a frontier coding model a bare terminal and a high-level goal, let the work run across several sessions or context compactions, and the same four failure modes surface whichever model you pick:
 
 1. **Mutation before intent.** The agent starts editing files before anyone locked scope, acceptance criteria, or what counts as proof.
 2. **Self-graded completion.** *"All tests pass"* appears in chat without cryptographic binding to the final bytes on disk—or after a silent scope cut or skipped check.
 3. **Lossy cross-session memory.** Each new context window arrives with amnesia, or naive auto-memory accumulates unverified heuristics that poison later tasks.
 4. **Probabilistic reasoning over deterministic invariants.** Happy-path unit tests and LLM code review routinely miss race conditions, retry interleavings, stale-state bugs, RBAC edge cases, and specification drift.
 
-Most attempts to fix this add *more prompt*: longer `AGENTS.md` files, stricter system instructions, or heavier multi-agent personas. That hits a hard architectural ceiling. **A stochastic model operating inside a lossy context window cannot reliably gate its own edits, verify its own completion, or enforce invariants across sessions.**
+Most attempts to fix this add *more prompt*: longer `AGENTS.md` files, stricter system instructions, or heavier multi-agent personas. That approach has a ceiling. **A stochastic model operating inside a lossy context window cannot reliably gate its own edits, verify its own completion, or enforce invariants across sessions.**
 
-**Adaptive Engineering (`ae`)** takes the opposite approach: keep the reasoning in your existing coding host and model, and push everything mechanical, stateful, and adversarial into a deterministic CLI harness (`@clype/ae`) that **never calls an LLM on the delivery path**. See [How Adaptive Engineering works](../adaptive-engineering.md) for the core specification.
-
----
+**Adaptive Engineering (`ae`)** takes the opposite approach: keep the reasoning in your existing coding host and model, and push everything mechanical, stateful, and adversarial into a deterministic CLI harness (`@clype/ae`) that **never calls an LLM on the delivery path**. This essay explains the design choices behind that split, what each part does, and where the approach stops. For the specification itself, read [How Adaptive Engineering works](../adaptive-engineering.md).
 
 ## 1. Architecture: Host-First, Kernel-Always
 
@@ -53,8 +49,6 @@ A common reason teams reject agent tooling is repository sprawl: generated `.har
 | Optional centralized workspace | `blink.home` (`ae config set blink.home <path>`) | Optional Blink v0.11.0 CLI (`fs\|dual\|blink`) for clean plans, trails, KB, and API notes |
 | Shared team policy & checks (optional) | `.ae-project/` in the product repo | Opt-in via `ae init-repo --shared`; contains `policy.yaml`, `checks.yaml`, `boundaries.yaml` |
 
----
-
 ## 2. Anatomy of the Delivery Loop (Under the Hood)
 
 Every request enters through one entry point (the Engineer) and runs through four explicit task modes before any tool mutates the workspace:
@@ -89,8 +83,6 @@ Most agent loops fail at review because the same context window that wrote the c
 - **Same-context Engineer judgment never satisfies `reviews.required`.** `ae review prepare` packages the exact diff, reverse-import `impact` graph (bound by content hash), and matched flow models; `ae review assemble` validates native specialist outputs against that packet.
 - **Mandatory `spec-flow-analyzer` seat:** Every code-review packet reserves one of its three seats for `spec-flow-analyzer`, which must return a flow ledger tracing one positive path and all negative flow classes—**malformed input, boundary, dependency failure, concurrency, old state, abuse, and cross-boundary**—with every hop and test anchored to a real file and line number.
 - **Human handoff (`ae review tour`):** After internal repair and passing checks, `ae review tour` generates a source-linked walkthrough (purpose, before/after behavior, context flow, ordered code/test links, verification evidence, and review questions) bound to the exact reviewed revision.
-
----
 
 ## 3. Formal and Deterministic Verification and Validation (V&V)
 
@@ -133,8 +125,6 @@ A formal model can be 100% consistent while shipping the wrong product behavior.
 3. `spec-flow-analyzer` audits positive and negative user/system flows on real code paths.
 4. Product verification recipes drive real end-to-end flows with artifact preservation and cleanup, followed by `ae review tour` before human sign-off.
 
----
-
 ## 4. Trust, Authority, and Bounded Autonomy
 
 AE treats execution authority as explicit and falsifiable:
@@ -142,8 +132,6 @@ AE treats execution authority as explicit and falsifiable:
 - **Per-human trust (`ae trust approve`):** Installing AE, passing health checks, or cloning `.ae-project/` never grants command execution trust. Each developer reviews and approves the pinned policy/checks locally; any edit to a check command revokes approval until re-reviewed.
 - **Two-tier approval:** Routine scoped actions can be judged by an internal native `decision-agent` role, producing a frozen receipt bound to exact tool arguments, source hashes, consent revision, and budgets (`ae resources decision`). A changed argument invalidates the receipt, and humans retain final authority over trust, scope expansion, and merging.
 - **Zero-secret API integration (`ae api`):** Connections use explicit host/method allowlists, mutation guards (`--allow-mutate`), and stdin-only credential storage (`ae api secret set <name>`), refusing `--token` / `--secret` flags so credentials never hit `argv` or shell history.
-
----
 
 ## 5. Why *Adaptive* Engineering: Earned Capability & Compounding Memory
 
@@ -171,8 +159,6 @@ flowchart LR
 - **Verified-only delivery learning:** Delivery episodes are captured only after `ae verify` passes (investigation insights stay quarantined under `--insight` and never auto-promote).
 - **Evidence fingerprinting & re-checks:** Episodes can cite a failing check line only via SHA-256 normalized fingerprint (`--evidence-quote -` via stdin), never raw logs in `argv`; consolidation re-check passes flag learnings whose bound source files changed or whose named checks keep failing across plans.
 
----
-
 ## 6. Where AE Fits in the Harness Landscape
 
 | System / Layer | Primary Job | Where It Stops | How AE Relates |
@@ -180,8 +166,6 @@ flowchart LR
 | **Agent Host / Runtime** (Claude Code, Codex, Cursor, Pi) | Model loop, context compaction, tool calling, extensions/SDK | Does not own cross-host delivery contracts, spec hashing, or formal V&V gates | AE runs *inside* your host via native skills, roles, and hooks (`ae host setup`) |
 | **Spec-Driven Kits** (Spec Kit, BMAD) | Structured PRDs, epics, stories, and spec templates | Treats the spec as the deliverable; does not gate edits or verify final bytes | AE recognizes PRD/story/Kiro/OpenSpec layouts as `intentSources` and enforces delivery proof against them |
 | **Adaptive Engineering (`ae`)** | Deterministic SDLC kernel: locked intent, edit gates, 7-layer V&V (`ae verify`, `ae formal`, `ae graph audit`), independent review, compounding memory | Not a custom LLM wrapper or hosted model runtime | Complements your chosen host/model with deterministic engineering governance |
-
----
 
 ## 7. Explicit Limits (What AE Does Not Claim)
 
@@ -191,8 +175,6 @@ Credible harnesses name their boundaries honestly (see [Hosts](../hosts.md)):
 - **Checks prove what they test:** `ae verify` proves that the approved named checks passed on the exact current bytes—check adequacy remains an engineering and review judgment.
 - **Formal models complement, never replace, behavioral proof:** An abstract TLA+ or SMT pass proves properties of the modeled state space under recorded bounds; `ae verify` still requires `proof: behavior` checks to pass.
 - **No fabricated model benchmarks:** Mechanical suites verify the Harness kernel; comparative model quality requires your own task evaluations.
-
----
 
 ## 8. Minimal Tryout (Non-Invasive)
 
@@ -212,5 +194,3 @@ ae init-repo                            # private state under ~/.ae/ (or --share
 ```
 
 Then run `/onboard-repo` inside your host to index the codebase, run `ae graph audit`, detect local `ae formal` tools, review and `ae trust approve` your checks once, and start `/engineer`. Remove cleanly anytime with `ae host remove --host claude-code`.
-
-[← Back to Write-ups](index.md)

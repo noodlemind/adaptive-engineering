@@ -1,13 +1,19 @@
-# Write-ups
+# Essays & Deep Dives
 
-Architectural deep-dives and engineering notes on Adaptive Engineering, agent harness design, formal verification, and deterministic SDLC gates.
+These essays explain the reasoning behind Adaptive Engineering: why it is built the way it is, how the parts fit together, and where the approach stops. Read them for the argument. For setup, start with [Getting started](../getting-started.md); for exact contracts, use the [reference pages](../adaptive-engineering.md#reference).
 
-## Essays
+## Harness design
 
-- **[Adaptive Engineering: A Deterministic Harness for Agentic SDLC](deterministic-harness-for-agentic-sdlc.md)** — Why prompt-only guardrails hit a ceiling across multi-session coding agents, how AE separates the host Engineer from the deterministic `ae` CLI kernel, the 7-layer Verification Ladder with Layer-4 formal V&V (`ae formal`, TLA+/TLC, and SMT), earned capability lifecycles, and where AE sits alongside agent runtimes and spec kits.
+### A Deterministic Harness for Agentic SDLC
 
-## Adding a write-up
+Longer prompts do not make a coding agent reliable across sessions, because the model that writes a change cannot also be the authority that gates and verifies it. This essay separates the two: the Engineer decides, and the deterministic `ae` harness checks the work and keeps the record.
 
-1. Add a Markdown file under `docs/write-ups/<slug>.md` and link it from this index.
-2. Register both the source path and permalink in [scripts/build-docs.mjs](../../scripts/build-docs.mjs).
-3. Add the source path to `on.pull_request.paths` and `on.push.paths` in [.github/workflows/docs.yml](../../.github/workflows/docs.yml).
+It covers:
+
+- the four failure modes that surface with any coding model;
+- how the delivery loop locks intent, gates edits and binds proof to the final bytes;
+- the seven-layer Verification Ladder, including formal checks with TLA+/TLC and SMT solvers through `ae formal`;
+- how capability and memory grow from verified evidence;
+- where AE sits next to agent hosts and spec kits, and what it does not claim.
+
+[Read A Deterministic Harness for Agentic SDLC](deterministic-harness-for-agentic-sdlc.md)

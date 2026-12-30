@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import YAML from 'yaml';
 
@@ -155,6 +156,36 @@ test('documentation triggers cover every canonical build input on PR and main pu
   }
   assert.equal(docs.on.workflow_dispatch.inputs.publish.default, false);
   assert.equal(docs.jobs.deploy.if, "(github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)");
+});
+
+test('documentation build publishes navigation, search and raw Markdown for every page', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-docs-build-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const output = path.join(directory, 'site');
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('scripts/build-docs.mjs', root)), output], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(result.status, 0, result.stderr);
+  const read = file => fs.readFileSync(path.join(output, file), 'utf8');
+  const navigation = JSON.parse(read('_data/navigation.json'));
+  assert.deepEqual(navigation.map(section => section.title), ['Get Started', 'Guides', 'Write-ups', 'Reference']);
+  const urls = navigation.flatMap(section => section.pages.map(page => page.url));
+  const records = JSON.parse(read('search-index.json'));
+  const markdown = fs.readdirSync(path.join(output, 'raw'), { recursive: true }).map(String).filter(file => file.endsWith('.md'));
+  assert.equal(new Set(urls).size, urls.length);
+  assert.equal(markdown.length, urls.length);
+  for (const url of urls) assert.ok(records.some(record => record.url === url && record.text), `search index missing ${url}`);
+  for (const file of markdown) {
+    const page = read(file);
+    const { title, permalink, markdown_path: markdownPath } = YAML.parse(/^---\n([\s\S]*?)\n---\n/.exec(page)[1]);
+    assert.ok(urls.includes(permalink), `navigation missing ${permalink}`);
+    assert.equal(markdownPath, `/raw/${file.split(path.sep).join('/')}`);
+    assert.doesNotMatch(page.replace(/```[\s\S]*?```/g, ''), /^# /m, `${file} repeats the heading the layout renders`);
+    const raw = read(path.join('raw', file));
+    assert.ok(raw.startsWith(`# ${title}\n\n`), `raw/${file} must open with the page title, not front matter`);
+    assert.doesNotMatch(raw, /\| relative_url \}\}/, `raw/${file} contains Liquid`);
+  }
+  assert.equal(YAML.parse(read('_config.yml')).optional_front_matter.enabled, false, 'raw Markdown must stay static');
+  const checkout = workflow('docs').jobs.build.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkout.with['fetch-depth'], 0, 'page dates need full history');
 });
 
 test('package qualification filters its inputs, cancels stale runs and keeps both exact archive installs', () => {
