@@ -271,9 +271,10 @@ const rerunHint = (id, declared) => {
  * unredacted), only structured fields: a 12-hex sha256 prefix of the title,
  * the severity when it is on the allowlist, and the line when it is an integer.
  */
-function findingMetadata(finding) {
+export function findingMetadata(finding) {
+  const title = typeof finding.title === 'string' ? finding.title.trim() : '';
   return {
-    title_sha256: typeof finding.title === 'string' && finding.title.trim() ? shortHash(finding.title.trim()) : null,
+    title_sha256: title ? shortHash(title) : null,
     severity: SEVERITIES.has(finding.severity) ? finding.severity : null,
     line: Number.isInteger(finding.line) && finding.line >= 1 && finding.line <= FINDING_LINE_MAX ? finding.line : null,
   };
@@ -476,8 +477,10 @@ function findingClusters(workspace, ctx) {
         const row = clusters.get(key) || { id: findingClusterId(key), category: perspectiveName(result.reviewer), file: checkoutFile(workspace, file) ?? `[unnamed:${shortHash(file)}]`, plans: new Set(), findings: 0, samples: [] };
         row.plans.add(plan);
         row.findings += 1;
-        const sample = findingMetadata(finding);
-        if (row.samples.length < FINDING_SAMPLE_CAP && !row.samples.some(seen => JSON.stringify(seen) === JSON.stringify(sample))) row.samples.push(sample);
+        if (row.samples.length < FINDING_SAMPLE_CAP) {
+          const sample = findingMetadata(finding);
+          if (!row.samples.some(seen => JSON.stringify(seen) === JSON.stringify(sample))) row.samples.push(sample);
+        }
         clusters.set(key, row);
       }
     }
