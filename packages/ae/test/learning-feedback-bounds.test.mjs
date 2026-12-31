@@ -5,10 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { consolidateCandidates, consolidateStatus } from '../lib/knowledge/consolidate.mjs';
-import { ensureStore, writeFeedbackConfig } from '../lib/knowledge/store.mjs';
+import { ensureStore, storeDir, writeFeedbackConfig } from '../lib/knowledge/store.mjs';
 import { loadLayeredLearnings } from '../lib/knowledge/overlay.mjs';
 import { readFileNoFollow } from '../lib/fs-safe.mjs';
 import { compactDecisions, decisionTask, hydrateArchivedDecision, latestArchivedReadiness, readinessIndexHealth } from '../lib/decision-archive.mjs';
@@ -125,9 +124,28 @@ test('exposure carries the delivered layer\'s version when a protected golden an
   assert.equal(both.entries[0].count, 1);
 });
 
+test('another orientation can publish while learning versions are being read', t => {
+  const c = seeded(t);
+  const options = { recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN };
+  const learnings = path.join(storeDir(c.ws, { home: c.home }), 'learnings');
+  const read = fs.readdirSync;
+  let started = false;
+  t.mock.method(fs, 'readdirSync', (dir, ...args) => {
+    if (dir === learnings && !started) {
+      started = true;
+      recordExposure({ ...options, delivered: ['logic/second'] });
+    }
+    return read(dir, ...args);
+  });
+  recordExposure({ ...options, delivered: [c.id] });
+  const { entries } = readExposure(c.ws, PLAN, { home: c.home });
+  assert.deepEqual(entries.map(entry => entry.id).sort(), [c.id, 'logic/second'].sort());
+  assert.equal(entries.find(entry => entry.id === c.id).version, c.version);
+});
+
 test('concurrent orientations for one plan do not lose exposure updates', async t => {
   const c = seeded(t);
-  const module = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../lib/learning-feedback.mjs');
+  const module = new URL('../lib/learning-feedback.mjs', import.meta.url).href;
   const script = `const { recordExposure } = await import(${JSON.stringify(module)});
 const [ws, home, plan, prefix] = process.argv.slice(1);
 for (let i = 0; i < 25; i++) recordExposure({ recordRoot: ws, workspace: ws, home, planPath: plan, delivered: [{ id: prefix + '/item-' + String(i).padStart(2, '0') }] });`;

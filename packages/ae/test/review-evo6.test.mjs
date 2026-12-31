@@ -523,6 +523,7 @@ test('completion retries preserve one receipt and never rerun checks or replace 
   assert.equal(first.status, 0, first.stderr || first.stdout);
   const receipt = JSON.parse(first.stdout);
   const stored = () => fs.readdirSync(f.home, { recursive: true })
+    .map(file => file.split(path.sep).join('/'))
     .filter(file => /(?:evidence|learning|completions|operations|reviews)\/.*\.json$/.test(file))
     .map(file => [file, fs.statSync(path.join(f.home, file)).mtimeMs]).sort();
   const before = stored();

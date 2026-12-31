@@ -72,6 +72,8 @@ export function readExposure(recordRoot, planPath, { home } = {}) {
 export function recordExposure(options) {
   const { recordRoot, planPath, delivered, home } = options;
   if (!planPath || !Array.isArray(delivered) || !delivered.length) return null;
+  // Resolving learning versions can run Git. The exposure lock only protects the plan's record.
+  const versions = learningVersions(options);
   // Serialize read/merge/publish so concurrent orientations for one plan cannot drop each other's entries.
   const runtimeDir = ensureCheckoutRuntimeDir(recordRoot, { home });
   const full = runtimeDir && assertNoSymlinkAncestors(runtimeDir, exposureRel(planPath));
@@ -79,14 +81,13 @@ export function recordExposure(options) {
   fs.mkdirSync(path.dirname(full), { recursive: true });
   const lock = acquireFileLock(path.join(path.dirname(full), `.${path.basename(full)}.lock`));
   try {
-    return mergeExposure(options);
+    return mergeExposure(options, versions);
   } finally {
     releaseFileLock(lock);
   }
 }
 
-function mergeExposure({ recordRoot, workspace, home, planPath, delivered, branchKey = null, now = new Date() }) {
-  const versions = learningVersions({ workspace, home });
+function mergeExposure({ recordRoot, home, planPath, delivered, branchKey = null, now = new Date() }, versions) {
   const at = now.toISOString();
   const prior = readExposure(recordRoot, planPath, { home });
   // One entry per learning ID, layer, and branch key. A golden learning and a

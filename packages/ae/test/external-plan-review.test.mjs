@@ -210,6 +210,73 @@ test('in-process document review uses the selected custom home for an external p
   assert.equal(assembled.coverage.complete, true, JSON.stringify(assembled.coverage));
 });
 
+test('a bound document review accepts an alias above its state home but rejects a redirected plan within it', t => {
+  const f = fixture(t);
+  const plan = loadPlan(f.ws, f.plan, { home: f.home });
+  assert.ok(plan);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-review-alias-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const alias = path.join(temp, 'alias');
+  fs.symlinkSync(f.dir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const file = path.join(alias, path.relative(fs.realpathSync.native(f.dir), fs.realpathSync.native(f.plan)));
+  const ref = { origin: 'project-plan', path: file };
+  assert.equal(readReviewFile(f.ws, ref, { plan }), fs.readFileSync(f.plan, 'utf8'));
+  const redirected = path.join(path.dirname(f.plan), 'redirected.md');
+  fs.symlinkSync(f.plan, redirected, 'file');
+  assert.equal(readReviewFile(f.ws, { ...ref, path: path.join(path.dirname(file), 'redirected.md') }, { plan }), null);
+});
+
+test('a link below the state home cannot re-enter the same plan store', t => {
+  const f = fixture(t);
+  const link = path.join(path.dirname(f.plan), 'back');
+  const alias = path.join(f.dir, 'into-plans');
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(f.dir, link, kind);
+  fs.symlinkSync(path.dirname(f.plan), alias, kind);
+  const plan = loadPlan(f.ws, f.plan, { home: f.home });
+  const suffix = path.relative(fs.realpathSync.native(f.dir), fs.realpathSync.native(f.plan));
+  for (const entry of [link, path.join(alias, 'back')]) {
+    const file = path.join(entry, suffix);
+    assert.equal(fs.readFileSync(file, 'utf8'), fs.readFileSync(f.plan, 'utf8'));
+    assert.throws(() => selectedDocumentSources(f.ws, [file], { home: f.home }), /current project store/);
+    assert.equal(readReviewFile(f.ws, { origin: 'project-plan', path: file }, { plan }), null);
+  }
+});
+
+test('a packet becomes stale when an alias starts crossing the plan store, even with unchanged bytes', t => {
+  const f = fixture(t);
+  const alias = path.join(f.dir, 'above');
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  const plans = path.dirname(f.plan);
+  fs.mkdirSync(alias);
+  fs.symlinkSync(f.dir, path.join(alias, 'back'), kind);
+  fs.symlinkSync(f.dir, path.join(plans, 'back'), kind);
+  const file = path.join(alias, 'back', path.relative(fs.realpathSync.native(f.dir), fs.realpathSync.native(f.plan)));
+  const prepared = f.cli('review', 'prepare', '--domain', 'document', '--file', file, '--base', 'HEAD');
+  assert.equal(prepared.status, 0, prepared.stderr + prepared.stdout);
+  fs.renameSync(alias, alias + '-saved');
+  fs.symlinkSync(plans, alias, kind);
+  assert.equal(fs.realpathSync.native(file), fs.realpathSync.native(f.plan));
+  const stale = f.assemble(JSON.parse(prepared.stdout));
+  assert.equal(stale.status, 2, stale.stderr + stale.stdout);
+  assert.match(stale.stderr + stale.stdout, /stale|changed/);
+});
+
+test('a redirected plans directory cannot authorize files from a sibling project', t => {
+  const f = fixture(t);
+  const sibling = path.join(f.home, 'projects', 'sibling', 'plans');
+  const file = path.join(sibling, 'private.md');
+  fs.mkdirSync(sibling, { recursive: true });
+  fs.writeFileSync(file, 'Sibling document');
+  const root = path.dirname(f.plan);
+  fs.renameSync(root, root + '-saved');
+  fs.symlinkSync(sibling, root, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => selectedDocumentSources(f.ws, [file], { home: f.home }), /current project store/);
+  const result = f.cli('review', 'prepare', '--domain', 'document', '--file', file, '--base', 'HEAD');
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(result.stdout + result.stderr, /Sibling document/);
+});
+
 test('in-process plan-bound document review uses explicit home for a custom-home plan file', t => {
   const f = fixture(t);
   const prior = { AE_HOME: process.env.AE_HOME, HARNESS_HOME: process.env.HARNESS_HOME, COPILOT_HOME: process.env.COPILOT_HOME };

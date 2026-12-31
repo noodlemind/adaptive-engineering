@@ -105,21 +105,30 @@ function projectPlanLocation(workspace, file, { plan, home } = {}) {
   if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.(?:md|hplan)$/.test(file) || /[\0\r\n]/.test(file)) return null;
   home = plan ? planHome(workspace, plan, home) : (home || harnessGlobalHome());
   const raw = path.resolve(file);
-  let full;
+  if (path.isAbsolute(path.relative(home, raw))) return null;
   try {
-    const rawHome = [home, harnessGlobalHome()].find(candidate => {
-      const relative = path.relative(candidate, raw);
-      return relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) && canonicalPath(candidate) === canonicalPath(home);
-    });
-    if (!rawHome || !assertNoSymlinkAncestors(rawHome, path.relative(rawHome, raw))) return null;
-    full = canonicalPath(raw);
+    const canonicalHome = canonicalPath(home);
+    const plans = externalPlansDir(workspace, { home });
+    if (!assertNoSymlinkAncestors(home, path.relative(home, plans))) return null;
+    let rawHome = canonicalHome;
+    if (!raw.startsWith(canonicalHome + path.sep)) {
+      rawHome = path.parse(raw).root;
+      for (const part of path.relative(rawHome, path.dirname(raw)).split(path.sep)) {
+        const prefix = canonicalPath(rawHome);
+        if (prefix === canonicalHome) break;
+        // An alias above home must not enter the store and then loop back to home.
+        if (prefix.startsWith(canonicalHome + path.sep)) return null;
+        rawHome = path.join(rawHome, part);
+      }
+      if (canonicalPath(rawHome) !== canonicalHome) return null;
+    }
+    if (!assertNoSymlinkAncestors(rawHome, path.relative(rawHome, raw))) return null;
+    const root = canonicalPath(plans);
+    const full = canonicalPath(raw);
+    const rel = path.relative(root, full);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+    return { root: canonicalHome, rel: path.relative(canonicalHome, full), full };
   } catch { return null; }
-  let root;
-  try { root = canonicalPath(externalPlansDir(workspace, { home })); } catch { return null; }
-  const rel = path.relative(root, full);
-  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-  const canonicalHome = canonicalPath(home);
-  return { root: canonicalHome, rel: path.relative(canonicalHome, full), full };
 }
 
 /** Rederive the selected project's store rather than trusting a root in a packet. */

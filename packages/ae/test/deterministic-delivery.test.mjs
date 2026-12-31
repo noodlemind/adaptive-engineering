@@ -277,7 +277,7 @@ test('publication can recover after previously reported partial index recovery i
 });
 
 export function deliveryFixture(t, runtimeRoot = root) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-delivery-'));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-delivery-')));
   const ws = path.join(dir, 'product');
   const home = path.join(dir, 'home');
   const copilot = path.join(dir, 'copilot');

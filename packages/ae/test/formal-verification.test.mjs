@@ -230,9 +230,9 @@ test('detectFormalTools discovers installed binaries from PATH without downloadi
 
   const detected = detectFormalTools({ env: { PATH: dir }, platform: process.platform });
   assert.equal(detected.tools.z3.installed, true);
-  assert.equal(detected.tools.z3.path, fakeZ3);
+  assert.equal(fs.realpathSync.native(detected.tools.z3.path), fakeZ3);
   assert.equal(detected.tools.quint.installed, true);
-  assert.equal(detected.tools.quint.path, fakeQuint);
+  assert.equal(fs.realpathSync.native(detected.tools.quint.path), fakeQuint);
   assert.equal(detected.tools.cbmc.installed, false);
 });
 
