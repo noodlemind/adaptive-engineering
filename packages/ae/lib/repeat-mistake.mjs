@@ -80,8 +80,9 @@ function rowsFromExposure(entries, { learnings, context }) {
 export function repeatEvidenceFromServed({ workspace, home, session, delivered, planPath = null }) {
   let served = [];
   try {
-    const exposed = planPath ? readExposure(planRecordRoot(workspace), planPath, { home }) : null;
-    if (exposed) {
+    if (planPath) {
+      const exposed = readExposure(planRecordRoot(workspace), planPath, { home });
+      if (!exposed) return [];
       served = rowsFromExposure(exposed.entries, loadLayeredLearnings({ workspace, home }));
     } else {
       const files = Array.isArray(session?.files) ? session.files : [];

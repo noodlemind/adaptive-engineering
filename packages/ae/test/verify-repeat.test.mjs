@@ -21,12 +21,12 @@ const WHY = 'a joined string builds the query';
 const BAD = 'export const value = 1;\n// handler uses Raw Concatenation today\n';
 const CLEAR = 'export const value = 1;\n// uses parameterized queries\n';
 
-function ctx() {
+function ctx(planOptions) {
   const ws = trackWorkspaceSolutions(fs.mkdtempSync(path.join(os.tmpdir(), 'verify-repeat-ws-')));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-repeat-home-'));
   const harnessHome = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-repeat-hh-'));
   writeChecks(ws, { 'unit-tests': { command: [process.execPath, '-e', 'process.exit(0)'] } });
-  const plan = writeVersionedPlan(ws);
+  const plan = writeVersionedPlan(ws, planOptions);
   initGit(ws);
   return { ws, home, harnessHome, plan };
 }
@@ -101,6 +101,7 @@ function teachAudit(c, shows) {
   assert.equal(gate.status, 0, gate.stderr + gate.stdout);
   const found = harness(c, ['orient', '--query', claim]);
   assert.equal(found.status, 0, found.stderr + found.stdout);
+  return JSON.parse(found.stdout);
 }
 
 function stop(c, enforcement) {
@@ -298,6 +299,18 @@ test('verify distinguishes an addition inside a hunk from a Git path header', ()
   assert.equal(JSON.parse(repeated.stdout).outcome, 'repeated-mistake');
 });
 
+test('verify ignores a correction that ranked but did not fit in the plan context', () => {
+  const c = ctx({ intent: 'Validate the stored invoice. '.repeat(34) });
+  const found = teachAudit(c, 'replaceRow');
+  assert.equal(found.activePlan.path, c.plan);
+  assert.ok(found.learnings.some(row => row.id === 'sql/save-skips-the-audit-stamp'));
+  assert.deepEqual(found.deliveredLearnings, []);
+  fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), 'replaceRow(row);\n');
+  const passed = verify(c);
+  assert.equal(passed.status, 0, passed.stderr + passed.stdout);
+  assert.equal(JSON.parse(passed.stdout).outcome, 'passed');
+});
+
 test('verify keeps a passed diff when the served correction is edited afterward', () => {
   const c = ctx();
   teachAudit(c, 'replaceRow');
@@ -383,6 +396,27 @@ test('an instruction is not a diff predicate', () => {
   assert.equal(gate.status, 0, gate.stderr + gate.stdout);
   const found = harness(c, ['orient', '--query', claim]);
   assert.equal(found.status, 0, found.stderr + found.stdout);
+  const passed = verify(c);
+  assert.equal(passed.status, 0, passed.stderr + passed.stdout);
+  assert.equal(JSON.parse(passed.stdout).outcome, 'passed');
+});
+
+test('a compact read returns the correction it checks and never substitutes a later edit', () => {
+  const c = ctx();
+  teach(c);
+  const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
+  assert.equal(gate.status, 0, gate.stderr + gate.stdout);
+  const read = harness(c, ['orient', '--read', '--context-version', '2', '--compact', '--query', TRIGGER]);
+  assert.equal(read.status, 0, read.stderr + read.stdout);
+  assert.equal(JSON.parse(read.stdout).recalledLearnings[0].shows, 'Raw Concatenation');
+  fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), BAD);
+  assert.equal(JSON.parse(verify(c).stdout).outcome, 'repeated-mistake');
+  const learning = listLearnings(storeDir(c.ws, { home: c.harnessHome })).find(row => row.id === 'sql/raw-concatenation');
+  const before = fs.readFileSync(learning.file, 'utf8');
+  const edited = before.replace('shows: "Raw Concatenation"', 'shows: "parameterized queries"');
+  assert.notEqual(edited, before);
+  fs.writeFileSync(learning.file, edited);
+  fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), CLEAR);
   const passed = verify(c);
   assert.equal(passed.status, 0, passed.stderr + passed.stdout);
   assert.equal(JSON.parse(passed.stdout).outcome, 'passed');
