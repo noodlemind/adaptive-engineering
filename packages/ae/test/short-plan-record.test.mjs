@@ -115,7 +115,7 @@ test('plan-new rejects a scope that parses to no path', () => {
   const c = coldRepo();
   const previousHome = useHome(c);
   try {
-    for (const impacted of ['./', '././']) {
+    for (const impacted of ['./', '././', '.', './.']) {
       const created = harness(c, [
         'plan-new',
         '--goal', GOAL,
@@ -128,7 +128,7 @@ test('plan-new rejects a scope that parses to no path', () => {
       assert.match(created.stderr, /--impacted/);
       assert.deepEqual(planFiles(externalPlansDir(c.ws)), []);
     }
-    for (const scope of [['./'], ['././']]) {
+    for (const scope of [['./'], ['././'], ['.'], ['./.']]) {
       const decision = path.join(c.home, 'short-scope.json');
       fs.writeFileSync(decision, JSON.stringify({
         version: 1,
@@ -143,6 +143,21 @@ test('plan-new rejects a scope that parses to no path', () => {
       assert.match(filed.stderr, /non-empty scope/);
       assert.deepEqual(planFiles(externalPlansDir(c.ws)), []);
     }
+  } finally {
+    removeRepo(c, previousHome);
+  }
+});
+
+test('short plans reject paths outside the checkout and paths that would split the Markdown list', () => {
+  const c = coldRepo();
+  const previousHome = useHome(c);
+  try {
+    for (const file of ['../other.js', './C:\\other.js', '/tmp/other.js', 'src/a` `src/b', 'one\ntwo']) {
+      const result = harness(c, ['plan-new', '--goal', GOAL, '--acceptance', ACCEPTANCE, '--constraint', CONSTRAINT, '--impacted', file, '--json']);
+      assert.notEqual(result.status, 0, file);
+      assert.match(result.stderr, /scope|impacted/);
+    }
+    assert.deepEqual(planFiles(externalPlansDir(c.ws)), []);
   } finally {
     removeRepo(c, previousHome);
   }

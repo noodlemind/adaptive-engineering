@@ -1063,11 +1063,11 @@ registerCommand({
     args: {
     positionals: [],
     flags: [
-      { name: '--file', type: 'string', valueName: 'decision.json', description: 'Version 1 full or short creation decision, or - to read that JSON from stdin; owns dates, IDs, headings and bindings' },
+      { name: '--file', type: 'string', valueName: 'decision.json', description: 'version 1 full or short decision, or - for JSON on stdin. Short decisions require a non-empty scope' },
       { name: '--type', type: 'string', valueName: 't', description: 'feat|fix|docs|refactor|chore', required: true, default: null, tui: 'prompt' },
       { name: '--slug', type: 'string', valueName: 's', description: 'lowercase-hyphen slug', required: true, default: null, tui: 'prompt' },
       { name: '--intent', type: 'string', valueName: 'text', description: 'one-line intent', required: true, default: null, tui: 'prompt' },
-      { name: '--goal', type: 'string', valueName: 'text', description: 'short plan goal; requires --acceptance and --constraint', required: false, default: null, tui: 'cli-only' },
+      { name: '--goal', type: 'string', valueName: 'text', description: 'short plan goal requiring --acceptance, --constraint and --impacted', required: false, default: null, tui: 'cli-only' },
       { name: '--acceptance', type: 'string', valueName: 'text', description: 'short plan acceptance criterion (repeatable)', required: false, default: null, tui: 'cli-only' },
       { name: '--constraint', type: 'string', valueName: 'text', description: 'short plan constraint (repeatable)', required: false, default: null, tui: 'cli-only' },
       { name: '--verification-check', type: 'string', valueName: 'name', description: 'configured named check (required when several are configured)', required: false, default: null, tui: 'prompt' },
