@@ -8,7 +8,6 @@ import {
   appendLedger,
   readLedger,
   listLearnings,
-  commitStore,
   normalizeSlug,
   repoId,
   parseLearningFrontmatter,
@@ -17,7 +16,6 @@ import {
   readGovernance,
   appendGovernance,
   serializeLearning,
-  inertLine,
   provenanceLines,
   provenanceBytes,
   correctionLines,
@@ -26,7 +24,7 @@ import {
 import { deriveGitContext, isDetachedKey } from '../git-context.mjs';
 import { MAX_OPS_PER_RUN, LEARNING_BYTE_CAP, QUARANTINE_THRESHOLD, DOMAIN_ACTIVE_CAP, isActiveFm, collectEpisodes, splitLedger } from './consolidate.mjs';
 import { scanSecrets } from '../secret-scan.mjs';
-import { absorbOrAbort, mirrorLearnings } from './admin.mjs';
+import { absorbOrAbort, mirrorLearnings, rebuildIndex, todayClamped } from './admin.mjs';
 import { parseMergedFrom } from './listing.mjs';
 import { resolveWriteLayer, ensureBucket, migrateRenamedBucket, episodeEligibleForLayer, storeHasBuckets } from './layer.mjs';
 import { bucketDirFor, readBucketMeta, bucketAncestryOk, isSafeBucketKey } from './overlay.mjs';
@@ -34,6 +32,8 @@ import { readFileNoFollow, assertNoSymlinkAncestors } from '../fs-safe.mjs';
 import { readLearningFile, writeLearningFile, writeStoreFile, readStoreFile } from './store-io.mjs';
 import { episodeResolveRoots } from '../project-layout.mjs';
 import { APPLICABILITY_VERSION, MAX_SOURCE_BINDINGS, applicabilityLines, applicabilityBytes, captureSourceBindings } from './applicability.mjs';
+
+export { rebuildIndex, todayClamped };
 
 const FILE_TOUCHING = new Set(['ADD', 'STRENGTHEN', 'SUPERSEDE', 'MERGE']);
 
@@ -94,12 +94,6 @@ function yamlQuote(v) {
     .replace(/\n/g, '\\n')
     .replace(/\r/g, '\\r')
     .replace(/\t/g, '\\t')}"`;
-}
-
-export function todayClamped() {
-  // Today's date, ISO-truncated to the day. (Not actually clamped against
-  // anything — a real clock-skew guard would need an external reference.)
-  return new Date().toISOString().slice(0, 10);
 }
 
 /**
@@ -729,11 +723,11 @@ export function applyOps({
 
   let parsed;
   try {
-    parsed = operations || JSON.parse(readFileNoFollow(opsPath, { maxBytes: 1024 * 1024 }));
-  } catch (err) {
-    return { applied: [], governed: [], rejected: [fail('E_SCHEMA', `unreadable ops file: ${err.message}`)], committed: false, exitCode: 1 };
+    parsed = operations ?? JSON.parse(readFileNoFollow(opsPath, { maxBytes: 1024 * 1024 }) ?? '');
+  } catch {
+    return { applied: [], governed: [], rejected: [fail('E_SCHEMA', 'ops file must be readable JSON')], committed: false, exitCode: 1 };
   }
-  if (parsed.schema !== 1 || !Array.isArray(parsed.ops)) {
+  if (parsed?.schema !== 1 || !Array.isArray(parsed.ops)) {
     return { applied: [], governed: [], rejected: [fail('E_SCHEMA', 'ops file must be { schema: 1, ops: [...] }')], committed: false, exitCode: 1 };
   }
 
@@ -819,7 +813,7 @@ export function applyOps({
     };
   }
 
-  function runOnce({ dir, git, recordCheckpoint = () => {}, rollbackToCheckpoint = () => false, rollbackUncommitted = () => false }) {
+  function runOnce({ dir, git, commitCheckpoint, rollbackToCheckpoint = () => false, rollbackUncommitted = () => false }) {
     if (operationReceipt) {
       const file = path.join(dir, 'operations', `${operationReceipt.id}.json`);
       const text = readStoreFile(file);
@@ -902,14 +896,13 @@ export function applyOps({
           }
         }
         appendLedger(dir, entries);
-        const commitRes = commitStore(dir, `consolidate: record failure ${code}`);
+        const commitRes = commitCheckpoint(`consolidate: record failure ${code}`);
         if (!commitRes.ok) {
           if (!rollbackUncommitted()) {
             unrecoverable = `strike recording failed to commit (${commitRes.stderr || 'git commit failed'}) and could not be rolled back`;
           }
           return `strike recording failed to commit: ${commitRes.stderr || 'git commit failed'}`;
         }
-        recordCheckpoint();
       } catch (err) {
         if (err instanceof StoreTransactionAbort) throw err;
       } finally {
@@ -1694,34 +1687,36 @@ export function applyOps({
     return { applied: result.applied, rejected: result.rejected, committed: false, exitCode: 0, dryRun: true, governed: result.governed };
   }
 
-    const tx = withStoreTransaction(
+  const tx = withStoreTransaction(
     workspace,
     {
       home,
       label: 'consolidate: apply',
-            afterCommit: ({ result }) => {
+      afterCommit: ({ result }) => {
         if (result?.kind === 'reject') return;
         mirrorLearnings({ workspace, home, log });
       },
     },
-    ({ dir, git, recordCheckpoint, rollbackToCheckpoint, rollbackUncommitted }) => {
-        deriveRouting();
-        try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
-    } catch (err) {
-      if (err instanceof StoreTransactionAbort) throw err;
-      // best effort — any OTHER hand-edit absorb failure must never block applyOps.
+    ({ dir, git, requireOwnership, commitCheckpoint, rollbackToCheckpoint, rollbackUncommitted }) => {
+      deriveRouting();
+      requireOwnership();
+      try {
+        absorbOrAbort({ workspace, home, log, commitCheckpoint });
+      } catch (err) {
+        if (err instanceof StoreTransactionAbort) throw err;
+        // best effort — any OTHER hand-edit absorb failure must never block applyOps.
+      }
+      const { mode: freshMode } = readStoreConfig(workspace, { home });
+      if (freshMode !== 'on' && !(freshMode === 'suggest' && approve)) {
+        const reason =
+          freshMode === 'suggest'
+            ? 'knowledge mode is suggest — review the ops JSON, then re-run apply with --yes'
+            : `knowledge mode is ${freshMode} — run: ae knowledge on`;
+        return { kind: 'reject', applied: [], governed: [], rejected: [{ code: 'E_MODE', reason }], committed: false, exitCode: 2 };
+      }
+      return runOnce({ dir, git, commitCheckpoint, rollbackToCheckpoint, rollbackUncommitted });
     }
-    const { mode: freshMode } = readStoreConfig(workspace, { home });
-    if (freshMode !== 'on' && !(freshMode === 'suggest' && approve)) {
-      const reason =
-        freshMode === 'suggest'
-          ? 'knowledge mode is suggest — review the ops JSON, then re-run apply with --yes'
-          : `knowledge mode is ${freshMode} — run: ae knowledge on`;
-      return { kind: 'reject', applied: [], governed: [], rejected: [{ code: 'E_MODE', reason }], committed: false, exitCode: 2 };
-    }
-    return runOnce({ dir, git, recordCheckpoint, rollbackToCheckpoint, rollbackUncommitted });
-  });
+  );
 
   if (!tx.ok) {
     if (tx.locked) {
@@ -1743,13 +1738,16 @@ export function applyOps({
     return { applied: inner.applied, governed: inner.governed, rejected: inner.rejected, committed: false, exitCode: inner.exitCode, ...staleExtra };
   }
 
-    return {
+  const indexRoot = inner.layer === 'branch' && isSafeBucketKey(inner.bucketKey)
+    ? bucketDirFor(tx.dir, inner.bucketKey)
+    : tx.dir;
+  return {
     applied: inner.applied,
     rejected: inner.rejected,
     committed: tx.committed,
     exitCode: 0,
     storeDir: tx.dir,
-    indexPath: path.join(tx.dir, 'INDEX.md'),
+    indexPath: path.join(indexRoot, 'INDEX.md'),
     governed: inner.governed,
     layer: inner.layer,
     bucketKey: inner.bucketKey ?? null,
@@ -1812,19 +1810,4 @@ function composeStrengthenedLearning(target, op, workspace, copilotHome, home) {
         provenance: { commit: fm.commit, branch: fm.branch, base: fm.base },
   });
   return content;
-}
-
-export function rebuildIndex(dir) {
-  const active = listLearnings(dir).filter((l) => isActiveFm(l.fm));
-  const lines = [
-    '# Learnings Index',
-    '',
-    '_Rebuilt by `ae consolidate --apply`. One line per active learning._',
-    '',
-        ...active.map((l) => `- [${l.id}] ${inertLine(l.fm.trigger || '')}`),
-    '',
-  ];
-    if (!writeStoreFile(path.join(dir, 'INDEX.md'), lines.join('\n'))) {
-    throw new Error(`refused to rebuild ${path.join(dir, 'INDEX.md')} — the path does not resolve safely inside the knowledge store`);
-  }
 }

@@ -61,14 +61,16 @@ export function buildLearningsLines(learnings) {
     const applies = l.applies ? ` applies ${inertLine(redactSecrets(l.applies))}` : '';
     const doesNot = l.does_not_apply ? ` does not apply ${inertLine(redactSecrets(l.does_not_apply))}` : '';
     const applicability = l.applicability ? ` [applicability: ${['current', 'needs-review', 'unknown'].includes(l.applicability.state) ? l.applicability.state : 'unknown'}; source bindings only]` : '';
+    const shows = l.shows ? ` shows ${inertLine(redactSecrets(l.shows))}` : '';
     lines.push(
-      `- [${l.id}]${layerMark}${fence}${applicability} ${inertLine(redactSecrets(l.trigger))} → ${inertLine(redactSecrets(l.claimLine))}${applies}${doesNot}`
+      `- [${l.id}]${layerMark}${fence}${applicability} ${inertLine(redactSecrets(l.trigger))} → ${inertLine(redactSecrets(l.claimLine))}${shows}${applies}${doesNot}`
     );
   }
   return lines;
 }
 
 const LEARNINGS_HEADER = '## Learnings (memory)';
+const BLOCKED_PACK = '# Harness Context Pack\n\n## Context blocked\nThe goal, constraints or intent sources exceed this pack budget. Read the full plan and `ae orient --read --context-version 2` before editing.\n\n## Next tools\n- `ae orient --read --context-version 2`\n';
 const TRUNCATION_MARKER = '…(truncated to 2KB budget)';
 
 export function learningsSectionBytes(packBody) {
@@ -323,7 +325,9 @@ function fitDeliveryPack(body, planPath) {
   }
   if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
   body = body.replace(/\n---\n_Turn context[^\n]*\n?/, '\n');
-  // Keep the first learning and first two neighborhood files whenever possible.
+  // The change neighborhood leaves before learning rows, so a later row can stay with its id, layer mark, and shows or claim.
+  if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) body = removeSection(body, '## Change neighborhood');
+  if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
   const learningRows = body.match(/^- \[[^\n]+/gm) || [];
   for (const row of learningRows.slice(1).reverse()) {
     if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
@@ -332,14 +336,14 @@ function fitDeliveryPack(body, planPath) {
     body = body.replace(/^Retrieved learnings:.*$/m, `Retrieved learnings: ${shown.join(', ')}`);
   }
   if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
-  for (const heading of ['## Routing', '## Change neighborhood', '## Learnings (memory)', '## Next tools', '## Worktree']) {
+  for (const heading of ['## Routing', '## Learnings (memory)', '## Next tools', '## Worktree']) {
     if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
     body = removeSection(body, heading);
   }
   if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
   // An oversized contract is an explicit read barrier, never a partial goal
   // presented as sufficient editing context.
-  return '# Harness Context Pack\n\n## Context blocked\nThe goal, constraints or intent sources exceed this pack budget. Read the full plan and `ae orient --read --context-version 2` before editing.\n\n## Next tools\n- `ae orient --read --context-version 2`\n';
+  return BLOCKED_PACK;
 }
 
 function placeBeforeHeading(body, heading, block) {
@@ -375,24 +379,24 @@ function fitPinnedIntent(body) {
     '## Plan view (current phase)',
     '### Intent Contract (excerpt)',
     '## Recall (top matches)',
-    '## Learnings (memory)',
     '## Plans',
+    '## Change neighborhood',
+    '## Repo map (code orientation)',
   ];
   const over = () => Buffer.byteLength(body, 'utf8') > MAX_BYTES;
   for (const heading of drops) {
     if (!over()) return body;
-    body = heading === '## Learnings (memory)' ? trimLearningRows(body) : removeSection(body, heading);
+    body = removeSection(body, heading);
   }
   if (over()) body = body.replace(/\n- blocked:[^\n]*/, '');
+  if (over()) body = trimLearningRows(body);
   const later = [
-    '## Change neighborhood',
-    '## Repo map (code orientation)',
     '## Next tools',
     '## Worktree',
   ];
   for (const heading of later) {
     if (!over()) return body;
-    body = heading === '## Learnings (memory)' ? trimLearningRows(body) : removeSection(body, heading);
+    body = removeSection(body, heading);
   }
   if (over()) body = removeSection(body, '## Routing');
   if (!over()) return body;
@@ -424,10 +428,10 @@ function trimLearningRows(body) {
 function clipUnpinned(body) {
   const intentAt = headingAt(body, '## Intent sources');
   const gateAt = headingAt(body, '## Gate (preview)');
-  if (intentAt === -1 || gateAt < intentAt) return body;
+  if (intentAt === -1 || gateAt < intentAt) return BLOCKED_PACK;
   const pinned = body.slice(intentAt, gateAt);
   const passAt = body.indexOf('\n- pass:', gateAt);
-  if (passAt === -1) return body;
+  if (passAt === -1) return BLOCKED_PACK;
   const passEnd = body.indexOf('\n', passAt + 1);
   let gateEnd = passEnd === -1 ? body.length : passEnd;
   if (body.startsWith('\n- coverage:', gateEnd)) {

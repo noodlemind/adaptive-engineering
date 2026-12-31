@@ -253,6 +253,8 @@ flowchart LR
 
 A person can confirm, dispute, retire or promote a learning with `ae learning`. The governance ledger records each decision and reapplies it when learnings are rebuilt. Insights from unverified investigation (`ae compound --insight`) stay separate and are never promoted automatically.
 
+On the first write to a local Git store, AE saves the files and Git index in memory so it can undo a failed commit. If it cannot safely read that snapshot, it stops before changing the settings or learnings. In an initialized store a failed settings change restores the previous local settings and index, even if Git had skipped the file. It leaves unrelated edits in place.
+
 ### Feedback on recall and review
 
 AE records which learnings each context pack delivered for a plan. When the work finishes, the learning decision can mark each one `helped`, `irrelevant` or `wrong`, and each review finding `fixed` or `dismissed`. The Harness checks every ID against what the plan actually saw, then writes an immutable record under `~/.ae/projects/<repo-id>/feedback/` that all worktrees share.
@@ -265,7 +267,9 @@ AE records which learnings each context pack delivered for a plan. When the work
 | `suggest` | Shows verdicts to `/consolidate`, adds exposure and verdict counts to `ae learnings` and `ae knowledge status`, and has `ae doctor` point out learnings delivered five or more times without helping |
 | `on` | Also makes consolidation due when a learning was judged `wrong`, and puts disputed learnings first |
 
-Exposure counts cover the current worktree and are lower bounds. Feedback never retires, disputes, confirms or promotes a learning by itself.
+When verifying a plan, AE checks for a repeated mistake only if the context pack or orientation read delivered that version of the correction. A correction that ranked highly but did not fit cannot trigger the check. Agent summaries can replace learnings with a count, so AE skips delivery credit for those reads. For branch learnings, the delivery must also match the current branch.
+
+Exposure counts are lower bounds for this worktree. For branch learnings, AE counts only records that identify the current branch. Feedback never retires, disputes, confirms or promotes a learning by itself.
 
 ### Re-checking learnings
 

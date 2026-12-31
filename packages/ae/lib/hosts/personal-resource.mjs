@@ -3,14 +3,14 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from '../fs-safe.mjs';
-import { validatePrimitiveContent } from '../resource-validation.mjs';
+import { validatePrimitiveContent } from '../primitive-content.mjs';
 import { createHostSkill, personalHostBinding } from './personal-skill.mjs';
 import { nativeAgentAsset, nativeInstructionAsset, splitNativeSource } from './native-resource.mjs';
 import { discoverCapabilities, discoveryPolicy } from '../capability-catalog.mjs';
 import { runHostSetup } from './setup.mjs';
 import { personalResourceAuthorization, personalResourcePermissions } from './personal-authorization.mjs';
 import { registeredPath } from '../local-primitives.mjs';
-import { withPlanUpdateLock } from '../plan-update.mjs';
+import { withPlanUpdateLock } from '../file-lock.mjs';
 import { getCorpusRoot } from '../assets.mjs';
 import { LOCK_NAME, readLock } from '../lock.mjs';
 

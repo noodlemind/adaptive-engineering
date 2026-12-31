@@ -8,6 +8,7 @@ import { harnessGlobalHome } from '../paths.mjs';
 import { resolveWriteLayer, episodeEligibleForLayer, storeHasBuckets } from './layer.mjs';
 import { bucketDirFor, isSafeBucketKey, listBuckets, loadLayeredLearnings } from './overlay.mjs';
 import { feedbackState, feedbackSummary, feedbackColumns, feedbackOrder } from '../learning-feedback.mjs';
+import { deriveGitContext } from '../git-context.mjs';
 import { recheckState, recheckSummary, recheckDue, RECHECK_STATUS_PRESELECT } from '../learning-recheck.mjs';
 import { validLearningScope } from '../../corpus/hooks/lib/decision-staging.mjs';
 import { scanSecrets } from '../secret-scan.mjs';
@@ -360,21 +361,21 @@ function recheckView({ workspace, home, state, resolved, preselect, scope = 'ful
   // Golden plus the current branch bucket, whichever layer the caller routes to,
   // so status and packets see the same learnings. A subordinate branch twin of
   // a protected golden learning is not a separate learning.
-  let learnings = [], allLearnings = [];
+  let learnings = [], allLearnings = [], branchKey = null;
   try {
     const layered = loadLayeredLearnings({ workspace, home });
     learnings = activeLearnings(layered.learnings.filter(l => !l.subordinate));
     const dir = storeDir(workspace, { home });
-    const key = layered.context?.branchKey;
+    branchKey = layered.context?.branchKey ?? null;
     // Reference targets include inactive learnings from both layers.
     // Only a bucket the overlay accepted (not one excluded for ancestry).
     // Only the packet checks learning-body references, so status never lists them.
-    if (scope !== 'due') allLearnings = [...listLearnings(dir), ...(layered.layered && key && isSafeBucketKey(key) ? listLearnings(bucketDirFor(dir, key)) : [])];
+    if (scope !== 'due') allLearnings = [...listLearnings(dir), ...(layered.layered && branchKey && isSafeBucketKey(branchKey) ? listLearnings(bucketDirFor(dir, branchKey)) : [])];
   } catch { learnings = []; allLearnings = []; }
   let reviewRequired = [];
   try { reviewRequired = feedbackSummary({ workspace, home, learnings }).review_required; } catch { reviewRequired = []; }
   try {
-    return { state, ...recheckSummary({ workspace, home, learnings, allLearnings, reviewRequired, resolved, preselect, scope }) };
+    return { state, ...recheckSummary({ workspace, home, branchKey, learnings, allLearnings, reviewRequired, resolved, preselect, scope }) };
   } catch (error) {
     // The error text can name paths or record content, so only a fixed sentence and a Node error code are shown.
     const counts = scope === 'due' ? { stale_exposed: 0, review_required: 0, failure_clusters: 0 } : { stale_exposed: 0, review_required: 0, failure_clusters: 0, finding_clusters: 0, broken_references: 0 };
@@ -438,7 +439,9 @@ export function consolidateCandidates({ workspace, copilotHome, home, withIds = 
   const recheck = recheckRequested ? computedRecheck : null;
   // Under `on` only: review_required first, then feedback-disputed, then most exposed.
   // The history was read once for status; its verdict tallies feed the columns.
-  const ordered = feedback?.state === 'on' ? feedbackOrder(active, { columns: feedbackColumns({ workspace, home, verdicts: feedbackVerdicts }), reviewRequired: feedback.review_required, layer: view.layer }) : active;
+  const ordered = feedback?.state === 'on'
+    ? feedbackOrder(active, { columns: feedbackColumns({ workspace, home, verdicts: feedbackVerdicts, branchKey: deriveGitContext({ workspace, home }).branchKey }), reviewRequired: feedback.review_required, layer: view.layer })
+    : active;
   const learnings = ordered.map((l) => ({
     id: l.id,
         trigger: inertLine(l.fm.trigger || ''),

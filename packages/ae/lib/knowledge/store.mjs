@@ -9,6 +9,7 @@ import { assertNoSymlinkAncestors, assertRealpathContained, readFileNoFollow } f
 import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import { cachedGitObservation } from '../git-observation-cache.mjs';
 import {
+  captureStoreRollback,
   readLearningFile,
   readStoreFile,
   writeStoreFile,
@@ -330,6 +331,9 @@ export function assertStoreSchemaSupported(dir) {
 }
 
 const STORE_IGNORE_ENTRIES = ['/.lock/', '/.lock.stale-*', `/${QUARANTINE_DIR}/`];
+// Git rejects even negative pathspecs with a literal ignored directory prefix.
+const STORE_PATHS = ['--', '.', ':(top,exclude,glob)[.]lock/**', ':(top,exclude,glob)[.]lock.stale-*/**',
+  `:(top,exclude,glob)[.]${QUARANTINE_DIR.slice(1)}/**`];
 
 function ensureStoreGitignore(dir) {
   const gitignore = path.join(dir, '.gitignore');
@@ -413,7 +417,7 @@ export function readFeedbackConfig(workspace, { home } = {}) {
 
 export function writeFeedbackConfig(workspace, { home, feedback } = {}) {
   if (!KNOWLEDGE_FEEDBACK_STATES.has(feedback)) return { feedback, committed: false, pass: false, code: 'E_USAGE', blockedReason: `unknown feedback state: ${feedback || '(none)'}; use off, suggest or on` };
-  const tx = withStoreTransaction(workspace, { home }, ({ dir }) => {
+  const tx = withStoreTransaction(workspace, { home, configOnly: true }, ({ dir }) => {
     let raw = {};
     try {
       const parsed = JSON.parse(readStoreFile(path.join(dir, 'config.json')));
@@ -448,7 +452,7 @@ export function readRecheckConfig(workspace, { home } = {}) {
 
 export function writeRecheckConfig(workspace, { home, recheck } = {}) {
   if (!KNOWLEDGE_RECHECK_STATES.has(recheck)) return { recheck, committed: false, pass: false, code: 'E_USAGE', blockedReason: `unknown recheck state: ${recheck || '(none)'}; use off, suggest or on` };
-  const tx = withStoreTransaction(workspace, { home }, ({ dir }) => {
+  const tx = withStoreTransaction(workspace, { home, configOnly: true }, ({ dir }) => {
     let raw = {};
     try {
       const parsed = JSON.parse(readStoreFile(path.join(dir, 'config.json')));
@@ -469,7 +473,7 @@ export function writeRecheckConfig(workspace, { home, recheck } = {}) {
 }
 
 export function writeStoreConfig(workspace, { home, mode, commit } = {}) {
-  const tx = withStoreTransaction(workspace, { home }, ({ dir }) => {
+  const tx = withStoreTransaction(workspace, { home, configOnly: true }, ({ dir }) => {
     const current = readStoreConfig(workspace, { home });
     const nextMode = mode !== undefined ? mode : current.mode;
     const nextCommit = commit !== undefined ? commit : current.commit;
@@ -941,7 +945,7 @@ export function commitStore(dir, message) {
   // DIRECTORY is the one plant that reaches staging: it produces no absorb
   // entry (LEARNING_FILE_RE matches file leaves only), every read path silently
   // returns nothing through it, and `git add -A` records it as a `120000` blob
-  // — after which it is SELF-REVIVING, since every rollback `git reset --hard`
+  // — after which it is SELF-REVIVING, since a rollback
   // re-materializes a tracked path and `git clean -fd` cannot sweep one.
   // Staging happens in exactly this one function, so the refusal belongs here:
   // no present or future caller can reach `git add -A` around it. Detect and
@@ -956,11 +960,11 @@ export function commitStore(dir, message) {
       stderr: `refusing to stage the store: a symlink stands at store-owned director${plantedDirs.length > 1 ? 'ies' : 'y'} ${plantedDirs.join(', ')} — staging it would commit the link into store history and hide every learning under it`,
     };
   }
-  const addRes = spawnGitSync(['add', '-A'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
+  const addRes = spawnGitSync(['add', '-A', ...STORE_PATHS], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   if (addRes.status !== 0) {
     return { committed: false, ok: false, stderr: addRes.stderr || `git add exited ${addRes.status}` };
   }
-  const statusRes = spawnGitSync(['status', '--porcelain', '-z'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
+  const statusRes = spawnGitSync(['status', '--porcelain', '-z', ...STORE_PATHS], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   if (statusRes.status !== 0) {
     return { committed: false, ok: false, stderr: statusRes.stderr || `git status exited ${statusRes.status}` };
   }
@@ -968,7 +972,7 @@ export function commitStore(dir, message) {
     return { committed: false, ok: true };
   }
   const commitRes = spawnGitSync(
-    ['-c', 'user.name=harness', '-c', 'user.email=harness@local', 'commit', '-q', '-m', message],
+    ['-c', 'user.name=harness', '-c', 'user.email=harness@local', 'commit', '--only', '-q', '-m', message, ...STORE_PATHS],
     { cwd: dir, encoding: 'utf8', timeout: 15000, env: gitMetadataEnvironment() }
   );
   if (commitRes.status !== 0) {
@@ -1285,46 +1289,34 @@ export function acquireStoreLock(lockPath) {
 }
 
 /**
- * Roll back the store's working tree: `git reset --hard [targetSha]` undoes
- * tracked changes back to `targetSha` (or plain current HEAD when omitted —
- * the store's ordinary "discard everything uncommitted" shape), `git clean
- * -fd` sweeps untracked files/dirs. One implementation, shared by every
- * adopter via withStoreTransaction, replacing what used to be duplicated
- * inline in apply.mjs. Exported so a `fn` body that itself makes an
- * intermediate sub-commit (e.g. apply.mjs's recordContentFailure) can
- * discard JUST that partial write on its own sub-commit failure (calling
- * this with no target, since it only ever needs to undo its OWN attempt),
- * keeping the tree clean before returning — otherwise withStoreTransaction's
- * own finalize step would inherit the dirt and risk masking the real
- * rejection behind a generic commit-failure error.
- *
- * VERIFIED, NEVER ASSUMED (S4). Both spawns used to be fire-and-forget and
- * this function returned nothing, so a `git reset --hard` that failed — a
- * stray `.git/index.lock`, a read-only store, a bad target sha — left the
- * materialized mutation sitting in the working tree while every caller
- * proceeded as though the store were clean, and the transaction's own
- * `commitStore` then PUBLISHED exactly what the rollback existed to discard.
- * It now reports `{ ok, stderr }`: both spawns are checked, and — because a
- * zero exit is not the same thing as a clean tree — the tree itself is
- * re-read afterwards and a still-dirty store is a FAILED rollback. Every
- * caller acts on it; none may ignore it.
+ * Restore the stored checkpoint or HEAD, clean new files and verify the result
+ * before any caller may commit. The same exclusions protect the live lock and
+ * quarantine in the index and working tree, even when Git already tracks them.
  */
-export function rollbackStore(dir, targetSha) {
-  const reset = spawnGitSync(targetSha ? ['reset', '--hard', targetSha] : ['reset', '--hard'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
-  if (reset.error || reset.status !== 0) {
-    return { ok: false, stderr: reset.error ? reset.error.message : reset.stderr || `git reset exited ${reset.status}` };
+export function rollbackStore(dir, targetSha, preserved = []) {
+  if (targetSha && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(targetSha)) {
+    return { ok: false, stderr: 'invalid store checkpoint' };
   }
-  const clean = spawnGitSync(['clean', '-fd'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
+  // Restore only transaction paths. Runtime files can be staged even if ignored.
+  const opts = { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() };
+  const paths = [...STORE_PATHS, ...preserved.map(rel => `:(top,exclude,literal)${rel}`)];
+  const restore = spawnGitSync(['restore', `--source=${targetSha || 'HEAD'}`, '--staged', '--worktree', ...paths], opts);
+  if (restore.status !== 0) {
+    return { ok: false, stderr: restore.error?.message || restore.stderr || `git restore exited ${restore.status}` };
+  }
+  if (targetSha && currentHeadSha(dir) !== targetSha) {
+    const reset = spawnGitSync(['reset', '--soft', targetSha], opts);
+    if (reset.status !== 0) {
+      return { ok: false, stderr: reset.error?.message || reset.stderr || `git reset exited ${reset.status}` };
+    }
+  }
+  const clean = spawnGitSync(['clean', '-fd', ...STORE_IGNORE_ENTRIES.flatMap(rule => ['-e', rule]), ...paths], opts);
   if (clean.error || clean.status !== 0) {
     return { ok: false, stderr: clean.error ? clean.error.message : clean.stderr || `git clean exited ${clean.status}` };
   }
-  // Exit codes alone are not proof: `git reset --hard <unreachable sha>` and a
-  // partially-applied clean can both leave content behind. Judge the POST
-  // STATE — the same discipline purgeEpisode already applies to its own
-  // completion check. `.lock`/`.quarantine` are gitignored (S2), so they never
-  // show up here as false dirt.
-  const remaining = dirtyPaths(dir);
-  if (remaining === null) return { ok: false, stderr: 'git status unreadable after rollback — cannot confirm the store is clean' };
+  const keep = new Set(preserved);
+  const remaining = dirtyPaths(dir)?.filter(rel => !keep.has(rel));
+  if (!remaining) return { ok: false, stderr: 'git status unreadable after rollback — cannot confirm the store is clean' };
   if (remaining.length) return { ok: false, stderr: `store still dirty after rollback: ${remaining.slice(0, 5).join(', ')}` };
   return { ok: true, stderr: null };
 }
@@ -1405,7 +1397,7 @@ export function parsePorcelainZ(stdout) {
 /** The store's current HEAD commit sha, or null on a store with no commits
  * yet (`git rev-parse HEAD` fails closed rather than throwing). */
 function currentHeadSha(dir) {
-  const res = spawnGitSync(['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+  const res = spawnGitSync(['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   return res.status === 0 ? res.stdout.trim() : null;
 }
 
@@ -1422,9 +1414,21 @@ function currentHeadSha(dir) {
  * not actually inspect.
  */
 function dirtyPaths(dir) {
-  const res = spawnGitSync(['status', '--porcelain', '-uall', '-z'], { cwd: dir, encoding: 'utf8' });
+  const res = spawnGitSync(['status', '--porcelain', '--no-renames', '-uall', '-z', ...STORE_PATHS], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   if (res.error || res.status !== 0) return null;
   return parsePorcelainZ(res.stdout).map((e) => e.path);
+}
+
+// Git status omits assume-unchanged and skip-worktree files. A later restore
+// can overwrite them even if their local contents differ from the index.
+function pendingStoreFiles(dir, dirty) {
+  const tracked = gitOut(dir, ['ls-files', '-v', '-z', ...STORE_PATHS]);
+  if (tracked === null) return null;
+  const files = new Set(dirty);
+  for (const row of tracked.split('\0')) {
+    if (/^[a-zS] /.test(row)) files.add(row.slice(2));
+  }
+  return [...files];
 }
 
 /**
@@ -1512,7 +1516,7 @@ function journalDirtySet(journal) {
 /**
  * Discard ONE residue path back to `targetSha` (or HEAD): restore it from that
  * commit when it exists there, remove it outright when it does not (a file the
- * dead writer created). Per-path rather than the whole-tree `git reset --hard`
+ * dead writer created). Per-path rather than a whole-store restore
  * so a path that was already dirty when the journal was written — a human's
  * unabsorbed hand edit, or a non-learning file absorb ignores — is never
  * touched by another path's recovery. The delete half goes through
@@ -1522,7 +1526,7 @@ function journalDirtySet(journal) {
  */
 function discardResiduePath(dir, rel, targetSha) {
   const ref = targetSha || 'HEAD';
-  const opts = { cwd: dir, encoding: 'utf8' };
+  const opts = { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() };
   spawnGitSync(['reset', '-q', ref, '--', rel], opts);
   if (spawnGitSync(['checkout', '-q', '--', rel], opts).status === 0) return;
   // Not present in `ref` at all — the dead writer planted it.
@@ -1574,7 +1578,7 @@ function clearTxnJournal(dir, { token = null, force = false } = {}) {
  *     (assertNoSymlinkAncestors correctly refuses the whole subtree), so absorb
  *     would see a store-wide "the human deleted everything" and record a
  *     governance `retire` per learning;
- *   - recovery's `git reset --hard` would try to check paths back out THROUGH
+ *   - recovery's restore would try to check paths back out THROUGH
  *     the link;
  *   - `git add -A` would record the link itself as a `120000` blob, after which
  *     it is self-reviving.
@@ -1610,7 +1614,7 @@ function healSymlinkedStoreDirectories(dir, git) {
     // Restore the subtree from the last commit. Both halves, exactly as
     // discardResiduePath does: `reset` first so a staged deletion cannot make
     // `checkout` a no-op, then `checkout` to materialize the files again.
-    const opts = { cwd: dir, encoding: 'utf8' };
+    const opts = { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() };
     spawnGitSync(['reset', '-q', 'HEAD', '--', rel], opts);
     spawnGitSync(['checkout', '-q', '--', rel], opts);
   }
@@ -1651,7 +1655,7 @@ function recoverInterruptedTransaction(dir, git, lockPath, token) {
     // thorough discard.
     //
     // A recorded checkpoint can be unreachable (a store rewritten under the
-    // dead writer's feet) — `git reset --hard <sha>` then fails and leaves the
+    // dead writer's feet) — restoring it fails and leaves the
     // residue in place. rollbackStore now REPORTS that (S4), so the fallback to
     // the plain "discard everything uncommitted" reset keys off the honest
     // result rather than re-reading the tree by hand.
@@ -1676,7 +1680,7 @@ function recoverInterruptedTransaction(dir, git, lockPath, token) {
 
 /**
  * Thrown by a withStoreTransaction `fn` to signal a failure that must NOT
- * trigger the standard rollback (git reset --hard + clean -fd). Reserved for
+ * trigger the standard rollback (restore and clean). Reserved for
  * exactly one situation today: absorbHandEdits' own sub-commit failed for a
  * REAL reason (see admin.mjs's absorbOrAbort) — at that point the working
  * tree holds a legitimate, uncommitted human edit that absorbHandEdits
@@ -1735,7 +1739,9 @@ export class StoreTransactionAbort extends Error {
  * recoverInterruptedTransaction above — a dead writer's uncommitted residue is
  * discarded rather than absorbed as human authority by the next transaction),
  * all BEFORE calling
- * `fn({ dir, git, recordCheckpoint, rollbackToCheckpoint, rollbackUncommitted })`.
+ * `fn({ dir, git, requireOwnership, commitCheckpoint, recordCheckpoint, rollbackToCheckpoint, rollbackUncommitted })`.
+ * Use commitCheckpoint for intermediate commits so the writer is checked
+ * before staging and the rollback floor advances only after success.
  * `rollbackUncommitted` is the same guarded rollback narrowed to "discard what
  * is uncommitted" rather than "reset to the checkpoint" — the only shape an
  * `fn` that made its own failed sub-commit attempt needs, and the reason no
@@ -1752,25 +1758,10 @@ export class StoreTransactionAbort extends Error {
  * commit, simply invoked from inside `fn` now instead of before the lock
  * existed).
  *
- * Rollback target — the checkpoint, not a dirty-content guess: a
- * `checkpointSha` is captured at entry (current HEAD, or null on a store
- * with no commits yet) and advances every time `fn` calls `recordCheckpoint`
- * after landing an intra-transaction commit of its own (absorbOrAbort calls
- * it after a successful absorb sub-commit; apply.mjs's recordContentFailure
- * calls it after a successful strike sub-commit — ANY intra-transaction
- * commit should). On failure, `git reset --hard <checkpointSha>` (or plain
- * `git reset --hard` when checkpointSha is null) discards everything AFTER
- * that point and nothing before it — this is what makes "lands on the
- * absorb commit, not before it" correct BY CONSTRUCTION rather than by
- * inspecting what's currently dirty: an EARLIER version of this guard tried
- * to protect dirty paths that "looked like" an absorbed hand edit, which
- * incorrectly protected a path a transaction's OWN legitimate mutation
- * re-dirtied AFTER an absorb commit already captured it (an in-place
- * human-teaching reteach rewriting the SAME file absorb had just committed),
- * leaving a failed mutation's content visible to readers with nothing
- * rolled back. Resetting to the actual last-known-good commit sha has no
- * such failure mode: the reteach's failed rewrite is simply everything after
- * `checkpointSha`, discarded regardless of which path it touched.
+ * A transaction begins at the current HEAD or a bounded byte snapshot if
+ * there is no commit yet. Each successful commitCheckpoint advances the
+ * rollback target. This preserves a human edit absorbed before a later
+ * operation fails, including when both writes touched the same learning.
  *
  * On `fn` returning normally: stage + commit whatever `fn` left uncommitted,
  * using `(result && result.commitMessage) || label` as the message. A real
@@ -1794,7 +1785,7 @@ export class StoreTransactionAbort extends Error {
  * Non-reentrant by design: `fn` must never call withStoreTransaction again
  * (it would simply E_LOCKED against its own held lock).
  */
-export function withStoreTransaction(workspace, { home, label, afterCommit } = {}, fn) {
+export function withStoreTransaction(workspace, { home, label, afterCommit, configOnly = false } = {}, fn) {
   const { dir, git } = ensureStore(workspace, { home });
   const lockPath = path.join(dir, '.lock');
   const lock = acquireStoreLock(lockPath);
@@ -1869,7 +1860,12 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   // recordCheckpoint after a commit it made only delays when checkpointSha
   // catches up — it can never make checkpointSha wrong the way a
   // hand-maintained value could.
-  let checkpointSha = git ? currentHeadSha(dir) : null;
+  const initialSha = git ? currentHeadSha(dir) : null;
+  let checkpointSha = initialSha;
+  const dirty = git ? dirtyPaths(dir) : [];
+  const preserved = initialSha && dirty ? (configOnly ? ['config.json'] : pendingStoreFiles(dir, dirty)) : null;
+  const needsSnapshot = git && (!initialSha || !preserved || preserved.length > 0);
+  const restoreInitial = needsSnapshot && (!initialSha || preserved) ? captureStoreRollback(dir, preserved) : null;
   // `owner` stamps the journal with the SAME token the lock carries, so
   // `clearTxnJournal` can refuse to delete a journal another writer owns (P2).
   const journalBase = { pid: process.pid, at: new Date().toISOString(), label: label || null, owner: token };
@@ -1882,15 +1878,16 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   // unreadable) is likewise refused: a journal that cannot record what was
   // already dirty cannot drive a per-path recovery either.
   if (git) {
-    const dirty = dirtyPaths(dir);
-    if (dirty === null || !writeTxnJournal(dir, { ...journalBase, checkpoint: checkpointSha, dirty })) {
+    if ((needsSnapshot && !restoreInitial) || dirty === null || !writeTxnJournal(dir, { ...journalBase, checkpoint: checkpointSha, dirty })) {
       clearTxnJournal(dir, { token });
       releaseStoreLock(lockPath, token);
       return {
         ok: false,
         locked: false,
         rolledBack: false,
-        error: new Error('store transaction journal could not be written — refusing to run unmarked (crash residue would be indistinguishable from a hand edit)'),
+        error: new Error(needsSnapshot && !restoreInitial
+          ? 'could not capture store files for rollback'
+          : 'store transaction journal could not be written — refusing to run unmarked (crash residue would be indistinguishable from a hand edit)'),
         committed: false,
         result: null,
         dir,
@@ -1901,6 +1898,7 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   }
   function recordCheckpoint() {
     if (!git) return;
+    requireOwnership();
     checkpointSha = currentHeadSha(dir);
     // The intra-transaction commit just cleaned the tree, so whatever is
     // dirty from here on is unambiguously this transaction's own work — even
@@ -1909,7 +1907,7 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
     // A FAILED REFRESH IS NOT "STRICTLY MORE CONSERVATIVE" — the comment that
     // used to stand here was simply wrong, and the wrongness was load-bearing.
     // Leaving the PREVIOUS journal in place leaves an OLDER checkpoint on
-    // disk, and `recoverInterruptedTransaction` resets `--hard` to exactly
+    // disk, and `recoverInterruptedTransaction` restores exactly
     // that sha: the sub-commit just landed — an absorbed HUMAN HAND EDIT, in
     // absorbOrAbort's case — is then destroyed by the next writer's recovery,
     // which is the one outcome the whole journal exists to prevent. The tree is
@@ -1927,6 +1925,19 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   // Set once a rollback finds the lock in somebody else's hands: the `finally`
   // must then leave that lock strictly alone.
   let lockLost = false;
+  function stillOwnsStore() {
+    if (lockOwnership(lockPath, token) !== 'owned') lockLost = true;
+    return !lockLost;
+  }
+  function requireOwnership() {
+    if (!stillOwnsStore()) throw new StoreTransactionAbort('store lock was taken over by another writer');
+  }
+  function commitCheckpoint(message) {
+    requireOwnership();
+    const result = commitStore(dir, message);
+    if (result.committed) recordCheckpoint();
+    return result;
+  }
   // Set by ANY failed guardedRollback. This is the structural half of S4: a
   // transaction that could not discard what it meant to discard must never
   // reach `commitStore`, no matter what `fn` does with the boolean it was
@@ -1937,14 +1948,13 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
 
   /**
    * Roll back to the checkpoint and REPORT whether it worked (S4). Returns true
-   * only when git actually reset+cleaned the tree AND this transaction still
+   * only when the store matches its checkpoint and this transaction still
    * holds its lock. A false return is not advisory — every caller must abort;
    * `fn` bodies use it via `rollbackToCheckpoint`, and the terminal paths below
    * carry it into `rolledBack`.
    */
   /**
-   * `toHead: true` discards only what is UNCOMMITTED (a plain
-   * `git reset --hard` + clean) instead of resetting to the checkpoint — the
+   * `toHead: true` discards only uncommitted changes and preserves intermediate commits. This is the
    * shape apply.mjs's `recordContentFailure` needs to undo its own failed
    * strike sub-commit attempt without unwinding to the checkpoint. It used to
    * call `rollbackStore` directly, which set no `rollbackFailed` latch and
@@ -1953,7 +1963,23 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
    */
   function guardedRollback({ toHead = false } = {}) {
     if (!git) return false;
-    const res = toHead ? rollbackStore(dir) : rollbackStore(dir, checkpointSha);
+    if (!stillOwnsStore()) {
+      rollbackFailed = true;
+      rollbackError = 'store lock was taken over by another writer before rollback';
+      return false;
+    }
+    const useSnapshot = restoreInitial && checkpointSha === initialSha;
+    let res;
+    if (useSnapshot && currentHeadSha(dir) !== initialSha) {
+      res = { ok: false, stderr: 'store HEAD changed before rollback' };
+    } else {
+      res = useSnapshot && (!initialSha || configOnly)
+        ? { ok: true }
+        : rollbackStore(dir, toHead ? null : checkpointSha, useSnapshot ? preserved : []);
+      if (useSnapshot && (!stillOwnsStore() || !restoreInitial())) {
+        res = { ok: false, stderr: 'could not restore store files and Git index' };
+      }
+    }
     // `.lock` is gitignored (S2), so `git clean -fd` no longer sweeps it — but
     // verify ownership rather than assume it: a rollback taken MID-`fn`
     // (rollbackToCheckpoint) must never let this transaction keep writing after
@@ -1973,13 +1999,17 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   try {
     let result;
     try {
+      requireOwnership();
       result = fn({
         dir,
         git,
+        requireOwnership,
         recordCheckpoint,
+        commitCheckpoint,
         rollbackToCheckpoint: () => guardedRollback(),
         rollbackUncommitted: () => guardedRollback({ toHead: true }),
       });
+      requireOwnership();
     } catch (err) {
       const isAbort = err instanceof StoreTransactionAbort;
       const rolledBack = isAbort ? false : guardedRollback();

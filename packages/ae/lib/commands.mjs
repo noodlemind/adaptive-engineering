@@ -1,4 +1,3 @@
-import { redactSecrets } from './secret-scan.mjs';
 import { spawnGitSync } from '../corpus/hooks/lib/git-executable.mjs';
 import fs from 'fs';
 import path from 'path';
@@ -62,7 +61,7 @@ import { writeCodebaseMap } from './repo-map/index.mjs';
 import { KNOWLEDGE_COMMIT_MODES, KNOWLEDGE_MODES, inertLine, listLearnings, readStoreConfig, storeDir, writeStaleExclusions, writeStoreConfig, writeFeedbackConfig, writeRecheckConfig } from './knowledge/store.mjs';
 import { assertNoSymlinkAncestors } from './fs-safe.mjs';
 import { collectWorkspaceIntel } from './workspace-intel.mjs';
-import { readOrientSlice } from './orient-read.mjs';
+import { compactLearnings, readOrientSlice } from './orient-read.mjs';
 import { prepareGraph } from './graph.mjs';
 import { runOrient } from './orient.mjs';
 import { exitCodeForOutcome, isGatingCheck, runVerify, statusForVerifyResult, unifiedStatusForCheck } from './verify.mjs';
@@ -409,11 +408,6 @@ export async function cmdInstallOrUpgrade(command, argv) {
           value: `+${allStats.intellij.created} ~${allStats.intellij.updated} =${allStats.intellij.unchanged}`,
           keyWidth,
         })
-      );
-    }
-    if (allStats.runner?.updated) {
-      console.log(
-        ui.line({ key: 'runner', value: allStats.runner.path, note: `refreshed to v${RUNNER_VERSION}`, keyWidth })
       );
     }
     const shim = globalHarnessShimPath(copilotHome);
@@ -928,7 +922,7 @@ export async function cmdIndex(argv) {
   return codeFailed ? 1 : 0;
 }
 
-export async function computeOrientResult(argv) {
+export async function computeOrientResult(argv, { output } = {}) {
   const flags = parseFlags(argv);
   const workspace = path.resolve(flags.workspace);
   const copilotHome = resolveCopilotHome(flags.copilotHome);
@@ -944,26 +938,11 @@ export async function computeOrientResult(argv) {
     }
   }
   if (flags.read) {
-    const result = readOrientSlice({ workspace, copilotHome, flags, query, files: flags.files, graphPreparation });
+    const result = readOrientSlice({ workspace, copilotHome, flags, query, files: flags.files, graphPreparation, output });
     return { flags, workspace, copilotHome, query, result, read: true };
   }
   const result = runOrient({ workspace, copilotHome, flags, query });
   return { flags, workspace, copilotHome, query, result, read: false };
-}
-
-function compactLearning(learning) {
-  const { id, authority, layer, status, applicability } = learning;
-  const sourceState = applicability?.state || 'unknown';
-  const sources = (applicability?.bindings || []).slice(0, 3).map(binding => inertLine(redactSecrets(binding.path)).slice(0, 200));
-  const taught = authority === 'instruction' || authority === 'correction';
-  const result = { id, status, authority, layer, sourceState, sources, advisory: !taught || sourceState === 'needs-review' };
-  if (sourceState === 'needs-review' || (!taught && sourceState !== 'current')) return result;
-  const text = value => value ? inertLine(redactSecrets(String(value))).slice(0, 240) : undefined;
-  return {
-    ...result,
-    title: text(learning.claimLine || learning.title || learning.claim),
-    trigger: text(learning.trigger), applies: text(learning.applies), does_not_apply: text(learning.does_not_apply),
-  };
 }
 
 function compactOrientResult(result, { workspace, query, deliver = false } = {}) {
@@ -1016,7 +995,7 @@ function compactOrientResult(result, { workspace, query, deliver = false } = {})
     })() : null,
     ...(workspaceIntel ? { workspaceIntel } : {}),
     ...(plansSrc.length ? { plans: plansSrc.map(p => ({ path: p.path, status: p.status, phase: p.phase ?? null })) } : {}),
-    ...(learningsSrc.length ? { recalledLearnings: learningsSrc.slice(0, 3).map(compactLearning) } : {}),
+    ...(learningsSrc.length ? { recalledLearnings: compactLearnings(learningsSrc) } : {}),
     ...((slice?.intentSources || result.intentSources || []).length ? { intentSources: slice?.intentSources || result.intentSources } : {}),
     ...(repoDeltaSrc && (repoDeltaSrc.summary || (Array.isArray(repoDeltaSrc.changedFiles) && repoDeltaSrc.changedFiles.length)) ? {
       repoDelta: {
@@ -1034,7 +1013,7 @@ function compactOrientResult(result, { workspace, query, deliver = false } = {})
 }
 
 export async function beginOrientation(argv) {
-  const { flags, workspace, query, result } = await computeOrientResult(['--read', '--context-version', '2', '--deliver', '--json', ...argv]);
+  const { flags, workspace, query, result } = await computeOrientResult(['--read', '--context-version', '2', '--deliver', '--compact', '--json', ...argv]);
   const context = compactOrientResult(result, { workspace, query, deliver: true });
   const { workflow, trust, checkReadiness, coverage, workspaceIntel: intel = {} } = context;
   const pending = workflow?.observedIntent?.state === 'pending';

@@ -1,4 +1,5 @@
 import { spawnGitSync } from '../../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { deriveGitContext, resolveDefaultBranch, isDetachedKey } from '../git-context.mjs';
@@ -80,7 +81,7 @@ export function ensureBucket(dir, { key, branch = null, baseSha = null }) {
 /** Every ref name (`refs/heads/...`, `refs/remotes/...`) in the workspace. */
 function listRefs(workspace) {
   try {
-    const res = spawnGitSync(['show-ref'], { cwd: workspace, encoding: 'utf8', timeout: 10_000 });
+    const res = spawnGitSync(['show-ref'], { cwd: workspace, encoding: 'utf8', timeout: 10_000, env: gitMetadataEnvironment() });
     if (res.status !== 0) return null;
     return res.stdout
       .split('\n')

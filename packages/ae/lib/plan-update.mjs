@@ -1,19 +1,18 @@
-import { authorizeProjectPlan, planRecordRoot, planHome } from './plan-authority.mjs';
-import { planWithText } from './plan-parse.mjs';
+import { planRecordRoot, planHome } from './plan-authority.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { randomUUID } from 'node:crypto';
-import { acquireFileLock, releaseFileLock as releasePlanLock } from './file-lock.mjs';
+import { acquirePlanLock, releaseFileLock as releasePlanLock, withPlanUpdateLock } from './file-lock.mjs';
 import { createStyle, EXIT } from './style.mjs';
 import { redactedJson } from './redact.mjs';
-import { externalPlansDir, planReadDirs, projectStoreDir, conversionPointerRel, canonicalPlanFilePath, readPlanConversionGuard } from './project-layout.mjs';
+import { externalPlansDir, planReadDirs } from './project-layout.mjs';
 import { harnessGlobalHome, resolveCopilotHome } from './paths.mjs';
 import { parseFlags } from './flags.mjs';
-import { loadPlan, parsePlanFrontmatter, planFromText } from './plan-parse.mjs';
+import { loadPlan, parsePlanFrontmatter, planWithText } from './plan-parse.mjs';
 import { completeWork, completionPrerequisites, validateCompletion } from './completion.mjs';
 import { bindLockedIntentSources, lockIntentSources, sourcePath, hashIntentFile, intentSourcesCheck } from './intent-sources.mjs';
-import { readBoundedInput, readFileNoFollow, assertNoSymlinkAncestors, writeFileContainedExclusive, canonicalPath } from './fs-safe.mjs';
+import { readBoundedInput, readFileNoFollow, canonicalPath } from './fs-safe.mjs';
 import { applyPlanDecision, validatePlanDecision, planRevision, planState, planWorkflow } from './plan-decisions.mjs';
 import { runGate, publishGateSession } from './gate.mjs';
 import { loadPolicy } from './policy.mjs';
@@ -24,8 +23,9 @@ import { validatePlanScope } from './plan-scope.mjs';
 import { readReviewRecord, publishReviewRecord, recordHash, runtimeRecordPath } from './review.mjs';
 import { reviewHash } from './review-preparation.mjs';
 import { readEvidence, planDigest } from './evidence.mjs';
-import { readPlanRecord } from './plan-record.mjs';
 import { inspectHostIntent, validateObservedIntent, publishObservedIntent } from './host-intent.mjs';
+
+export { planUpdateLockDir, withPlanUpdateLock } from './file-lock.mjs';
 
 const PLAN_STATUSES = ['open', 'planned', 'in-progress', 'review', 'done', 'blocked-capability', 'needs-info'];
 const REVIEW_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -56,24 +56,6 @@ export function planUpdateRoots(workspace, { home } = {}) {
     externalPlansDir(workspace, { home }),
     ...LEGACY_PLAN_RELS.map((rel) => path.join(workspace, rel)),
   ];
-}
-
-/** Directory containing the current owner's token while a plan-update holds the file. */
-export function planUpdateLockDir(full) {
-  return path.join(path.dirname(full), `.${path.basename(full)}.lock`);
-}
-
-function acquirePlanLock(full) {
-  return acquireFileLock(planUpdateLockDir(full));
-}
-
-export function withPlanUpdateLock(full, fn) {
-  const lockDir = acquirePlanLock(full);
-  try {
-    return fn();
-  } finally {
-    releasePlanLock(lockDir);
-  }
 }
 
 /**
@@ -563,7 +545,7 @@ export async function cmdPlanUpdate(argv) {
     }
     if (change.status === 'done') {
       const plan = loadPlan(workspace, full);
-      const fm = parsePlanFrontmatter(next);
+      parsePlanFrontmatter(next);
       completion = completeWork({ workspace, plan: planWithText(plan, next), copilotHome: resolveCopilotHome(parseFlags(argv).copilotHome), dryRun });
     }
     if (!dryRun && next !== original) {

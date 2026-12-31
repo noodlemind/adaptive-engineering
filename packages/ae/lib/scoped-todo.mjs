@@ -3,7 +3,7 @@ import path from 'node:path';
 import { projectStoreDir } from './project-layout.mjs';
 import { harnessGlobalHome } from './paths.mjs';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { withPlanUpdateLock } from './file-lock.mjs';
 import { validatePlaybookBinding } from './playbook-binding.mjs';
 
 const SCHEMA = 1;

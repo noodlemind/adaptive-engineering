@@ -42,9 +42,9 @@ import { recallResultOf, getResultOf } from './retrieval/compat-results.mjs';
 import { cmdChecks, checksResultOf, checksExitFor, CHECKS_VERBS } from './checks-cmd.mjs';
 import { cmdConfig, configResultOf, configExitFor, CONFIG_VERBS } from './config-cmd.mjs';
 import { cmdTrust, trustResultOf, TRUST_VERBS } from './trust-cmd.mjs';
-import { cmdRun, runResultOf, runExitFor, runRequireArgs, RUN_VERBS } from './run-cmd.mjs';
+import { cmdRun, runResultOf, runExitFor, runRequireArgs, RUN_VERBS } from './run-handler.mjs';
 import { cmdResources, resourcesResultOf, resourcesExitFor, RESOURCES_VERBS } from './resources-cmd.mjs';
-import { cmdReview, reviewResultOf, REVIEW_VERBS } from './review.mjs';
+import { cmdReview, reviewResultOf, REVIEW_VERBS } from './review-cmd.mjs';
 import { CONFIG_KEYS, SCOPES } from './config.mjs';
 import { RUN_STATUSES } from './run-journal.mjs';
 import { cmdExec, execResultOf, cmdBash, bashResultOf, exitFor as execExitFor, execJournalArgv } from './exec-cmd.mjs';
@@ -83,6 +83,7 @@ import { cmdApi, apiResultOf, apiExitFor, API_VERBS } from './api-cmd.mjs';
 import { cmdFormal, formalResultOf, FORMAL_VERBS } from './formal-cmd.mjs';
 import { cmdKb, kbResultOf, KB_VERBS } from './kb-cmd.mjs';
 import { cmdMcp } from './hosts/mcp-server.mjs';
+import { resolveLearningsView } from './knowledge/listing.mjs';
 import { REGISTRY, hasCommand } from './command-names.mjs';
 
 export { hasCommand };
@@ -507,14 +508,13 @@ async function dispatchLane(entry, rest, ctx, lane, events) {
   }
 }
 
-async function orientResultOf(argv) {
-  const { result } = await computeOrientResult(argv);
+async function orientResultOf(argv, { output } = {}) {
+  const { result } = await computeOrientResult(argv, { output });
   return result;
 }
 
 async function learningsResultOf(argv) {
   const flags = parseFlags(argv);
-  const { resolveLearningsView } = await import('./knowledge/listing.mjs');
   const view = resolveLearningsView({
     argv,
     flags,
@@ -597,6 +597,12 @@ function planNewRequireArgs(rest) {
     if (!goal || !String(goal).trim() || acceptance.length === 0 || constraints.length === 0) {
       return 'plan-new: --goal requires at least one --acceptance and one --constraint';
     }
+    // plan-new reports date, type, risk, and status before it requires a scope.
+    if (values.has('--type') || values.has('--risk') || values.has('--status')) return undefined;
+    const date = values.get('--date')?.at(-1);
+    if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return undefined;
+    const impacted = (values.get('--impacted') || []).some((value) => String(value).split(',').some((part) => part.trim()));
+    if (!impacted) return 'plan-new: --goal requires at least one --impacted file';
     return undefined;
   }
   const slug = values.get('--slug')?.at(-1);
@@ -1057,11 +1063,11 @@ registerCommand({
     args: {
     positionals: [],
     flags: [
-      { name: '--file', type: 'string', valueName: 'decision.json', description: 'Version 1 full or short creation decision, or - to read that JSON from stdin; owns dates, IDs, headings and bindings' },
+      { name: '--file', type: 'string', valueName: 'decision.json', description: 'version 1 full or short decision, or - for JSON on stdin. Short decisions require a non-empty scope' },
       { name: '--type', type: 'string', valueName: 't', description: 'feat|fix|docs|refactor|chore', required: true, default: null, tui: 'prompt' },
       { name: '--slug', type: 'string', valueName: 's', description: 'lowercase-hyphen slug', required: true, default: null, tui: 'prompt' },
       { name: '--intent', type: 'string', valueName: 'text', description: 'one-line intent', required: true, default: null, tui: 'prompt' },
-      { name: '--goal', type: 'string', valueName: 'text', description: 'short plan goal; requires --acceptance and --constraint', required: false, default: null, tui: 'cli-only' },
+      { name: '--goal', type: 'string', valueName: 'text', description: 'short plan goal requiring --acceptance, --constraint and --impacted', required: false, default: null, tui: 'cli-only' },
       { name: '--acceptance', type: 'string', valueName: 'text', description: 'short plan acceptance criterion (repeatable)', required: false, default: null, tui: 'cli-only' },
       { name: '--constraint', type: 'string', valueName: 'text', description: 'short plan constraint (repeatable)', required: false, default: null, tui: 'cli-only' },
       { name: '--verification-check', type: 'string', valueName: 'name', description: 'configured named check (required when several are configured)', required: false, default: null, tui: 'prompt' },
@@ -1535,8 +1541,8 @@ registerCommand({
   },
   // A bare `ae run` lists, which reads.
   bareSideEffect: 'read',
-  handler: cmdRun,
-  resultOf: runResultOf,
+  handler: (argv, ctx) => cmdRun(getCommand, argv, ctx),
+  resultOf: (argv, ctx) => runResultOf(getCommand, argv, ctx),
   exitOf: runExitFor,
     requireArgs: runRequireArgs,
 });

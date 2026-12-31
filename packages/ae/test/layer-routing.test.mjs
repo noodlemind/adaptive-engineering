@@ -7,8 +7,9 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { ensureStore, listLearnings, readLedger, STORE_SCHEMA } from '../lib/knowledge/store.mjs';
 import { applyOps } from '../lib/knowledge/apply.mjs';
-import { resolveWriteLayer, ensureBucket, migrateRenamedBucket, episodeEligibleForLayer } from '../lib/knowledge/layer.mjs';
-import { bucketDirFor, readBucketMeta, listBuckets } from '../lib/knowledge/overlay.mjs';
+import { branchExists, resolveWriteLayer, ensureBucket, migrateRenamedBucket, episodeEligibleForLayer } from '../lib/knowledge/layer.mjs';
+import { bucketAncestryOk, bucketDirFor, readBucketMeta, listBuckets } from '../lib/knowledge/overlay.mjs';
+import { pruneBuckets } from '../lib/knowledge/prune.mjs';
 import { branchKeyFor, detachedKeyFor } from '../lib/git-context.mjs';
 import { absorbHandEdits, mirrorLearnings } from '../lib/knowledge/admin.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
@@ -100,6 +101,38 @@ test('routing table: default branch → golden; feature branch → bucket; detac
   assert.equal(routing.bucketKey, detachedKeyFor(head(ws)));
 });
 
+test('branch checks and pruning ignore another repository selected by a parent Git process', () => {
+  const workspace = clonedWorkspace();
+  const foreign = clonedWorkspace();
+  const home = tempDir('route-home-');
+  const branch = 'feature/active';
+  assert.equal(git(workspace, ['checkout', '-qb', branch]).status, 0);
+  assert.equal(git(workspace, ['commit', '--allow-empty', '-qm', 'unmerged']).status, 0);
+  assert.equal(git(workspace, ['branch', 'workspace-only']).status, 0);
+  assert.equal(git(foreign, ['branch', branch]).status, 0);
+  const baseSha = head(workspace);
+  const applied = applyOps({ workspace, opsPath: writeOps(workspace, [addOp(workspace)]), home });
+  assert.equal(applied.exitCode, 0, JSON.stringify(applied.rejected));
+  const inherited = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+  try {
+    process.env.GIT_DIR = path.join(foreign, '.git');
+    process.env.GIT_WORK_TREE = foreign;
+    const result = pruneBuckets({ workspace, home, merged: true, yes: true });
+    assert.deepEqual({
+      exists: branchExists(workspace, 'workspace-only'),
+      ancestor: bucketAncestryOk(workspace, { baseSha }),
+      pruned: result.pass,
+      buckets: listBuckets(applied.storeDir).map(b => b.key),
+    }, { exists: true, ancestor: true, pruned: false, buckets: [applied.bucketKey] });
+    assert.match(result.blockedReason, /no buckets match/);
+  } finally {
+    for (const [key, value] of Object.entries(inherited)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('unresolvable default branch fails closed to branch-local, never golden', () => {
   const ws = tempDir('route-noremote-');
   git(ws, ['init', '-q', '-b', 'main']);
@@ -119,7 +152,9 @@ test('a feature-branch apply lands in the bucket with meta.json, ledger, and IND
   git(ws, ['checkout', '-qb', 'feature/bucket-write']);
   const mainTip = git(ws, ['rev-parse', 'origin/main']).stdout.trim();
 
-  const applied = applyOps({ workspace: ws, opsPath: writeOps(ws, [addOp(ws)]), home });
+  const opsPath = writeOps(ws, [addOp(ws)]);
+  const operationReceipt = { id: 'a'.repeat(64), digest: 'b'.repeat(64) };
+  const applied = applyOps({ workspace: ws, opsPath, home, operationReceipt });
   assert.equal(applied.exitCode, 0, JSON.stringify(applied.rejected));
   assert.equal(applied.layer, 'branch');
   const key = branchKeyFor('feature/bucket-write');
@@ -133,7 +168,8 @@ test('a feature-branch apply lands in the bucket with meta.json, ledger, and IND
   assert.equal(bucketLearnings[0].id, 'sql/routed-claim');
   assert.equal(readLedger(bucketDir).length, 1, 'episode consumed in the BUCKET ledger');
   assert.equal(readLedger(dir).length, 0, 'golden ledger untouched');
-  assert.match(fs.readFileSync(path.join(bucketDir, 'INDEX.md'), 'utf8'), /routed-claim/);
+  assert.equal(applied.indexPath, path.join(bucketDir, 'INDEX.md'));
+  assert.match(fs.readFileSync(applied.indexPath, 'utf8'), /routed-claim/);
 
   const meta = readBucketMeta(bucketDir);
   assert.equal(meta.branch, 'feature/bucket-write');
@@ -142,7 +178,10 @@ test('a feature-branch apply lands in the bucket with meta.json, ledger, and IND
   assert.equal(meta.promotable, true);
   assert.ok(meta.createdAt);
 
-    git(ws, ['checkout', '-q', 'main']);
+  git(ws, ['checkout', '-q', 'main']);
+  const replay = applyOps({ workspace: ws, opsPath, home, operationReceipt, operationRecovery: true });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.indexPath, applied.indexPath);
   const ep = writeEpisode(ws, 'docs/solutions/perf/foreign.md', { branch: 'feature/bucket-write' });
   const goldenAttempt = applyOps({ workspace: ws, opsPath: writeOps(ws, [addOp(ws, { slug: 'laundered', episodes: [ep] })]), home });
   assert.equal(goldenAttempt.exitCode, 1);

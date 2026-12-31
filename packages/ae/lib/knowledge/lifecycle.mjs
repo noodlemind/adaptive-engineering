@@ -35,9 +35,9 @@ export function setLearningStatus({ workspace, id, action, reason, to, home, log
         mirrorLearnings({ workspace, home });
       },
     },
-    ({ dir, recordCheckpoint }) => {
+    ({ dir, commitCheckpoint }) => {
         try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
     }

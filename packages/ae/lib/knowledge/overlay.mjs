@@ -1,4 +1,5 @@
 import { spawnGitSync } from '../../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { storeDir, listLearnings, readGovernance, inertLine } from './store.mjs';
@@ -80,6 +81,7 @@ export function bucketAncestryOk(workspace, meta) {
   try {
     const res = spawnGitSync(['merge-base', '--is-ancestor', meta.baseSha, 'HEAD'], {
       cwd: workspace,
+      env: gitMetadataEnvironment(),
       encoding: 'utf8',
       timeout: 10_000,
     });

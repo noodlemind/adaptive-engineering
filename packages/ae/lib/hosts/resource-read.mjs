@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { readFileNoFollow } from '../fs-safe.mjs';
 import { safeResolveUnderRoot } from '../path-safe.mjs';
-import { validatePrimitiveContent } from '../resource-validation.mjs';
+import { validatePrimitiveContent } from '../primitive-content.mjs';
 import { runHostSetup } from './setup.mjs';
 import { inspectNativeResource } from './native-resource.mjs';
 import { readPersonalResources } from './personal-resource.mjs';

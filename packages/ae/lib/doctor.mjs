@@ -37,7 +37,7 @@ import { readStructuralIndex } from './repo-map/structural-index.mjs';
 import { grammarStatus, packageGrammarRoots } from './repo-map/treesitter-extractor.mjs';
 import { assertNoSymlinkAncestors } from './fs-safe.mjs';
 import { leftoverWorkspaceArtifacts } from './migrate-layout.mjs';
-import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, planReadDirs } from './project-layout.mjs';
+import { ensureCheckoutRuntimeDir, planReadDirs } from './project-layout.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import { nativeHookCommand } from './hosts/native-hook.mjs';
@@ -629,7 +629,8 @@ export function feedbackPruningCheck({ workspace, home } = {}) {
   try {
     if (feedbackState({ workspace, home }) === 'off') return null;
     const learnings = loadLayeredLearnings({ workspace, home }).learnings.filter((l) => isActiveFm(l.fm));
-    const candidates = pruningCandidates({ columns: feedbackColumns({ workspace, home }), learnings });
+    const branchKey = deriveGitContext({ workspace, home }).branchKey;
+    const candidates = pruningCandidates({ columns: feedbackColumns({ workspace, home, branchKey }), learnings });
     const golden = candidates.filter((c) => c.layer !== 'branch');
     const branch = candidates.filter((c) => c.layer === 'branch');
     const label = (c) => `${c.id} (exposed ${c.exposed}, helped 0)`;

@@ -83,6 +83,96 @@ export function learningPathParts(file) {
   return p && p.kind === 'learning' ? p : null;
 }
 
+// A fresh store has no HEAD. Otherwise Git can restore clean paths, but
+// pending edits and the index need their exact bytes, including local flags.
+function snapshotStoreFiles(root, files, before = null) {
+  const paths = new Map();
+  const dirs = files ? [] : [''];
+  let remaining = DEFAULT_MAX_BYTES;
+  function capture(rel) {
+    const file = assertNoSymlinkAncestors(root, rel);
+    if (!file) throw new Error('unsafe store snapshot path');
+    const stat = fs.lstatSync(file);
+    if (stat.isDirectory()) {
+      if (files) throw new Error('expected a regular store file');
+      dirs.push(rel);
+      paths.set(rel, null);
+    } else if (before && before.get(rel)?.bytes.length !== stat.size) {
+      // The failed write can exceed the admission budget. New and resized
+      // files need only a path for removal or replacement.
+      paths.set(rel, { bytes: null });
+    } else {
+      const bytes = readFileNoFollow(file, { root, encoding: null, maxBytes: remaining });
+      if (!bytes) throw new Error('unreadable or oversized store snapshot');
+      remaining -= bytes.length;
+      paths.set(rel, { bytes, mode: stat.mode & 0o777 });
+    }
+    if (!before && paths.size > 4096) throw new Error('too many store snapshot entries');
+  }
+  for (const rel of files || []) {
+    const parent = assertNoSymlinkAncestors(root, path.dirname(rel));
+    if (!parent) throw new Error('unsafe pending store path');
+    const stat = fs.lstatSync(path.join(parent, path.basename(rel)), { throwIfNoEntry: false });
+    // A planted link may be quarantined by the writer. Never recreate it.
+    if (stat && !stat.isSymbolicLink()) capture(rel);
+  }
+  for (const dir of dirs) {
+    const folder = assertNoSymlinkAncestors(root, dir);
+    if (!folder) throw new Error('unsafe initial store directory');
+    for (const name of fs.readdirSync(folder)) {
+      // Ignore rules are completed before entry and never rewritten by a transaction.
+      if (!dir && (name === '.git' || name === '.gitignore' || name === '.lock' || name.startsWith('.lock.stale-') || name === QUARANTINE_DIR)) continue;
+      capture(path.join(dir, name));
+    }
+  }
+  const git = assertNoSymlinkAncestors(root, '.git');
+  if (!git) throw new Error('unsafe store Git directory');
+  const metadata = fs.readdirSync(git);
+  if (metadata.includes('index.lock')) throw new Error('store Git index is locked');
+  if (metadata.includes('index')) capture(path.join('.git', 'index'));
+  return paths;
+}
+
+function sameEntry(a, b) {
+  return a === b || Boolean(a && b && a.mode === b.mode && a.bytes.equals(b.bytes));
+}
+
+export function captureStoreRollback(root, files = null) {
+  if (!isPlausibleStoreRoot(path.resolve(root))) return null;
+  let before;
+  try {
+    before = snapshotStoreFiles(root, files);
+  } catch {
+    return null;
+  }
+  return () => {
+    try {
+      const now = snapshotStoreFiles(root, files, before);
+      for (const [rel, entry] of [...now].reverse()) {
+        if (before.has(rel)) continue;
+        const file = assertNoSymlinkAncestors(root, rel);
+        if (!file) return false;
+        if (entry) fs.rmSync(file);
+        else fs.rmdirSync(file);
+      }
+      for (const [rel, entry] of before) {
+        if (sameEntry(entry, now.get(rel))) continue;
+        if (entry) {
+          if (!writeFileContained(root, rel, entry.bytes, { mode: entry.mode })) return false;
+        } else {
+          const folder = assertNoSymlinkAncestors(root, rel);
+          if (!folder) return false;
+          fs.mkdirSync(folder);
+        }
+      }
+      const after = snapshotStoreFiles(root, files);
+      return after.size === before.size && [...before].every(([rel, entry]) => sameEntry(entry, after.get(rel)));
+    } catch {
+      return false;
+    }
+  };
+}
+
 export function storeFileState(file) {
   const p = storePathParts(file);
   if (!p) return 'blocked';

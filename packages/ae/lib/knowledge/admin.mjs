@@ -33,9 +33,8 @@ import {
   rewriteGovernance,
   inertLine,
 } from './store.mjs';
-import { rebuildIndex, todayClamped } from './apply.mjs';
 import { consolidateStatus, LEARNING_BYTE_CAP, isActiveFm } from './consolidate.mjs';
-import { listBuckets, branchesRoot, bucketDirFor } from './overlay.mjs';
+import { listBuckets, bucketDirFor } from './overlay.mjs';
 import { scanSecrets } from '../secret-scan.mjs';
 import { assertNoSymlinkAncestors, assertRealpathContained, writeFileContained, writeFileContainedExclusive, readFileNoFollow } from '../fs-safe.mjs';
 import { projectStoreDir } from '../project-layout.mjs';
@@ -51,6 +50,27 @@ import {
 } from './store-io.mjs';
 import { runIndexKnowledge } from '../index-knowledge.mjs';
 import { loadManifest } from '../recall-rank.mjs';
+
+export function todayClamped() {
+  // Today's date, ISO-truncated to the day. (Not actually clamped against
+  // anything — a real clock-skew guard would need an external reference.)
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function rebuildIndex(dir) {
+  const active = listLearnings(dir).filter((l) => isActiveFm(l.fm));
+  const lines = [
+    '# Learnings Index',
+    '',
+    '_Rebuilt by `ae consolidate --apply`. One line per active learning._',
+    '',
+    ...active.map((l) => `- [${l.id}] ${inertLine(l.fm.trigger || '')}`),
+    '',
+  ];
+  if (!writeStoreFile(path.join(dir, 'INDEX.md'), lines.join('\n'))) {
+    throw new Error(`refused to rebuild ${path.join(dir, 'INDEX.md')} — the path does not resolve safely inside the knowledge store`);
+  }
+}
 
 function yamlQuote(v) {
   return `"${String(v)
@@ -88,7 +108,7 @@ export function removeEpisodeLink(file, targetPath) {
  * Opt-in commit mode (Milestone 3 Task 6, design §11): when
  * knowledge.commit === 'repo', mirror every ACTIVE learning verbatim into
  * <workspace>/docs/knowledge/learnings/<domain>/<slug>.md plus an INDEX.md in
- * the same format the store's own rebuildIndex (apply.mjs) uses, so a human
+ * the same format the store's own rebuildIndex uses, so a human
  * skimming the product repo sees the same shape `ae learnings` does.
  * The CLI NEVER git-commits the product repo — these files land in the
  * working tree and ride the team's normal PR flow (branch protection is
@@ -217,7 +237,7 @@ export function mirrorLearnings({ workspace, home, log = () => {}, retiredIds = 
     '',
     '> Opt-in commit mode: these learnings are copies from a local store; treat foreign entries as read-only reference.',
     '',
-    // inertLine: same render-side normalization as rebuildIndex (apply.mjs).
+    // inertLine: same render-side normalization as rebuildIndex.
     ...indexEntries.map((l) => `- [${l.id}] ${inertLine(l.fm.trigger || '')}`),
     '',
   ];
@@ -293,12 +313,12 @@ function wipe(file) {
 const ABSORBABLE_CODES = new Set(['M', 'A', 'T']);
 const UNMERGED_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 
-export function absorbHandEdits({ workspace, home, log = () => {} }) {
+export function absorbHandEdits({ workspace, home, log = () => {}, commitCheckpoint }) {
   const empty = { absorbed: [], deleted: [], committed: false };
   const dir = storeDir(workspace, { home });
   if (!fs.existsSync(dir) || !fs.existsSync(path.join(dir, '.git'))) return empty;
 
-  const status = spawnGitSync(['status', '--porcelain', '-uall', '-z'], { cwd: dir, encoding: 'utf8' });
+  const status = spawnGitSync(['status', '--porcelain', '-uall', '-z'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   // Fail CLOSED (P2): a spawn error or a non-zero `git status` exit used to be
   // coerced to an empty string — read as "tree is clean" — so a later
   // transaction rollback (git reset --hard + clean -fd) could silently destroy
@@ -555,7 +575,8 @@ export function absorbHandEdits({ workspace, home, log = () => {} }) {
     if (fs.existsSync(root)) rebuildIndex(root);
   }
   const ids = [...absorbed.map((a) => a.id), ...deleted].join(', ');
-  const commitRes = commitStore(dir, `human edit: ${ids}`);
+  const message = `human edit: ${ids}`;
+  const commitRes = commitCheckpoint ? commitCheckpoint(message) : commitStore(dir, message);
   if (!commitRes.ok) {
     return { absorbed, deleted, committed: false, ok: false, stderr: commitRes.stderr };
   }
@@ -567,15 +588,14 @@ export function absorbHandEdits({ workspace, home, log = () => {} }) {
   return { absorbed, deleted, committed: commitRes.committed };
 }
 
-export function absorbOrAbort({ workspace, home, log = () => {}, recordCheckpoint = () => {} }) {
-  const result = absorbHandEdits({ workspace, home, log });
+export function absorbOrAbort({ workspace, home, log = () => {}, commitCheckpoint }) {
+  const result = absorbHandEdits({ workspace, home, log, commitCheckpoint });
   if (result.ok === false) {
     throw new StoreTransactionAbort(
       `absorbing a hand edit failed to commit: ${result.stderr || 'git commit failed'}`,
       { stderr: result.stderr }
     );
   }
-  if (result.committed) recordCheckpoint();
   return result;
 }
 
@@ -760,9 +780,9 @@ export function purgeEpisode({ workspace, target, copilotHome, home, log = () =>
         mirrorLearnings({ workspace, home, log, retiredIds: result.removedLearnings || [] });
       },
     },
-    ({ dir, recordCheckpoint }) => {
+    ({ dir, commitCheckpoint }) => {
     try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
     }
@@ -939,9 +959,9 @@ export function purgeAll({ workspace, home, log = () => {} }) {
         mirrorLearnings({ workspace, home, retiredIds: result.idsBeforeReset || [] });
       },
     },
-    ({ dir, recordCheckpoint }) => {
+    ({ dir, commitCheckpoint }) => {
     try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
     }
@@ -1029,9 +1049,9 @@ export function rebuildStore({ workspace, home, yes, copilotHome, log = () => {}
         mirrorLearnings({ workspace, home, retiredIds: result.archivedIds || [] });
       },
     },
-    ({ dir, recordCheckpoint }) => {
+    ({ dir, commitCheckpoint }) => {
     try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
     }

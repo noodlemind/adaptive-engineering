@@ -1,4 +1,5 @@
 import { spawnGitSync } from '../../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { storeDir, withStoreTransaction, StoreTransactionAbort, listLearnings } from './store.mjs';
@@ -14,6 +15,7 @@ function mergedBranches(workspace, defaultBranch) {
   for (const ref of [`origin/${defaultBranch.name}`, defaultBranch.name]) {
     const res = spawnGitSync(['branch', '--format=%(refname:short)', '--merged', ref], {
       cwd: workspace,
+      env: gitMetadataEnvironment(),
       encoding: 'utf8',
       timeout: 10_000,
     });
@@ -67,9 +69,9 @@ export function pruneBuckets({ workspace, home, branchKey = null, merged = false
     return { pass: false, exitCode: 2, removed: [], preview: [], blockedReason: 'nothing to prune — no knowledge store yet' };
   }
 
-    const tx = withStoreTransaction(workspace, { home, label: 'knowledge: prune' }, ({ dir: txDir, recordCheckpoint }) => {
+    const tx = withStoreTransaction(workspace, { home, label: 'knowledge: prune' }, ({ dir: txDir, commitCheckpoint }) => {
     try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
       // best effort — any other absorb hiccup never blocks a human prune.

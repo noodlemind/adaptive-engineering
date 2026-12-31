@@ -291,7 +291,7 @@ export function runOrient({ workspace, copilotHome, flags, query, files }) {
   if (!flags.dryRun && !writeContextFile(runtimeDir, packRel, packBody)) throw Object.assign(new Error('context pack target is unsafe or unavailable; no context pack was written'), { code: 'E_ORIENT_WRITE', exit: 1 });
   if (!flags.dryRun && active?.path && deliveredLearnings.length) {
     try {
-      recordExposure({ recordRoot: planRecordRoot(workspace, active), workspace, home, planPath: active.path, delivered: renderedLearnings });
+      recordExposure({ recordRoot: planRecordRoot(workspace, active), workspace, home, planPath: active.path, delivered: renderedLearnings, branchKey: gitContext?.branchKey || null });
     } catch {
       // Exposure is bookkeeping for the feedback loop; never fail orientation on it.
     }

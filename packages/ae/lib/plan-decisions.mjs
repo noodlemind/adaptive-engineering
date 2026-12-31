@@ -19,7 +19,7 @@ export const MAX_PLAN_TASKS_PER_PHASE = 1000;
 export const planRevision = text => createHash('sha256').update(text).digest('hex');
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/;
 const HASH = /^[a-f0-9]{64}$/;
-const fail = message => { throw Object.assign(new Error(`plan-update: ${message}`), { code: 'E_USAGE', exit: 2 }); };
+const fail = (message, command = 'plan-update') => { throw Object.assign(new Error(`${command}: ${message}`), { code: 'E_USAGE', exit: 2 }); };
 function fields(value, allowed, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} must be an object`);
   const unknown = Object.keys(value).filter(key => !allowed.includes(key));
@@ -118,12 +118,21 @@ function markProgress(body, heading, ids, { tasks = false } = {}) {
   if (ids.some(id => !found.has(id))) fail(`unknown progress IDs in ${heading}`);
   return body.replace(pattern, (full, captured) => full.slice(0, full.length - captured.length) + changed);
 }
-export function scopePaths(values) {
-  if (!Array.isArray(values) || !values.length) fail('scope must be a nonempty list');
-  const paths = [...new Set(values.map(value => text(value, 'scope path').replace(/\\/g, '/').replace(/^\.\//, '')))];
-  if (paths.some(value => path.posix.isAbsolute(value) || /^[A-Za-z]:/.test(value) || value.split('/').includes('..') || value.startsWith('~'))) fail('scope paths must be inside the product workspace');
-  assertNoPersonalWrite(paths);
-  return paths.sort();
+
+export function scopePaths(values, { command = 'plan-update', empty = 'scope must be a nonempty list' } = {}) {
+  if (!Array.isArray(values) || !values.length) fail(empty, command);
+  const paths = new Set();
+  for (const value of values) {
+    if (typeof value !== 'string' || !value.trim() || /[\0\r\n`]/.test(value)) fail('scope path must be one nonempty line without backticks', command);
+    const file = value.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+    if (!file || file === '.') continue;
+    if (path.posix.isAbsolute(file) || /^[A-Za-z]:/.test(file) || file.split('/').includes('..') || file.startsWith('~')) fail('scope paths must be inside the product workspace', command);
+    paths.add(file);
+  }
+  if (!paths.size) fail(empty, command);
+  const scope = [...paths].sort();
+  assertNoPersonalWrite(scope);
+  return scope;
 }
 
 export function validatePlanDecision(input) {

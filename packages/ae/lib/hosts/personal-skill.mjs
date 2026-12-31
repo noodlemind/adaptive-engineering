@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from '../fs-safe.mjs';
-import { validatePrimitiveContent } from '../resource-validation.mjs';
-import { withPlanUpdateLock } from '../plan-update.mjs';
+import { validatePrimitiveContent } from '../primitive-content.mjs';
+import { withPlanUpdateLock } from '../file-lock.mjs';
 import { personalResourceAuthorization, personalResourcePermissions } from './personal-authorization.mjs';
 
 const fail = message => Object.assign(new Error(message), { code: 'E_USAGE', exit: 2, hint: 'ae host status --host <host>; ae help resources' });

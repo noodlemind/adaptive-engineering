@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { bindPlaybook } from './playbook-binding.mjs';
 import { createStyle } from './style.mjs';
 import { redactedJson } from './redact.mjs';
@@ -15,7 +15,7 @@ import { ensureIndexes } from './ensure-indexes.mjs';
 import { resolveCopilotHome } from './paths.mjs';
 import { loadPlan, planFromText } from './plan-parse.mjs';
 import { parseImpactedFiles } from './plan-scope.mjs';
-import { emptySnapshot, routeWorkspace } from './route.mjs';
+import { routeWorkspace } from './route.mjs';
 import { shortPlanDocument } from './plan-record.mjs';
 import { bindLockedIntentSources, lockIntentSources } from './intent-sources.mjs';
 import { planRevision, scopePaths, applyPlanNotes, renderPlanPhases, planState, planWorkflow, MAX_PLAN_TASKS_PER_PHASE } from './plan-decisions.mjs';
@@ -60,12 +60,17 @@ export function normalizePlanNewArgs(argv) {
   return normalized;
 }
 
-function shortSlug(value) {
-  const slug = String(value || '')
+function shortSlug(goal, explicitSlug) {
+  const derived = explicitSlug === undefined;
+  const text = String((derived ? goal : explicitSlug) || '');
+  const slug = text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .slice(0, 48)
     .replace(/^-+|-+$/g, '');
+  if (!slug && derived && /[\p{L}\p{N}]/u.test(text)) {
+    return `goal-${createHash('sha256').update(text.trim().normalize('NFC')).digest('hex').slice(0, 12)}`;
+  }
   if (!SLUG_RE.test(slug)) throw new Error('plan-new: --slug is required and must be lowercase-hyphen (a-z0-9-)');
   return slug;
 }
@@ -368,7 +373,10 @@ export async function cmdPlanNew(argv, { delivery = false } = {}) {
     for (const key of ['acceptance', 'constraints', 'intentSources', 'outputs']) if (input[key] !== undefined && (!Array.isArray(input[key]) || !input[key].every(value => typeof value === 'string' && value.trim()))) throw new Error(`plan-new: ${key} must be a list of text`);
     if (input.status !== undefined && !['open', 'planned', 'in-progress', 'needs-info'].includes(input.status)) throw new Error('plan-new: unsupported initial status');
     if (input.verificationRecipe !== undefined && (!input.verificationRecipe || typeof input.verificationRecipe !== 'string' || locateVerification(workspace, input.verificationRecipe).state !== 'selected')) throw new Error('plan-new: verificationRecipe requires a safe existing SKILL.md');
-    Object.assign(opts, { playbook: input.playbook, verificationRecipe: input.verificationRecipe, structured: true, slug: input.slug || shortSlug(input.goal), title: input.title, check: input.check, status: input.status, impacted: input.scope ? scopePaths(input.scope) : [], constraints: input.constraints || [], intentSources: input.intentSources || [], notes: input.notes || {}, phases: input.phases, outputs: input.outputs });
+    const impacted = input.format === 'short'
+      ? scopePaths(input.scope, { command: 'plan-new', empty: 'short format requires a non-empty scope' })
+      : input.scope ? scopePaths(input.scope, { command: 'plan-new' }) : [];
+    Object.assign(opts, { playbook: input.playbook, verificationRecipe: input.verificationRecipe, structured: true, slug: input.slug || shortSlug(input.goal), title: input.title, check: input.check, status: input.status, impacted, constraints: input.constraints || [], intentSources: input.intentSources || [], notes: input.notes || {}, phases: input.phases, outputs: input.outputs });
     if (input.format === 'short') { opts.goal = input.goal; opts.acceptance = input.acceptance || []; }
     else { opts.type = input.type || 'feat'; opts.intent = input.goal; opts.criteria = input.acceptance || []; opts.risk = input.risk; opts.skillsUsed = input.skillsUsed || []; opts.planSchema = 2; }
   }
@@ -392,7 +400,8 @@ export async function cmdPlanNew(argv, { delivery = false } = {}) {
     if (!String(opts.goal).trim() || acceptance.length === 0 || constraints.length === 0) {
       throw new Error('plan-new: --goal requires at least one --acceptance and one --constraint');
     }
-    const slug = shortSlug(opts.slug || opts.goal);
+    if (!opts.structured) opts.impacted = scopePaths(opts.impacted, { command: 'plan-new', empty: '--goal requires at least one --impacted file' });
+    const slug = shortSlug(opts.goal, opts.slug);
     const fileName = `${opts.date}-feat-${slug}-plan.md`;
     const plansTarget = plansWriteTarget(workspace, { home: harnessGlobalHome() });
     const full = path.join(plansTarget.base, plansTarget.dirRel, fileName);

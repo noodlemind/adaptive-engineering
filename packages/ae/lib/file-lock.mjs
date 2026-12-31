@@ -57,6 +57,24 @@ function retireFileLock(dir, token, parent = path.dirname(dir)) {
   }
 }
 
+/** Directory containing the current owner's token while a plan-update holds the file. */
+export function planUpdateLockDir(full) {
+  return path.join(path.dirname(full), `.${path.basename(full)}.lock`);
+}
+
+export function acquirePlanLock(full) {
+  return acquireFileLock(planUpdateLockDir(full));
+}
+
+export function withPlanUpdateLock(full, fn) {
+  const lockDir = acquirePlanLock(full);
+  try {
+    return fn();
+  } finally {
+    releaseFileLock(lockDir);
+  }
+}
+
 export function acquireFileLock(lockDir, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
   const recovery = `${lockDir}.recovery`;
   const owner = { version: 1, token: randomUUID(), pid: process.pid };

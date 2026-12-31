@@ -4,7 +4,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
-import { buildPlanSkeleton } from '../lib/plan-new.mjs';
+import { buildPlanSkeleton, createFullPlan } from '../lib/plan-new.mjs';
+import { readPlanRecord } from '../lib/plan-record.mjs';
 import { tempDir } from './helpers/temp.mjs';
 import { sessionPath } from '../lib/session.mjs';
 
@@ -207,6 +208,54 @@ test('CLI: plan-new preserves inline short-plan goals and mixed scope flags', ()
     assert.match(content, /The scope is recorded/);
     assert.match(content, /Keep the implementation bounded/);
     assert.match(content, /- `critical=a\.js`\n- `with spaces\.js`/);
+  }
+});
+
+test('plan-new derives distinct, stable filenames for Unicode goals and preserves the authored text', () => {
+  const ws = workspace();
+  const decision = {
+    version: 1, format: 'short', goal: '整理书架', acceptance: ['Books are sorted'], constraints: ['Keep all books'], scope: ['books.txt'],
+  };
+  fs.writeFileSync(path.join(ws, 'decision.json'), JSON.stringify(decision));
+  const create = args => {
+    const result = harness(ws, ['plan-new', ...args, '--json']);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return JSON.parse(result.stdout).path;
+  };
+  const first = create(['--file', 'decision.json']);
+  const second = create(['--goal', '整理书桌', '--acceptance', 'The desk is clear', '--constraint', 'Keep all books', '--impacted', 'desk.txt']);
+  for (const file of [first, second]) assert.match(path.basename(file), /^\d{4}-\d{2}-\d{2}-feat-goal-[a-f0-9]{12}-plan\.md$/);
+  assert.notEqual(first, second);
+  assert.equal(readPlanRecord(fs.readFileSync(first, 'utf8')).goal, decision.goal);
+  assert.equal(readPlanRecord(fs.readFileSync(second, 'utf8')).goal, '整理书桌');
+
+  const full = { ...decision, format: 'full', date: path.basename(first).slice(0, 10) };
+  const preview = goal => createFullPlan({ workspace: ws, home: aeHome(ws), decision: { ...full, goal }, dryRun: true }).path;
+  assert.equal(preview(decision.goal), first);
+  assert.equal(preview('が'), preview('か\u3099'));
+  assert.match(preview('٣'), /-feat-goal-[a-f0-9]{12}-plan\.md$/);
+  assert.match(preview('整理 Book List 2'), /-feat-book-list-2-plan\.md$/);
+});
+
+test('an unset optional JSON slug still derives the existing name from the goal', () => {
+  const ws = workspace();
+  const decision = { version: 1, format: 'full', goal: 'Sort Books', acceptance: ['Books are sorted'] };
+  const preview = slug => createFullPlan({ workspace: ws, home: aeHome(ws), decision: { ...decision, slug }, dryRun: true });
+  assert.match(preview(null).path, /-feat-sort-books-plan\.md$/);
+  fs.writeFileSync(path.join(ws, 'decision.json'), JSON.stringify({
+    ...decision, format: 'short', constraints: ['Keep all books'], scope: ['books.txt'], slug: '',
+  }));
+  const result = harness(ws, ['plan-new', '--file', 'decision.json', '--json']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(JSON.parse(result.stdout).path, /-feat-sort-books-plan\.md$/);
+});
+
+test('plan-new refuses empty or punctuation-only goals and never hashes an explicit slug', () => {
+  const ws = workspace();
+  for (const args of [['--goal', '   '], ['--goal', '！？'], ['--goal', '整理书架', '--slug', '书架']]) {
+    const result = harness(ws, ['plan-new', ...args, '--acceptance', 'Books are sorted', '--constraint', 'Keep all books', '--impacted', 'books.txt', '--json']);
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, /--goal requires|--slug is required/);
   }
 });
 

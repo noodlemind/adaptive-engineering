@@ -5,7 +5,8 @@ import { readFileNoFollow, readPrefixNoFollow, writeFileContained, assertNoSymli
 import { acquireFileLock, releaseFileLock } from './file-lock.mjs';
 import { scanSecrets } from './secret-scan.mjs';
 import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, projectStoreDir } from './project-layout.mjs';
-import { loadLayeredLearnings } from './knowledge/overlay.mjs';
+import { isSafeBucketKey, loadLayeredLearnings } from './knowledge/overlay.mjs';
+import { deriveGitContext } from './git-context.mjs';
 import { readFeedbackConfig, readStoreConfig } from './knowledge/store.mjs';
 import { latestReadinessReceipt } from './decision-agent.mjs';
 import { FEEDBACK_RECORD_MAX_BYTES, feedbackKey, feedbackRecordRel, readFeedbackFile, feedbackIdentity, readFeedbackRecords, reviewRules, SAFE_RELATIVE_FILE } from './feedback-records.mjs';
@@ -84,14 +85,19 @@ export function recordExposure(options) {
   }
 }
 
-function mergeExposure({ recordRoot, workspace, home, planPath, delivered, now = new Date() }) {
+function mergeExposure({ recordRoot, workspace, home, planPath, delivered, branchKey = null, now = new Date() }) {
   const versions = learningVersions({ workspace, home });
   const at = now.toISOString();
   const prior = readExposure(recordRoot, planPath, { home });
-  // One entry per learning ID and layer, so a golden learning and a branch
-  // learning with the same ID keep separate counts. Older entries carry their
-  // single layer and read the same way.
-  const entryKey = entry => `${entry.id}#${entry.layer === 'branch' ? 'branch' : 'golden'}`;
+  // One entry per learning ID, layer, and branch key. A golden learning and a
+  // branch learning with the same ID keep separate counts. A branch learning
+  // on two branches does too. Older entries without a branch key stay on the
+  // unscoped key and are not added to a named branch.
+  const entryKey = entry => {
+    const layer = entry.layer === 'branch' ? 'branch' : 'golden';
+    const branch = layer === 'branch' && isSafeBucketKey(entry.branch) ? entry.branch : '';
+    return branch ? `${entry.id}#${layer}#${branch}` : `${entry.id}#${layer}`;
+  };
   // Prior entries are read back from disk; a malformed one is dropped rather than carried forward.
   // A time later than the present (say, written before a backward clock correction) is clamped to the
   // present, never dropped, so its count survives. A caller-supplied clock never makes the real present
@@ -113,7 +119,8 @@ function mergeExposure({ recordRoot, workspace, home, planPath, delivered, now =
     if (typeof id !== 'string' || !LEARNING_ID.test(id)) continue;
     if (item?.subordinate && goldenDelivered.has(id)) continue;
     const layer = item?.layer === 'branch' ? 'branch' : 'golden';
-    const key = entryKey({ id, layer });
+    const branch = layer === 'branch' && isSafeBucketKey(branchKey) ? branchKey : '';
+    const key = entryKey({ id, layer, branch });
     if (seen.has(key)) continue;
     seen.add(key);
     const before = entries.get(key);
@@ -122,13 +129,14 @@ function mergeExposure({ recordRoot, workspace, home, planPath, delivered, now =
     entries.set(key, {
       id,
       layer,
+      ...(branch ? { branch } : {}),
       ...(version ? { version } : {}),
       firstExposedAt: before?.firstExposedAt || at,
       lastExposedAt: at,
       count: saturatingAdd(before?.count || 0, 1),
     });
   }
-  const byIdLayer = (a, b) => a.id.localeCompare(b.id) || String(a.layer).localeCompare(String(b.layer));
+  const byIdLayer = (a, b) => a.id.localeCompare(b.id) || String(a.layer).localeCompare(String(b.layer)) || String(a.branch || '').localeCompare(String(b.branch || ''));
   // This delivery's entries are kept first; carried entries are then kept newest first.
   const delivering = entry => seen.has(entryKey(entry)) ? 1 : 0;
   let kept = [...entries.values()].sort((a, b) => delivering(b) - delivering(a) || b.lastExposedAt.localeCompare(a.lastExposedAt) || byIdLayer(a, b)).slice(0, EXPOSURE_ENTRY_CAP);
@@ -248,8 +256,10 @@ export function validateFeedbackFields(decision, { recordRoot, planPath, home })
     const exposure = readExposure(recordRoot, planPath, { home });
     // A learning ID can have one entry per layer; the verdict binds the most recently delivered version.
     const exposed = new Map(), nowMs = Date.now();
-    for (const entry of exposure?.entries || []) {
-      if (!wellFormedExposure(entry)) continue;
+    const entries = exposure?.entries || [];
+    const branchKey = entries.some(entry => entry?.layer === 'branch') ? deriveGitContext({ workspace: recordRoot, home }).branchKey : null;
+    for (const entry of entries) {
+      if (!exposureInBranch(entry, branchKey)) continue;
       const prior = exposed.get(entry.id);
       if (!prior || clampedExposureTime(entry.lastExposedAt, nowMs) > clampedExposureTime(prior.lastExposedAt, nowMs)) exposed.set(entry.id, entry);
     }
@@ -397,11 +407,25 @@ const clampedExposureTime = (value, nowMs = Date.now()) => {
 // one, a version that is absent or a content hash, a strict ISO exposure time, and a first exposure that
 // is absent or a strict ISO time. A future last time is valid (a backward clock correction); every
 // comparison clamps it to the present. A first exposure later than the last is valid for the same reason
-// and is carried forward clamped to the last.
-const wellFormedExposure = entry => Boolean(entry) && typeof entry.id === 'string' && LEARNING_ID.test(entry.id)
+// and is carried forward clamped to the last. A branch key that is not a safe
+// bucket key is dropped, so it cannot take the unscoped entry's place.
+const wellFormedExposure = entry => validExposureIdentity(entry) && LEARNING_ID.test(entry.id)
   && Number.isSafeInteger(entry.count) && entry.count >= 1 && (entry.version === undefined || ID.test(entry.version))
   && exposureTime(entry.lastExposedAt) !== null
   && (entry.firstExposedAt === undefined || exposureTime(entry.firstExposedAt) !== null);
+
+const validExposureIdentity = entry => typeof entry?.id === 'string'
+  && (entry.layer === undefined || entry.layer === 'golden' || entry.layer === 'branch')
+  && (entry.layer !== 'branch' || entry.branch === undefined || isSafeBucketKey(entry.branch));
+
+export function matchesExposureBranch(entry, branchKey) {
+  return validExposureIdentity(entry) && (entry.layer !== 'branch' || (entry.branch ?? null) === branchKey);
+}
+
+export function exposureInBranch(entry, branchKey) {
+  return wellFormedExposure(entry) && matchesExposureBranch(entry, branchKey);
+}
+
 const later = (a, b, nowMs = Date.now()) => {
   const next = clampedExposureTime(b, nowMs);
   if (next === null) return a;
@@ -417,10 +441,11 @@ const saturatingAdd = (a, b) => Math.min(Number.MAX_SAFE_INTEGER, a + b);
  * read with a 32 KiB + 1 byte limit. Counts are lower bounds: a record keeps at most 64
  * (id, layer) entries per plan and an evicted entry restarts at 1. Exposure records live
  * in each worktree, so another worktree's exposures are not visible here.
- * Branch-layer exposure is not scoped to a bucket: after a branch switch, a
- * same-ID branch learning on the new branch inherits the old branch's count.
+ * A branch-layer entry counts for the branch key stored on it. A named current
+ * branch does not inherit another branch's count, or an older entry that has
+ * no branch key. With no branch key, only those unscoped entries are counted.
  */
-export function exposureTotals(recordRoot, { home } = {}) {
+export function exposureTotals(recordRoot, { home, branchKey = null } = {}) {
   const totals = new Map(), nowMs = Date.now();
   const runtimeDir = recordRoot ? checkoutRuntimeDir(recordRoot, { home }) : null;
   if (!runtimeDir || !assertNoSymlinkAncestors(runtimeDir, EXPOSURE_DIR_REL)) return totals;
@@ -435,7 +460,7 @@ export function exposureTotals(recordRoot, { home } = {}) {
     try { record = text === null ? null : JSON.parse(text); } catch { record = null; }
     if (!record || record.version !== 1 || typeof record.plan !== 'string' || exposureRel(record.plan) !== rel || !Array.isArray(record.entries)) continue;
     for (const entry of record.entries) {
-      if (!wellFormedExposure(entry)) continue;
+      if (!exposureInBranch(entry, branchKey)) continue;
       const row = totals.get(entry.id) || { exposed: 0, last_exposed: null, layers: {} };
       const key = layerOf(entry.layer);
       const layer = row.layers[key] || { exposed: 0, last_exposed: null };
@@ -458,10 +483,10 @@ export const emptyFeedbackColumns = () => ({ exposed: 0, helped: 0, wrong: 0, la
  * because the pruning hint and ordering decide on them. Read one learning's
  * row with `columnsFor`.
  */
-export function feedbackColumns({ workspace, home, recordRoot = workspace, verdicts = null }) {
+export function feedbackColumns({ workspace, home, recordRoot = workspace, verdicts = null, branchKey = null }) {
   let exposure = new Map();
   // Evidence only: an unreadable source degrades to zero counts, never a failure.
-  try { exposure = exposureTotals(recordRoot, { home }); } catch { exposure = new Map(); }
+  try { exposure = exposureTotals(recordRoot, { home, branchKey }); } catch { exposure = new Map(); }
   // A caller that already read the history (feedbackSummary's `verdicts`) passes its tallies.
   if (verdicts) return { exposure, verdicts };
   const tallies = new Map();
@@ -510,7 +535,9 @@ export function feedbackStatusView({ workspace, home, learnings, recordRoot = wo
   let state = 'off';
   try { state = feedbackState({ workspace, home }); } catch { state = 'off'; }
   if (state === 'off') return null;
-  const columns = feedbackColumns({ workspace, home, recordRoot });
+  let branchKey = null;
+  try { branchKey = deriveGitContext({ workspace, home }).branchKey; } catch { branchKey = null; }
+  const columns = feedbackColumns({ workspace, home, recordRoot, branchKey });
   const rows = primary(learnings)
     .map(learning => ({ id: learning.id, columns: columnsFor(columns, learning.id, learning.layer) }))
     .filter(row => row.columns)

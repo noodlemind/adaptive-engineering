@@ -8,7 +8,7 @@ import { consolidateCandidates, consolidateStatus } from '../lib/knowledge/conso
 import { appendLedger, ensureStore, readRecheckConfig, repoId, serializeLearning, storeDir, writeFeedbackConfig, writeRecheckConfig, writeStoreConfig } from '../lib/knowledge/store.mjs';
 import { learningVersion, publishFeedbackRecord, recordExposure } from '../lib/learning-feedback.mjs';
 import { loadLayeredLearnings } from '../lib/knowledge/overlay.mjs';
-import { FAILURE_CLUSTER_REF, FINDING_CLUSTER_REF, failureClusterId, failureMetadata, recheckState, RECHECK_DIR_ENTRY_CAP, RECHECK_SECTION_CAP, RECHECK_STATUS_PRESELECT } from '../lib/learning-recheck.mjs';
+import { FAILURE_CLUSTER_REF, FINDING_CLUSTER_REF, failureClusterId, failureMetadata, findingMetadata, recheckState, RECHECK_DIR_ENTRY_CAP, RECHECK_SECTION_CAP, RECHECK_STATUS_PRESELECT } from '../lib/learning-recheck.mjs';
 import { parseFlags } from '../lib/flags.mjs';
 import { spawnSync } from 'node:child_process';
 import { initGit } from './helpers/cli-fixtures.mjs';
@@ -367,6 +367,30 @@ test('run-journal clusters are context only and never make consolidation due', t
   assert.equal(status.due, false);
 });
 
+test('stale exposure stays with the delivered layer and branch in both status and the packet', t => {
+  const f = fixture(t);
+  initGit(f.ws);
+  writeRecheckConfig(f.ws, { home: f.home, recheck: 'on' });
+  const id = f.bound('runtime', 'claim', 'src/worker.mjs');
+  const context = deriveGitContext({ workspace: f.ws, home: f.home });
+  const bucket = ensureBucket(f.dir, { key: context.branchKey, branch: context.branch });
+  const local = 'learnings/runtime/claim.md';
+  fs.mkdirSync(path.dirname(path.join(bucket, local)), { recursive: true });
+  fs.renameSync(path.join(f.dir, local), path.join(bucket, local));
+  f.put('src/worker.mjs', 'export const changed = 2;\n');
+  const options = { recordRoot: f.ws, workspace: f.ws, home: f.home, planPath: PLAN_A };
+  recordExposure({ ...options, delivered: [{ id }] });
+  const delivered = [{ id, layer: 'branch' }];
+  recordExposure({ ...options, delivered, branchKey: 'other-branch' });
+  assert.equal(f.status().recheck.counts.stale_exposed, 0);
+  assert.deepEqual(f.packet({ recheck: true }).recheck.stale_exposed, []);
+  recordExposure({ ...options, delivered, branchKey: context.branchKey });
+  assert.equal(f.status().recheck.counts.stale_exposed, 1);
+  const [claim] = f.packet({ recheck: true }).recheck.stale_exposed;
+  assert.equal(claim.id, id);
+  assert.equal(claim.exposures, 1);
+});
+
 test('status and packet see the same golden plus branch learnings', t => {
   const f = fixture(t);
   initGit(f.ws);
@@ -568,6 +592,16 @@ test('failure metadata fields are sanitized: hostile names, signals, statuses an
   assert.equal(/[\x00-\x1f]/.test(JSON.parse(JSON.stringify(recheck.failure_clusters)).map(c => c.check + c.hint).join('')), false);
 });
 
+test('finding metadata hashes a long title within one second and drops empty titles', () => {
+  const title = 'a-'.repeat(100000);
+  const finding = { title: `  ${title}  `, severity: 'P1', line: 4 };
+  const started = performance.now();
+  const sample = findingMetadata(finding);
+  assert.ok(performance.now() - started < 1000, 'a 200k title costs only a hash');
+  assert.deepEqual(sample, { title_sha256: sha(title).slice(0, 12), severity: 'P1', line: 4 });
+  for (const empty of [null, '  ', 3]) assert.equal(findingMetadata({ title: empty }).title_sha256, null);
+});
+
 test('finding titles never appear: only a title hash, severity, line, sanitized category and path', t => {
   const f = fixture(t);
   f.learn('runtime', 'baseline');
@@ -577,11 +611,10 @@ test('finding titles never appear: only a title hash, severity, line, sanitized 
   for (const [plan, title] of [[PLAN_A, RAW_SECRETS.csi], [PLAN_B, RAW_SECRETS.curl], [PLAN_C, RAW_SECRETS.cookie]]) {
     f.observation(plan, 'security-sentinel', [finding('src/a.mjs', title), finding('src/a.mjs', RAW_SECRETS.github), finding('src/a.mjs', RAW_SECRETS.pem)]);
   }
-  f.observation(PLAN_A, 'style\x1b[31m', [finding('src/we ird.mjs', `Slow ${'a-'.repeat(100000)}`, { severity: 'P9\nhunter2', line: 'x' })]);
+  const longTitle = `Slow ${'a-'.repeat(100000)}`;
+  f.observation(PLAN_A, 'style\x1b[31m', [finding('src/we ird.mjs', longTitle, { severity: 'P9\nhunter2', line: 'x' })]);
   f.observation(PLAN_B, 'style\x1b[31m', [finding('src/we ird.mjs', 'Other')]);
-  const started = performance.now();
   const status = f.status();
-  assert.ok(performance.now() - started < 1000, 'a 200k title costs only a hash');
   const { recheck } = f.packet({ recheck: true });
   assertNoRaw(JSON.stringify(recheck), 'packet');
   assertNoRaw(JSON.stringify(status), 'status');
@@ -598,7 +631,9 @@ test('finding titles never appear: only a title hash, severity, line, sanitized 
   const style = recheck.finding_clusters.find(c => c.category !== 'security-sentinel');
   assert.match(style.category, DIGEST_REVIEWER, 'a reviewer Harness does not define is not shown');
   assert.match(style.file, DIGEST_PATH, 'a path outside the safe set is not shown');
-  assert.ok(style.samples.some(sample => sample.severity === null && sample.line === null), 'unknown severity and line are dropped');
+  assert.deepEqual(style.samples.find(sample => sample.severity === null), {
+    title_sha256: sha(longTitle).slice(0, 12), severity: null, line: null,
+  });
 });
 
 // Every string in recheck output is sanitized structured metadata: plans, commands and times too.

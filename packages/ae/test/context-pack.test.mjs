@@ -243,6 +243,18 @@ test('a packed context still prints every intent path on one line and does not s
   assert.equal(body.includes(planBody), false);
 });
 
+test('oversized intent sources prompt a full read in a delivery pack or when no gate preview is available', () => {
+  const sources = Array.from({ length: 30 }, (_, i) => ({ path: `specs/long-path-${i}/${'章'.repeat(28)}.md`, kind: 'spec' }));
+  for (const extra of [{ gatePreview: { pass: false }, trust: { state: 'trusted', trusted: true, reason: 'fixture' } }, {}]) {
+    const body = buildContextPack({ recall: [], plans: [], intentSources: sources, ...extra });
+    assert.ok(Buffer.byteLength(body) <= CONTEXT_PACK_MAX_BYTES);
+    assert.match(body, /## Context blocked/);
+    assert.match(body, /Read the full plan/);
+    assert.doesNotMatch(body, /specs\/long-path-|\uFFFD/);
+    assert.equal(sources.length, 30);
+  }
+});
+
 test('a pinned intent pack clips neighborhood and next tools without splitting the path line', () => {
   const paths = [
     'specs/refund-buyer/spec.md',
@@ -277,6 +289,65 @@ test('a pinned intent pack clips neighborhood and next tools without splitting t
   for (const intentPath of paths) assert.ok(body.includes(intentPath), intentPath);
   assert.doesNotMatch(body, /\+\d+ more/);
   assert.match(body, /- pass: true/);
+});
+
+test('a delivery pack drops the change neighborhood before extra learning rows', () => {
+  const shows = ['replaceRow', 'loadRow'];
+  const body = buildContextPack({
+    learnings: [
+      { id: 'sql/replace', trigger: 'save row', claimLine: 'write the row', shows: shows[0] },
+      { id: 'sql/load', trigger: 'read row', claimLine: 'load the row', shows: shows[1] },
+    ],
+    recall: [],
+    plans: [],
+    gatePreview: { pass: true },
+    routingLines: ['read spec.md'],
+    neighborhood: {
+      files: Array.from({ length: 80 }, (_, i) => ({ rel: `src/${'neighborhood'.repeat(40)}/file-${String(i).padStart(3, '0')}.js` })),
+    },
+    nextTools: ['ae gate --phase implement'],
+    trust: { state: 'trusted', reason: 'fixture', trusted: true },
+  });
+  assert.ok(Buffer.byteLength(body, 'utf8') <= 2048, `bytes=${Buffer.byteLength(body, 'utf8')}`);
+  assert.equal(body.includes('## Change neighborhood'), false);
+  assert.match(body, /\[sql\/replace\].*shows replaceRow/);
+  assert.match(body, /\[sql\/load\].*shows loadRow/);
+});
+
+test('a pinned intent pack drops neighborhood and the repo map before learning rows', () => {
+  const body = buildContextPack({
+    learnings: [
+      { id: 'sql/replace', trigger: 'save row', claimLine: 'write the row', shows: 'replaceRow' },
+      { id: 'sql/load', trigger: 'read row', claimLine: 'load the row', shows: 'loadRow' },
+    ],
+    recall: Array.from({ length: 8 }, (_, i) => ({
+      docid: `d-${i}`,
+      path: `docs/solutions/cat/s-${i}.md`,
+      title: `Solution ${i}`,
+      score: 0.9,
+      kind: 'solution',
+      snippet: 'x'.repeat(180),
+    })),
+    plans: Array.from({ length: 6 }, (_, i) => ({
+      path: `docs/plans/p-${i}.md`,
+      status: 'in-progress',
+      plan_lock: true,
+      score: 0.5,
+    })),
+    gatePreview: { pass: true },
+    routingLines: ['read spec.md'],
+    repoMapRef: { path: `docs/${'m'.repeat(1700)}.md`, files: 10, totalFiles: 100 },
+    neighborhood: {
+      files: Array.from({ length: 40 }, (_, i) => ({ rel: `src/${'area'.repeat(30)}/file-${String(i).padStart(2, '0')}.js` })),
+    },
+    nextTools: ['ae gate --phase implement'],
+    intentSources: [{ path: 'specs/refund-buyer/spec.md', kind: 'spec' }],
+  });
+  assert.ok(Buffer.byteLength(body, 'utf8') <= 2048, `bytes=${Buffer.byteLength(body, 'utf8')}`);
+  assert.equal(body.includes('## Change neighborhood'), false);
+  assert.equal(body.includes('## Repo map'), false);
+  assert.match(body, /shows replaceRow/);
+  assert.match(body, /shows loadRow/);
 });
 
 test('an intent line that cannot fit beside the gate pass line stays whole', () => {

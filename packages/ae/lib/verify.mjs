@@ -1,13 +1,9 @@
 import { planHome, planRecordRoot, planTrustHome } from './plan-authority.mjs';
 import { reloadPlan } from './plan-parse.mjs';
 import { readProductDiff } from '../corpus/hooks/lib/product-diff.mjs';
-import fs from 'node:fs';
 import { adaptiveHandoffRequired, validateReview } from './review.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import { openHardGaps } from './completion.mjs';
-import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import YAML from 'yaml';
 import { repeatEvidenceFromServed } from './repeat-mistake.mjs';
 import { readSession } from './session.mjs';
 import { selectPlan } from './plan-parse.mjs';
@@ -22,7 +18,7 @@ import { validatePlanReadiness } from './plan-readiness.mjs';
 import { STRUCTURAL_CHECK_ID, runStructuralExpectations } from './structural/expectations.mjs';
 import { redactSecrets } from './secret-scan.mjs';
 import { inertLine } from './knowledge/store.mjs';
-import { hasExecutedProof, loadNamedChecks, validateCommand, runNamedCheck } from './checks.mjs';
+import { hasExecutedProof, loadNamedChecks, runNamedCheck } from './checks.mjs';
 import { createRedactor, redactionMarker } from './redact.mjs';
 import { intentSourcesCheck } from './intent-sources.mjs';
 
@@ -333,6 +329,7 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
     home: flags.harnessHome || flags.home || process.env.HARNESS_HOME,
     session: readSession(workspace, { home: flags.harnessHome || flags.home }),
     delivered: readProductDiff(workspace, { base: flags.base || 'HEAD', planPath: partial.plan, timeout: 30000 }) || '',
+    planPath: plan?.path || partial.plan || null,
   }) : [];
   const outcome = typeCheckOnly ? 'type-check-only' : repeatEvidence.length ? 'repeated-mistake' : resolved;
   const failedChecks = checks

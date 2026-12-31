@@ -8,7 +8,7 @@ import { deriveGitContext } from '../git-context.mjs';
 import { readFileNoFollow } from '../fs-safe.mjs';
 import { readReviewRecord, publishReviewRecord, runtimeRecordPath } from '../review.mjs';
 import { reviewHash } from '../review-preparation.mjs';
-import { withPlanUpdateLock } from '../plan-update.mjs';
+import { withPlanUpdateLock } from '../file-lock.mjs';
 
 const packetRel = id => `consolidation/packets/${id}.json`;
 const repairable = new Set(['E_SCHEMA', 'E_BYTE_CAP', 'E_DELTA_CONTRACT', 'E_LINT']);
