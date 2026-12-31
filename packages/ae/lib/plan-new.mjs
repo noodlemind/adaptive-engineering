@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { bindPlaybook } from './playbook-binding.mjs';
 import { createStyle } from './style.mjs';
 import { redactedJson } from './redact.mjs';
@@ -60,12 +60,17 @@ export function normalizePlanNewArgs(argv) {
   return normalized;
 }
 
-function shortSlug(value) {
-  const slug = String(value || '')
+function shortSlug(goal, explicitSlug) {
+  const derived = explicitSlug === undefined;
+  const text = String((derived ? goal : explicitSlug) || '');
+  const slug = text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .slice(0, 48)
     .replace(/^-+|-+$/g, '');
+  if (!slug && derived && /[\p{L}\p{N}]/u.test(text)) {
+    return `goal-${createHash('sha256').update(text.trim().normalize('NFC')).digest('hex').slice(0, 12)}`;
+  }
   if (!SLUG_RE.test(slug)) throw new Error('plan-new: --slug is required and must be lowercase-hyphen (a-z0-9-)');
   return slug;
 }
@@ -396,7 +401,7 @@ export async function cmdPlanNew(argv, { delivery = false } = {}) {
       throw new Error('plan-new: --goal requires at least one --acceptance and one --constraint');
     }
     if (!opts.structured) opts.impacted = scopePaths(opts.impacted, { command: 'plan-new', empty: '--goal requires at least one --impacted file' });
-    const slug = shortSlug(opts.slug || opts.goal);
+    const slug = shortSlug(opts.goal, opts.slug);
     const fileName = `${opts.date}-feat-${slug}-plan.md`;
     const plansTarget = plansWriteTarget(workspace, { home: harnessGlobalHome() });
     const full = path.join(plansTarget.base, plansTarget.dirRel, fileName);

@@ -64,6 +64,8 @@ Give a short plan at least one workspace-relative path. With `ae plan-new --goal
 
 The Engineer supplies the decisions: goal, scope, criteria, checks. The Harness writes IDs, dates, progress and hashes. Plans live in `~/.ae/projects/<repo-id>/plans/` and change only through `ae plan-new` and `ae plan-update`, so AE refuses direct edits to them. Every update names the revision it was based on; a stale one is rejected rather than merged. The [plan operations reference](../../packages/ae/corpus/skills/references/plan-operations.md) has the JSON shapes.
 
+When you omit the slug, `ae plan-new` derives the filename from the goal. If the goal contains letters or digits but produces no usable ASCII slug, AE uses `goal-` followed by 12 hexadecimal characters. The plan keeps the original text. Supply a slug such as `sort-books` if you want a readable filename.
+
 ## Spec locking
 
 `ae orient` lists the specs it finds as `intentSources`. The plan records the ones that apply, and under `content-v1` AE stores the SHA-256 of each when the plan locks.
