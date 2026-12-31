@@ -9,7 +9,7 @@ import { assertNoSymlinkAncestors, assertRealpathContained, readFileNoFollow } f
 import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import { cachedGitObservation } from '../git-observation-cache.mjs';
 import {
-  firstStoreRollback,
+  captureStoreRollback,
   readLearningFile,
   readStoreFile,
   writeStoreFile,
@@ -417,7 +417,7 @@ export function readFeedbackConfig(workspace, { home } = {}) {
 
 export function writeFeedbackConfig(workspace, { home, feedback } = {}) {
   if (!KNOWLEDGE_FEEDBACK_STATES.has(feedback)) return { feedback, committed: false, pass: false, code: 'E_USAGE', blockedReason: `unknown feedback state: ${feedback || '(none)'}; use off, suggest or on` };
-  const tx = withStoreTransaction(workspace, { home }, ({ dir }) => {
+  const tx = withStoreTransaction(workspace, { home, configOnly: true }, ({ dir }) => {
     let raw = {};
     try {
       const parsed = JSON.parse(readStoreFile(path.join(dir, 'config.json')));
@@ -452,7 +452,7 @@ export function readRecheckConfig(workspace, { home } = {}) {
 
 export function writeRecheckConfig(workspace, { home, recheck } = {}) {
   if (!KNOWLEDGE_RECHECK_STATES.has(recheck)) return { recheck, committed: false, pass: false, code: 'E_USAGE', blockedReason: `unknown recheck state: ${recheck || '(none)'}; use off, suggest or on` };
-  const tx = withStoreTransaction(workspace, { home }, ({ dir }) => {
+  const tx = withStoreTransaction(workspace, { home, configOnly: true }, ({ dir }) => {
     let raw = {};
     try {
       const parsed = JSON.parse(readStoreFile(path.join(dir, 'config.json')));
@@ -473,7 +473,7 @@ export function writeRecheckConfig(workspace, { home, recheck } = {}) {
 }
 
 export function writeStoreConfig(workspace, { home, mode, commit } = {}) {
-  const tx = withStoreTransaction(workspace, { home }, ({ dir }) => {
+  const tx = withStoreTransaction(workspace, { home, configOnly: true }, ({ dir }) => {
     const current = readStoreConfig(workspace, { home });
     const nextMode = mode !== undefined ? mode : current.mode;
     const nextCommit = commit !== undefined ? commit : current.commit;
@@ -1293,13 +1293,14 @@ export function acquireStoreLock(lockPath) {
  * before any caller may commit. The same exclusions protect the live lock and
  * quarantine in the index and working tree, even when Git already tracks them.
  */
-export function rollbackStore(dir, targetSha) {
+export function rollbackStore(dir, targetSha, preserved = []) {
   if (targetSha && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(targetSha)) {
     return { ok: false, stderr: 'invalid store checkpoint' };
   }
   // Restore only transaction paths. Runtime files can be staged even if ignored.
   const opts = { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() };
-  const restore = spawnGitSync(['restore', `--source=${targetSha || 'HEAD'}`, '--staged', '--worktree', ...STORE_PATHS], opts);
+  const paths = [...STORE_PATHS, ...preserved.map(rel => `:(top,exclude,literal)${rel}`)];
+  const restore = spawnGitSync(['restore', `--source=${targetSha || 'HEAD'}`, '--staged', '--worktree', ...paths], opts);
   if (restore.status !== 0) {
     return { ok: false, stderr: restore.error?.message || restore.stderr || `git restore exited ${restore.status}` };
   }
@@ -1309,12 +1310,13 @@ export function rollbackStore(dir, targetSha) {
       return { ok: false, stderr: reset.error?.message || reset.stderr || `git reset exited ${reset.status}` };
     }
   }
-  const clean = spawnGitSync(['clean', '-fd', ...STORE_IGNORE_ENTRIES.flatMap(rule => ['-e', rule])], opts);
+  const clean = spawnGitSync(['clean', '-fd', ...STORE_IGNORE_ENTRIES.flatMap(rule => ['-e', rule]), ...paths], opts);
   if (clean.error || clean.status !== 0) {
     return { ok: false, stderr: clean.error ? clean.error.message : clean.stderr || `git clean exited ${clean.status}` };
   }
-  const remaining = dirtyPaths(dir);
-  if (remaining === null) return { ok: false, stderr: 'git status unreadable after rollback — cannot confirm the store is clean' };
+  const keep = new Set(preserved);
+  const remaining = dirtyPaths(dir)?.filter(rel => !keep.has(rel));
+  if (!remaining) return { ok: false, stderr: 'git status unreadable after rollback — cannot confirm the store is clean' };
   if (remaining.length) return { ok: false, stderr: `store still dirty after rollback: ${remaining.slice(0, 5).join(', ')}` };
   return { ok: true, stderr: null };
 }
@@ -1412,9 +1414,21 @@ function currentHeadSha(dir) {
  * not actually inspect.
  */
 function dirtyPaths(dir) {
-  const res = spawnGitSync(['status', '--porcelain', '-uall', '-z', ...STORE_PATHS], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
+  const res = spawnGitSync(['status', '--porcelain', '--no-renames', '-uall', '-z', ...STORE_PATHS], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   if (res.error || res.status !== 0) return null;
   return parsePorcelainZ(res.stdout).map((e) => e.path);
+}
+
+// Git status omits assume-unchanged and skip-worktree files. A later restore
+// can overwrite them even if their local contents differ from the index.
+function pendingStoreFiles(dir, dirty) {
+  const tracked = gitOut(dir, ['ls-files', '-v', '-z', ...STORE_PATHS]);
+  if (tracked === null) return null;
+  const files = new Set(dirty);
+  for (const row of tracked.split('\0')) {
+    if (/^[a-zS] /.test(row)) files.add(row.slice(2));
+  }
+  return [...files];
 }
 
 /**
@@ -1771,7 +1785,7 @@ export class StoreTransactionAbort extends Error {
  * Non-reentrant by design: `fn` must never call withStoreTransaction again
  * (it would simply E_LOCKED against its own held lock).
  */
-export function withStoreTransaction(workspace, { home, label, afterCommit } = {}, fn) {
+export function withStoreTransaction(workspace, { home, label, afterCommit, configOnly = false } = {}, fn) {
   const { dir, git } = ensureStore(workspace, { home });
   const lockPath = path.join(dir, '.lock');
   const lock = acquireStoreLock(lockPath);
@@ -1846,8 +1860,12 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   // recordCheckpoint after a commit it made only delays when checkpointSha
   // catches up — it can never make checkpointSha wrong the way a
   // hand-maintained value could.
-  let checkpointSha = git ? currentHeadSha(dir) : null;
-  const restoreInitial = git && !checkpointSha ? firstStoreRollback(dir) : null;
+  const initialSha = git ? currentHeadSha(dir) : null;
+  let checkpointSha = initialSha;
+  const dirty = git ? dirtyPaths(dir) : [];
+  const preserved = initialSha && dirty ? (configOnly ? ['config.json'] : pendingStoreFiles(dir, dirty)) : null;
+  const needsSnapshot = git && (!initialSha || !preserved || preserved.length > 0);
+  const restoreInitial = needsSnapshot && (!initialSha || preserved) ? captureStoreRollback(dir, preserved) : null;
   // `owner` stamps the journal with the SAME token the lock carries, so
   // `clearTxnJournal` can refuse to delete a journal another writer owns (P2).
   const journalBase = { pid: process.pid, at: new Date().toISOString(), label: label || null, owner: token };
@@ -1860,16 +1878,15 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   // unreadable) is likewise refused: a journal that cannot record what was
   // already dirty cannot drive a per-path recovery either.
   if (git) {
-    const dirty = dirtyPaths(dir);
-    if ((!checkpointSha && !restoreInitial) || dirty === null || !writeTxnJournal(dir, { ...journalBase, checkpoint: checkpointSha, dirty })) {
+    if ((needsSnapshot && !restoreInitial) || dirty === null || !writeTxnJournal(dir, { ...journalBase, checkpoint: checkpointSha, dirty })) {
       clearTxnJournal(dir, { token });
       releaseStoreLock(lockPath, token);
       return {
         ok: false,
         locked: false,
         rolledBack: false,
-        error: new Error(!checkpointSha && !restoreInitial
-          ? 'could not capture the initial store for rollback'
+        error: new Error(needsSnapshot && !restoreInitial
+          ? 'could not capture store files for rollback'
           : 'store transaction journal could not be written — refusing to run unmarked (crash residue would be indistinguishable from a hand edit)'),
         committed: false,
         result: null,
@@ -1951,9 +1968,18 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
       rollbackError = 'store lock was taken over by another writer before rollback';
       return false;
     }
-    const res = restoreInitial && !checkpointSha && !currentHeadSha(dir)
-      ? { ok: restoreInitial(), stderr: 'could not restore the initial store and Git index' }
-      : rollbackStore(dir, toHead ? null : checkpointSha);
+    const useSnapshot = restoreInitial && checkpointSha === initialSha;
+    let res;
+    if (useSnapshot && currentHeadSha(dir) !== initialSha) {
+      res = { ok: false, stderr: 'store HEAD changed before rollback' };
+    } else {
+      res = useSnapshot && (!initialSha || configOnly)
+        ? { ok: true }
+        : rollbackStore(dir, toHead ? null : checkpointSha, useSnapshot ? preserved : []);
+      if (useSnapshot && (!stillOwnsStore() || !restoreInitial())) {
+        res = { ok: false, stderr: 'could not restore store files and Git index' };
+      }
+    }
     // `.lock` is gitignored (S2), so `git clean -fd` no longer sweeps it — but
     // verify ownership rather than assume it: a rollback taken MID-`fn`
     // (rollbackToCheckpoint) must never let this transaction keep writing after

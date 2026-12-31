@@ -83,17 +83,18 @@ export function learningPathParts(file) {
   return p && p.kind === 'learning' ? p : null;
 }
 
-// The first transaction has no HEAD to reset to. Git's index omits ignored
-// files and can normalize bytes, so capture the fresh store and index literally.
-function initialStoreFiles(root, before = null) {
+// A fresh store has no HEAD. Otherwise Git can restore clean paths, but
+// pending edits and the index need their exact bytes, including local flags.
+function snapshotStoreFiles(root, files, before = null) {
   const paths = new Map();
-  const dirs = [''];
+  const dirs = files ? [] : [''];
   let remaining = DEFAULT_MAX_BYTES;
   function capture(rel) {
     const file = assertNoSymlinkAncestors(root, rel);
-    if (!file) throw new Error('unsafe initial store path');
+    if (!file) throw new Error('unsafe store snapshot path');
     const stat = fs.lstatSync(file);
     if (stat.isDirectory()) {
+      if (files) throw new Error('expected a regular store file');
       dirs.push(rel);
       paths.set(rel, null);
     } else if (before && before.get(rel)?.bytes.length !== stat.size) {
@@ -102,11 +103,18 @@ function initialStoreFiles(root, before = null) {
       paths.set(rel, { bytes: null });
     } else {
       const bytes = readFileNoFollow(file, { root, encoding: null, maxBytes: remaining });
-      if (!bytes) throw new Error('unreadable or oversized initial store');
+      if (!bytes) throw new Error('unreadable or oversized store snapshot');
       remaining -= bytes.length;
       paths.set(rel, { bytes, mode: stat.mode & 0o777 });
     }
-    if (!before && paths.size > 4096) throw new Error('too many initial store entries');
+    if (!before && paths.size > 4096) throw new Error('too many store snapshot entries');
+  }
+  for (const rel of files || []) {
+    const parent = assertNoSymlinkAncestors(root, path.dirname(rel));
+    if (!parent) throw new Error('unsafe pending store path');
+    const stat = fs.lstatSync(path.join(parent, path.basename(rel)), { throwIfNoEntry: false });
+    // A planted link may be quarantined by the writer. Never recreate it.
+    if (stat && !stat.isSymbolicLink()) capture(rel);
   }
   for (const dir of dirs) {
     const folder = assertNoSymlinkAncestors(root, dir);
@@ -129,17 +137,17 @@ function sameEntry(a, b) {
   return a === b || Boolean(a && b && a.mode === b.mode && a.bytes.equals(b.bytes));
 }
 
-export function firstStoreRollback(root) {
+export function captureStoreRollback(root, files = null) {
   if (!isPlausibleStoreRoot(path.resolve(root))) return null;
   let before;
   try {
-    before = initialStoreFiles(root);
+    before = snapshotStoreFiles(root, files);
   } catch {
     return null;
   }
   return () => {
     try {
-      const now = initialStoreFiles(root, before);
+      const now = snapshotStoreFiles(root, files, before);
       for (const [rel, entry] of [...now].reverse()) {
         if (before.has(rel)) continue;
         const file = assertNoSymlinkAncestors(root, rel);
@@ -157,7 +165,7 @@ export function firstStoreRollback(root) {
           fs.mkdirSync(folder);
         }
       }
-      const after = initialStoreFiles(root);
+      const after = snapshotStoreFiles(root, files);
       return after.size === before.size && [...before].every(([rel, entry]) => sameEntry(entry, after.get(rel)));
     } catch {
       return false;

@@ -382,6 +382,72 @@ test('an intermediate commit cannot publish another writer’s work after losing
   }
 });
 
+for (const flag of ['--skip-worktree', '--assume-unchanged']) {
+  test(`an unsuccessful knowledge write preserves a committed freeze under ${flag}`, () => {
+    const c = ctx();
+    const home = c.harnessHome;
+    const { dir } = ensureStore(c.ws, { home });
+    assert.equal(writeStoreConfig(c.ws, { home, mode: 'freeze' }).committed, true);
+    const git = args => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+    const config = path.join(dir, 'config.json');
+    const frozen = fs.readFileSync(config, 'utf8');
+    assert.equal(git(['update-index', flag, 'config.json']).status, 0);
+    const marker = git(['ls-files', '-v', 'config.json']).stdout;
+    const hook = installFailingCommitHook(dir);
+    fs.appendFileSync(path.join(dir, 'INDEX.md'), 'pending\n');
+    const result = runCli(c, ['knowledge', 'on']);
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.equal(fs.readFileSync(config, 'utf8'), frozen);
+    assert.equal(git(['ls-files', '-v', 'config.json']).stdout, marker);
+    fs.rmSync(hook);
+  });
+}
+
+test('a failed feedback change preserves a local freeze even when Git still records on', () => {
+  const c = ctx();
+  const { dir } = ensureStore(c.ws, { home: c.harnessHome });
+  const git = args => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+  const config = path.join(dir, 'config.json');
+  assert.equal(runCli(c, ['knowledge', 'on']).status, 0);
+  assert.equal(git(['update-index', '--skip-worktree', 'config.json']).status, 0);
+  assert.equal(runCli(c, ['knowledge', 'freeze']).status, 0);
+  const frozen = fs.readFileSync(config, 'utf8');
+  assert.equal(JSON.parse(frozen).mode, 'freeze');
+  assert.equal(JSON.parse(git(['show', 'HEAD:config.json']).stdout).mode, 'on');
+  installFailingCommitHook(dir);
+  fs.appendFileSync(path.join(dir, 'INDEX.md'), 'pending\n');
+  const result = runCli(c, ['knowledge', 'feedback', 'suggest']);
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stdout + result.stderr, /E_STORE_TRANSACTION_FAILED/);
+  assert.equal(fs.readFileSync(config, 'utf8'), frozen);
+  assert.match(git(['ls-files', '-v', 'config.json']).stdout, /^S /);
+});
+
+test('a failed settings change leaves skipped hand edits and pending notes alone', () => {
+  const c = ctx();
+  const id = seedLearning(c);
+  const { dir } = ensureStore(c.ws, { home: c.harnessHome });
+  const git = args => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+  const rel = 'learnings/' + id + '.md';
+  const file = path.join(dir, rel);
+  assert.equal(git(['update-index', '--skip-worktree', rel]).status, 0);
+  handEditBody(file, 'Preserve this correction.');
+  const before = fs.readFileSync(file);
+  const note = path.join(dir, 'pending.md');
+  fs.writeFileSync(note, 'first version\n');
+  assert.equal(git(['add', 'pending.md']).status, 0);
+  fs.appendFileSync(note, 'second version\n');
+  installFailingCommitHook(dir);
+  const result = runCli(c, ['knowledge', 'freeze']);
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stdout + result.stderr, /E_STORE_TRANSACTION_FAILED/);
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.match(git(['ls-files', '-v', rel]).stdout, /^S /);
+  assert.equal(fs.readFileSync(note, 'utf8'), 'first version\nsecond version\n');
+  assert.equal(git(['show', ':pending.md']).stdout, 'first version\n');
+  assert.equal(fs.existsSync(path.join(dir, 'config.json')), false);
+});
+
 test('a failed first ae knowledge on preserves an ignored freeze setting', () => {
   const c = ctx();
   const { dir } = ensureStore(c.ws, { home: c.harnessHome });
@@ -424,6 +490,38 @@ test('a real git commit failure (applyOps) rolls back the store, reports nonzero
   assert.equal(fs.existsSync(path.join(dir, '.lock')), false, 'the lock is released even after a commit failure');
   const after = listLearnings(dir).map((l) => l.id).sort();
   assert.deepEqual(after, before, 'the rejected op never landed — rolled back to the last real commit');
+});
+
+test('a failed learning update preserves pending settings, notes and the staged index', () => {
+  const c = ctx();
+  const home = c.harnessHome;
+  const id = seedLearning(c);
+  const { dir } = ensureStore(c.ws, { home });
+  const git = args => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+  assert.equal(writeStoreConfig(c.ws, { home, mode: 'on' }).committed, true);
+  const config = path.join(dir, 'config.json');
+  const previous = '{"mode":"on","feedback":"suggest"}\r\n';
+  assert.equal(git(['update-index', '--assume-unchanged', 'config.json']).status, 0);
+  fs.writeFileSync(config, previous);
+  const note = path.join(dir, 'pending.md');
+  fs.writeFileSync(note, 'first version\n');
+  assert.equal(git(['add', 'pending.md']).status, 0);
+  fs.appendFileSync(note, 'second version\n');
+  const scratch = path.join(dir, 'notes', 'before [draft].md');
+  fs.mkdirSync(path.dirname(scratch));
+  fs.writeFileSync(scratch, 'do not erase\n');
+  const before = git(['status', '--porcelain']).stdout;
+  const initialStatus = listLearnings(dir).find(l => l.id === id).fm.status;
+  installFailingCommitHook(dir);
+  const result = setLearningStatus({ workspace: c.ws, id, action: 'dispute', reason: 'should not land', home });
+  assert.equal(result.pass, false);
+  assert.equal(listLearnings(dir).find(l => l.id === id).fm.status, initialStatus);
+  assert.equal(fs.readFileSync(config, 'utf8'), previous);
+  assert.equal(fs.readFileSync(scratch, 'utf8'), 'do not erase\n');
+  assert.match(git(['ls-files', '-v', 'config.json']).stdout, /^h /);
+  assert.equal(fs.readFileSync(note, 'utf8'), 'first version\nsecond version\n');
+  assert.equal(git(['show', ':pending.md']).stdout, 'first version\n');
+  assert.equal(git(['status', '--porcelain']).stdout, before);
 });
 
 test('a real git commit failure (setLearningStatus) rolls back and reports nonzero, lock released', () => {
