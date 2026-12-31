@@ -42,9 +42,9 @@ import { recallResultOf, getResultOf } from './retrieval/compat-results.mjs';
 import { cmdChecks, checksResultOf, checksExitFor, CHECKS_VERBS } from './checks-cmd.mjs';
 import { cmdConfig, configResultOf, configExitFor, CONFIG_VERBS } from './config-cmd.mjs';
 import { cmdTrust, trustResultOf, TRUST_VERBS } from './trust-cmd.mjs';
-import { cmdRun, runResultOf, runExitFor, runRequireArgs, RUN_VERBS } from './run-cmd.mjs';
+import { cmdRun, runResultOf, runExitFor, runRequireArgs, RUN_VERBS } from './run-handler.mjs';
 import { cmdResources, resourcesResultOf, resourcesExitFor, RESOURCES_VERBS } from './resources-cmd.mjs';
-import { cmdReview, reviewResultOf, REVIEW_VERBS } from './review.mjs';
+import { cmdReview, reviewResultOf, REVIEW_VERBS } from './review-cmd.mjs';
 import { CONFIG_KEYS, SCOPES } from './config.mjs';
 import { RUN_STATUSES } from './run-journal.mjs';
 import { cmdExec, execResultOf, cmdBash, bashResultOf, exitFor as execExitFor, execJournalArgv } from './exec-cmd.mjs';
@@ -83,6 +83,7 @@ import { cmdApi, apiResultOf, apiExitFor, API_VERBS } from './api-cmd.mjs';
 import { cmdFormal, formalResultOf, FORMAL_VERBS } from './formal-cmd.mjs';
 import { cmdKb, kbResultOf, KB_VERBS } from './kb-cmd.mjs';
 import { cmdMcp } from './hosts/mcp-server.mjs';
+import { resolveLearningsView } from './knowledge/listing.mjs';
 import { REGISTRY, hasCommand } from './command-names.mjs';
 
 export { hasCommand };
@@ -514,7 +515,6 @@ async function orientResultOf(argv) {
 
 async function learningsResultOf(argv) {
   const flags = parseFlags(argv);
-  const { resolveLearningsView } = await import('./knowledge/listing.mjs');
   const view = resolveLearningsView({
     argv,
     flags,
@@ -1535,8 +1535,8 @@ registerCommand({
   },
   // A bare `ae run` lists, which reads.
   bareSideEffect: 'read',
-  handler: cmdRun,
-  resultOf: runResultOf,
+  handler: (argv, ctx) => cmdRun(getCommand, argv, ctx),
+  resultOf: (argv, ctx) => runResultOf(getCommand, argv, ctx),
   exitOf: runExitFor,
     requireArgs: runRequireArgs,
 });

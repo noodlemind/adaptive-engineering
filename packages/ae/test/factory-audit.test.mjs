@@ -6,7 +6,6 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
-  auditGraphFacts,
   checkImportBoundaries,
   findImportCycles,
   findOrphansAndUnusedExports,
@@ -176,7 +175,7 @@ test('ae graph audit enforces boundaries & --fail-on-violations end to end', (t)
   assert.equal(direct.counts.violations, 1);
 });
 
-test('ae graph audit passes all declared boundary rules on this repository with zero orphans', () => {
+test('ae graph audit passes all declared boundary rules on this repository with zero cycles or orphans', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-self-audit-'));
   try {
     const out = execFileSync(process.execPath, [binPath, 'graph', 'audit', '--workspace', repoRoot, '--ae-home', home, '--json', '--no-events'], {
@@ -185,6 +184,7 @@ test('ae graph audit passes all declared boundary rules on this repository with 
     });
     const parsed = JSON.parse(out);
     assert.equal(parsed.counts.violations, 0, `unexpected boundary violations: ${JSON.stringify(parsed.violations)}`);
+    assert.equal(parsed.counts.cycles, 0, `unexpected import cycles: ${JSON.stringify(parsed.cycles.map(c => c.nodes))}`);
     assert.equal(parsed.counts.orphanModules, 0, `unexpected orphan modules: ${JSON.stringify(parsed.orphanModules)}`);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });

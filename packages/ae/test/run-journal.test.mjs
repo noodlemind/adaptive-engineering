@@ -418,6 +418,18 @@ test('run ordering compares instants, not timestamp spellings', () => {
     'filtering was already instant-based; display ordering disagreeing with it is worse than either rule alone');
 });
 
+test('run resume recognizes read-only consolidation regardless of global flag order', () => {
+  for (const flags of [['--json', '--status'], ['--status', '--json']]) {
+    const s = scopes();
+    const status = run(['consolidate', ...flags], s);
+    assert.equal(status.status, 0, status.stderr || status.stdout);
+    const [target] = JSON.parse(run(['run', 'list', '--command', 'consolidate', '--json'], s).stdout).runs;
+    const resumed = run(['run', 'resume', target.run, '--json'], s);
+    assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
+    assert.equal(JSON.parse(resumed.stdout).resume.resumable, true);
+  }
+});
+
 test('ae run resume refuses mutating flag commands while allowing read-only flag variants', async () => {
   const { workspace } = scopes();
   const home = tempDir('rj-resume-home-');
