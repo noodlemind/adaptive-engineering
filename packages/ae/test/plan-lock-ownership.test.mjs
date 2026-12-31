@@ -239,25 +239,26 @@ for (const problem of ['multiple-stamps', 'nonempty-stamp', 'unsafe-pid', 'symli
   });
 }
 
-test('retirement of a hashed learning resource stays within the simulated Windows directory-path limit', t => {
+for (const depth of [86, 192]) test(`retirement works under a ${depth}-character store path with the Windows temporary-directory limit`, t => {
   const root = tempDir('retirement-path-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const suffix = path.join('.harness', 'learning');
-  const padding = 'p'.repeat(Math.max(1, 86 - root.length - suffix.length - 2));
+  const padding = 'p'.repeat(Math.max(1, depth - root.length - suffix.length - 2));
   const directory = path.join(root, padding, suffix);
   fs.mkdirSync(directory, { recursive: true });
   const full = path.join(directory, `plan-${'a'.repeat(64)}.json`);
   fs.writeFileSync(full, 'Accepted learning decision.\n');
-  const lock = planUpdateLockDir(full), mkdtemp = fs.mkdtempSync;
+  const lock = planUpdateLockDir(full), { mkdtempSync, renameSync } = fs;
   const calls = [];
-  fs.mkdtempSync = (prefix, ...args) => {
-    calls.push(prefix);
+  t.mock.method(fs, 'mkdtempSync', (prefix, ...args) => {
     if (prefix.length + 6 > 248) throw Object.assign(new Error('simulated Windows directory-path limit'), { code: 'ENOENT', path: prefix });
-    return mkdtemp.call(fs, prefix, ...args);
-  };
-  try {
-    assert.equal(withPlanUpdateLock(full, () => 'committed'), 'committed');
-  } finally { fs.mkdtempSync = mkdtemp; }
+    return mkdtempSync(prefix, ...args);
+  });
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from === lock) calls.push(path.dirname(to));
+    return renameSync(from, to);
+  });
+  assert.equal(withPlanUpdateLock(full, () => 'committed'), 'committed');
   assert.equal(calls.length, 1);
   assert.equal(path.dirname(calls[0]), `${lock}.recovery`, 'retirement remains inside its owned recovery guard');
   assert.ok(path.basename(calls[0]).length < 20, 'the temporary stem must not duplicate the hashed resource basename');

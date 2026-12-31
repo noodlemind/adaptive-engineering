@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { EXIT } from './style.mjs';
 
 const LOCK_WAIT_MS = 5000;
@@ -47,7 +47,8 @@ function removeFileLock(dir, token) {
 
 function retireFileLock(dir, token, parent = path.dirname(dir)) {
   if (fileLockOwner(dir)?.token !== token) throw usage('plan-update: lock ownership lost; inspect the retained lock');
-  const retirement = fs.mkdtempSync(path.join(parent, '.retired-'));
+  const retirement = path.join(parent, `.r-${randomBytes(8).toString('hex')}`);
+  fs.mkdirSync(retirement, { mode: 0o700 });
   try {
     const retired = path.join(retirement, 'lock');
     fs.renameSync(dir, retired);
