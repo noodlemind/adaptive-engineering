@@ -39,7 +39,7 @@ Read the user's request and determine:
 
 ### Phase 1: Understand
 
-Use AskUserQuestion to explore the idea collaboratively:
+Resolve facts from available evidence first. Use AskUserQuestion only for consequential preferences and remaining ambiguities.
 
 1. **What problem are we solving?** — Understand the root need, not just the feature request
 2. **Who is affected?** — Users, developers, operations?

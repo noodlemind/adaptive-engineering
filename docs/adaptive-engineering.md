@@ -327,6 +327,14 @@ When a failure would be costly and ordinary tests rarely reach it, such as a loc
 
 The Harness rejects unfinished proofs, flags a spec when the code it covers changes, and turns TLC counterexamples into Mermaid charts. A formal pass strengthens behavioral checks and never replaces them. See [Formal verification](reference/verification.md#formal-verification).
 
+### How the Engineer weighs a finding
+
+A reviewer can find a defect that the Engineer lacks permission to fix. For example, a change to a receipt may expose duplicate charges on retry. The reviewer checks whether a caller prevents the duplicate and reports the risk if it is reachable. The Engineer checks repair authority separately. A read-only review ends with the report. In Deliver mode, an unresolved critical finding blocks completion even when fixing it requires a plan amendment.
+
+Review preparation chooses up to three default code perspectives. Required perspectives and matching checks can take coverage above three. If the Engineer edits the reviewed code, it prepares a fresh review packet and obtains all the coverage that packet requires. An independent review requires a separate context.
+
+The [review evaluation guide](../packages/ae/eval/principles/README.md) explains how to test these decisions.
+
 ### Validation
 
 A consistent model can still describe the wrong product. AE ties validation to four rules:

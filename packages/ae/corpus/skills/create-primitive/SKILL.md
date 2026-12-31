@@ -52,6 +52,8 @@ Check eligible shipped/external capabilities for overlap; refresh once within di
 
 Reserve Layer 7 primitives (skills, instructions, checks) for judgment no deterministic tool can decide. Before authoring a rule or check, verify whether a type/interface change (Layer 1), `ae graph audit` boundary/cycle/orphan rule or linter (Layer 2), integration/contract/golden/property/differential/mutation test (Layer 3), formal spec (Layer 4), or runtime assertion/flag (Layer 5) can enforce it in code.
 
+For a judgment call, name the fact that would change the decision and a similar case that should leave it unchanged. For an exact rule, exercise the existing check against valid and invalid cases before proposing another primitive.
+
 For Java/Spring/AWS migrations, compare explicitly: Existing /java skill; Existing /aws skill; Reference under /java; Reference under /aws; New cross-domain migration skill. When those installed paths are present, read `<copilot-home>/skills/java/SKILL.md` and `<copilot-home>/skills/aws/SKILL.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/java/SKILL.md --json` and `ae get --reference skills/aws/SKILL.md --json` print the same files. State the inspected evidence and smallest justified option before editing. Keep dense migration guidance in references.
 
 ## Promotion evidence

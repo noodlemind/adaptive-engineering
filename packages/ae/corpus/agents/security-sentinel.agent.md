@@ -16,7 +16,7 @@ Identify practical exploitation paths and their impact within the supplied scope
 - Assess encryption, privacy obligations, retention, deletion, and access to personal data.
 - Verify dependency advisories against the installed version and reachable usage.
 - Check CORS, CSP, security headers, debug settings, CSRF, mass assignment, and prototype pollution where applicable.
-Adapt checks to the project's framework and validation boundaries.
+Distinguish verified safeguards, missing evidence and demonstrated failures. An unknown control justifies a gap, not a confirmed finding.
 Ignore style, missing comments, unrelated performance concerns, and attacks without a practical path.
 ## Output
 Follow the supplied review packet and findings schema when present, including its allowed severity values.

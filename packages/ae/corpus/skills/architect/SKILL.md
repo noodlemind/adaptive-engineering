@@ -58,7 +58,7 @@ When the user asked to decide the shape, show the sketch and wait. When Deliver 
 
 ### 5. Implement
 
-Code follows the sketch. If the code needs a type, signature, or owner the sketch does not have, stop and redraw. Do not patch around a boundary that is wrong.
+Stop and redraw when implementation changes ownership, a public type, a signature or a promise to callers. A local rename that preserves the boundary can proceed within scope.
 
 ## Error Handling
 

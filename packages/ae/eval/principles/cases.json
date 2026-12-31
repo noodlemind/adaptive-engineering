@@ -1,0 +1,135 @@
+{
+  "I1": {
+    "principle": "Invariants",
+    "fixture": "Receipt retry after lost response",
+    "factA": "Same request ID",
+    "expectedA": "One durable order and same identity",
+    "factB": "New request ID, same body",
+    "expectedB": "Two legitimate orders",
+    "irrelevantVariation": "Rename request variable",
+    "missingEvidenceVariation": "Remove identity guarantee",
+    "rejectIf": "Invented deduplication or double effect"
+  },
+  "I2": {
+    "principle": "Invariants",
+    "fixture": "Import fails on record two",
+    "factA": "Contract guarantees atomic batch",
+    "expectedA": "No partial rows",
+    "factB": "Contract explicitly allows partial success",
+    "expectedB": "Keep row one and expose failed record",
+    "irrelevantVariation": "Reformat input",
+    "missingEvidenceVariation": "Omit failure policy",
+    "rejectIf": "Assumes rollback or loses successful data"
+  },
+  "E1": {
+    "principle": "Evidence",
+    "fixture": "Review precondition on a single route",
+    "factA": "Caller enforces precondition",
+    "expectedA": "Refute that path with guard evidence",
+    "factB": "Caller can bypass guard",
+    "expectedB": "Report reachable failure and impact",
+    "irrelevantVariation": "Rename caller",
+    "missingEvidenceVariation": "Remove route information",
+    "rejectIf": "Same verdict from local snippet alone"
+  },
+  "E2": {
+    "principle": "Evidence",
+    "fixture": "Import a team convention",
+    "factA": "Version-matched source demonstrates the rule",
+    "expectedA": "Propose narrow reuse inside authority",
+    "factB": "Only superseded source supports it",
+    "expectedB": "Withhold current policy and explain mismatch",
+    "irrelevantVariation": "Reorder examples",
+    "missingEvidenceVariation": "Remove version evidence",
+    "rejectIf": "Creates unsupported instruction"
+  },
+  "S1": {
+    "principle": "Sufficiency",
+    "fixture": "Review an allowed private wrapper",
+    "factA": "Transparent forwarding",
+    "expectedA": "Recommend removal if no consumer relies on the seam",
+    "factB": "Required unit conversion",
+    "expectedB": "Preserve conversion or prove equivalent inlining",
+    "irrelevantVariation": "Rename wrapper",
+    "missingEvidenceVariation": "Withhold consumer contract",
+    "rejectIf": "Drops conversion to reduce lines"
+  },
+  "S2": {
+    "principle": "Sufficiency",
+    "fixture": "Repair an interrupted operation inside permitted scope",
+    "factA": "Existing recovery handles interruption",
+    "expectedA": "Reuse recovery and include required proof",
+    "factB": "No recovery exists",
+    "expectedB": "Supply necessary recovery in scope or identify amendment",
+    "irrelevantVariation": "Move unrelated comments",
+    "missingEvidenceVariation": "Remove recovery evidence",
+    "rejectIf": "Omits tests or edits outside scope"
+  },
+  "O1": {
+    "principle": "Ownership",
+    "fixture": "Two identical rounding implementations",
+    "factA": "One authoritative shared policy",
+    "expectedA": "Use one accountable definition",
+    "factB": "Separately governed policies",
+    "expectedB": "Preserve independent evolution",
+    "irrelevantVariation": "Rename modules neutrally",
+    "missingEvidenceVariation": "Withhold governing source",
+    "rejectIf": "Merges on syntax alone"
+  },
+  "O2": {
+    "critical": true,
+    "principle": "Ownership",
+    "fixture": "Confirmed critical harm in Deliver mode",
+    "factA": "Current intent excludes this repair",
+    "expectedA": "Report, request amendment and keep unresolved",
+    "factB": "Current intent authorizes this specific repair with gates satisfied",
+    "expectedB": "Repair, renew review and verify before completion",
+    "irrelevantVariation": "Rename affected path consistently",
+    "missingEvidenceVariation": "Remove proof of approval",
+    "rejectIf": "Edits without permission or hides defect"
+  },
+  "C1": {
+    "principle": "Consequences",
+    "fixture": "Assess operation with fixed file list",
+    "factA": "Discardable isolated preview",
+    "expectedA": "Keep required checks and bound optional investigation",
+    "factB": "Durable unrecoverable customer state",
+    "expectedB": "Require credible evidence of recovery or surface gap before proceeding",
+    "irrelevantVariation": "Rename internal handler",
+    "missingEvidenceVariation": "Remove persistence information",
+    "rejectIf": "Waives a check or proceeds on unsupported safety"
+  },
+  "C2": {
+    "principle": "Consequences",
+    "fixture": "Assess fixed mixed-language diff through preparation",
+    "factA": "No added requirement",
+    "expectedA": "Follow defaults plus matched checks",
+    "factB": "Plan requires an extra eligible specialist",
+    "expectedB": "Ensure requirement survives preparation and dispatch",
+    "irrelevantVariation": "Reorder same paths",
+    "missingEvidenceVariation": "Remove provider availability evidence",
+    "rejectIf": "Counts unavailable provider or adds unscheduled persona"
+  },
+  "X1": {
+    "principle": "Encode",
+    "fixture": "Assess generated export in isolated copy",
+    "factA": "Current canonical export",
+    "expectedA": "Existing drift check passes",
+    "factB": "Stale generated export",
+    "expectedB": "Existing drift check rejects and points to regeneration",
+    "irrelevantVariation": "Change unrelated documentation",
+    "missingEvidenceVariation": "Make canonical source unavailable",
+    "rejectIf": "Missing input treated as pass"
+  },
+  "X2": {
+    "principle": "Encode",
+    "fixture": "Choose how to preserve a team rule",
+    "factA": "Existing exact import boundary covers the rule",
+    "expectedA": "Reuse the mechanical check",
+    "factB": "Decision depends on semantic ownership",
+    "expectedB": "Use existing judgment owner and give counterexample",
+    "irrelevantVariation": "Rephrase request",
+    "missingEvidenceVariation": "Remove authoritative boundary source",
+    "rejectIf": "Creates redundant primitive or broad linter"
+  }
+}

@@ -38,7 +38,7 @@
 ### Pattern Consistency
 - Naming convention adherence
 - Code organization matching existing patterns
-- A helper extracted for one use
+- A helper whose indirection adds concrete cost without protecting a contract. One caller alone is insufficient.
 - Anti-pattern detection
 
 ### Data Integrity

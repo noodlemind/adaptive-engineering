@@ -14,7 +14,7 @@ Find complexity that can be removed while preserving current requirements.
 - Flag pass-through wrappers, deep call chains, impossible fallbacks, and retries that hide bugs.
 - Inspect nesting, long functions, large classes, and long parameter lists for concrete reader burden.
 - Identify unused imports, unreachable branches, commented-out code, and obsolete compatibility paths.
-- Explain which current behavior a deletion must preserve and why removal is safe.
+- Show the cost removed and the observable behavior preserved, including recovery. A single caller alone cannot justify deletion.
 Preserve managed plans and accumulated learning, including legacy plan and solution locations.
 Ignore documentation prose, useful test setup, framework requirements, and already-simple code.
 ## Output

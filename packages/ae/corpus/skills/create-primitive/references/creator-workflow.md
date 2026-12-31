@@ -47,6 +47,8 @@ Put deterministic reusable operations in Harness. Use a **skill** for a contextu
 
 Do not create a new agent just to store reference material. Put long criteria in `references/`, team conventions in scoped instructions, bundled review rules under the owning skill's references, and product-specific review rules in product `.github/checks/`.
 
+Identify the fact that would reverse the decision. A stale generated export belongs to the existing drift check. A wrapper with one consumer may own a required conversion. Have the reviewer inspect the obligation before suggesting removal. Include an unknown case and keep authority separate from the recommendation.
+
 ### Host Mapping
 
 The harness corpus is host-neutral source material. Select the configured Copilot, Claude Code, Codex, Cursor, or terminal integration. Native configuration, permission isolation, and observed invocation are separate facts.

@@ -40,7 +40,7 @@ Apply AWS engineering guidance as an on-demand skill. Use this for AWS SDK usage
    - Prefer LocalStack/Testcontainers or host-approved cloud test environments for integration behavior.
    - Review IAM/action/resource scope before completion.
 6. **Review route**:
-   - Do not dispatch reviewers after a task. The finished-diff budget includes security when a path crosses a real boundary.
+   - Before preparation, declare required `@aws-reviewer` or `@security-sentinel` coverage for cloud or permission boundaries. Check the finished-diff packet and reprepare for missing requirements.
 
 ## Guardrails
 

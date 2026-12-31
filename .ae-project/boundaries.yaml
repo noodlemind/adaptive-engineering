@@ -13,6 +13,7 @@ entryPoints:
   - .cursor/skills/*/scripts/**
   - "**/index.*"
   - "scripts/**"
+  - docs/site/assets/site.js
   - "specs/formal/*.view.mjs"
   - eval-lab/test/**
   - eval-lab/meta-harness/loop.mjs
