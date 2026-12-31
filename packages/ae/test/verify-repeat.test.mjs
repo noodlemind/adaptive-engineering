@@ -289,6 +289,15 @@ test('verify repeats an added line that starts with the refused operator', () =>
   assert.equal(JSON.parse(repeated.stdout).outcome, 'repeated-mistake');
 });
 
+test('verify distinguishes an addition inside a hunk from a Git path header', () => {
+  const c = ctx();
+  teachAudit(c, '++');
+  fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), '++ b/count;\n');
+  const repeated = verify(c);
+  assert.equal(repeated.status, 2, repeated.stderr + repeated.stdout);
+  assert.equal(JSON.parse(repeated.stdout).outcome, 'repeated-mistake');
+});
+
 test('verify keeps a passed diff when the served correction is edited afterward', () => {
   const c = ctx();
   teachAudit(c, 'replaceRow');

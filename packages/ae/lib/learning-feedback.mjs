@@ -256,8 +256,10 @@ export function validateFeedbackFields(decision, { recordRoot, planPath, home })
     const exposure = readExposure(recordRoot, planPath, { home });
     // A learning ID can have one entry per layer; the verdict binds the most recently delivered version.
     const exposed = new Map(), nowMs = Date.now();
-    for (const entry of exposure?.entries || []) {
-      if (!wellFormedExposure(entry)) continue;
+    const entries = exposure?.entries || [];
+    const branchKey = entries.some(entry => entry?.layer === 'branch') ? deriveGitContext({ workspace: recordRoot, home }).branchKey : null;
+    for (const entry of entries) {
+      if (!exposureInBranch(entry, branchKey)) continue;
       const prior = exposed.get(entry.id);
       if (!prior || clampedExposureTime(entry.lastExposedAt, nowMs) > clampedExposureTime(prior.lastExposedAt, nowMs)) exposed.set(entry.id, entry);
     }
@@ -407,11 +409,23 @@ const clampedExposureTime = (value, nowMs = Date.now()) => {
 // comparison clamps it to the present. A first exposure later than the last is valid for the same reason
 // and is carried forward clamped to the last. A branch key that is not a safe
 // bucket key is dropped, so it cannot take the unscoped entry's place.
-const wellFormedExposure = entry => Boolean(entry) && typeof entry.id === 'string' && LEARNING_ID.test(entry.id)
+const wellFormedExposure = entry => validExposureIdentity(entry) && LEARNING_ID.test(entry.id)
   && Number.isSafeInteger(entry.count) && entry.count >= 1 && (entry.version === undefined || ID.test(entry.version))
   && exposureTime(entry.lastExposedAt) !== null
-  && (entry.firstExposedAt === undefined || exposureTime(entry.firstExposedAt) !== null)
-  && !(entry.layer === 'branch' && typeof entry.branch === 'string' && entry.branch && !isSafeBucketKey(entry.branch));
+  && (entry.firstExposedAt === undefined || exposureTime(entry.firstExposedAt) !== null);
+
+const validExposureIdentity = entry => typeof entry?.id === 'string'
+  && (entry.layer === undefined || entry.layer === 'golden' || entry.layer === 'branch')
+  && (entry.layer !== 'branch' || entry.branch === undefined || isSafeBucketKey(entry.branch));
+
+export function matchesExposureBranch(entry, branchKey) {
+  return validExposureIdentity(entry) && (entry.layer !== 'branch' || (entry.branch ?? null) === branchKey);
+}
+
+export function exposureInBranch(entry, branchKey) {
+  return wellFormedExposure(entry) && matchesExposureBranch(entry, branchKey);
+}
+
 const later = (a, b, nowMs = Date.now()) => {
   const next = clampedExposureTime(b, nowMs);
   if (next === null) return a;
@@ -446,18 +460,9 @@ export function exposureTotals(recordRoot, { home, branchKey = null } = {}) {
     try { record = text === null ? null : JSON.parse(text); } catch { record = null; }
     if (!record || record.version !== 1 || typeof record.plan !== 'string' || exposureRel(record.plan) !== rel || !Array.isArray(record.entries)) continue;
     for (const entry of record.entries) {
-      if (!wellFormedExposure(entry)) continue;
-      const layerName = layerOf(entry.layer);
-      const storedBranch = typeof entry.branch === 'string' && entry.branch ? entry.branch : null;
-      if (layerName === 'branch') {
-        if (branchKey) {
-          if (storedBranch !== branchKey) continue;
-        } else if (storedBranch) {
-          continue;
-        }
-      }
+      if (!exposureInBranch(entry, branchKey)) continue;
       const row = totals.get(entry.id) || { exposed: 0, last_exposed: null, layers: {} };
-      const key = layerName;
+      const key = layerOf(entry.layer);
       const layer = row.layers[key] || { exposed: 0, last_exposed: null };
       row.exposed = saturatingAdd(row.exposed, entry.count);
       layer.exposed = saturatingAdd(layer.exposed, entry.count);

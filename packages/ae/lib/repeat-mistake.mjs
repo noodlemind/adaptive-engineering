@@ -2,7 +2,7 @@ import { tokenize } from './tokenize.mjs';
 import { rankLearnings } from './knowledge/retrieve.mjs';
 import { reviewHash } from './review-preparation.mjs';
 import { loadLayeredLearnings } from './knowledge/overlay.mjs';
-import { learningVersion, readExposure } from './learning-feedback.mjs';
+import { exposureInBranch, learningVersion, readExposure } from './learning-feedback.mjs';
 import { planRecordRoot } from './plan-authority.mjs';
 
 function text(value) {
@@ -39,19 +39,15 @@ export function judgeRepeat({ testsPassed, delivered, rejected, applies, doesNot
   return { ok: true, reason: 'clear' };
 }
 
-function isDiffFileHeader(line) {
-  return line.startsWith('+++ b/')
-    || line.startsWith('+++ a/')
-    || line.startsWith('+++ /dev/null')
-    || line.startsWith('+++ "');
-}
-
 function addedDiffText(diff) {
-  return String(diff || '')
-    .split('\n')
-    .filter((line) => line.startsWith('+') && !isDiffFileHeader(line))
-    .map((line) => line.slice(1))
-    .join('\n');
+  const added = [];
+  let inHunk = false;
+  for (const line of String(diff || '').split('\n')) {
+    if (line.startsWith('diff --git ')) inHunk = false;
+    if (line.startsWith('@@ ')) inHunk = true;
+    if (line.startsWith('+') && (inHunk || !line.startsWith('+++ '))) added.push(line.slice(1));
+  }
+  return added.join('\n');
 }
 
 function showsLiterally(shows, added) {
@@ -61,15 +57,15 @@ function showsLiterally(shows, added) {
   return added.includes(shows);
 }
 
-function rowsFromExposure(entries, learnings) {
+function rowsFromExposure(entries, { learnings, context }) {
   const byKey = new Map((learnings || []).map((learning) => [`${learning.id}#${learning.layer === 'branch' ? 'branch' : 'golden'}`, learning]));
   const rows = [];
   for (const entry of entries || []) {
-    if (!entry || typeof entry.id !== 'string') continue;
+    if (!exposureInBranch(entry, context?.branchKey ?? null)) continue;
     const layer = entry.layer === 'branch' ? 'branch' : 'golden';
     const learning = byKey.get(`${entry.id}#${layer}`);
     if (!learning?.fm) continue;
-    if (typeof entry.version === 'string' && entry.version !== learningVersion(learning)) continue;
+    if (entry.version !== learningVersion(learning)) continue;
     rows.push({
       id: learning.id,
       applies: learning.fm.applies,
@@ -86,7 +82,7 @@ export function repeatEvidenceFromServed({ workspace, home, session, delivered, 
   try {
     const exposed = planPath ? readExposure(planRecordRoot(workspace), planPath, { home }) : null;
     if (exposed) {
-      served = rowsFromExposure(exposed.entries, loadLayeredLearnings({ workspace, home }).learnings);
+      served = rowsFromExposure(exposed.entries, loadLayeredLearnings({ workspace, home }));
     } else {
       const files = Array.isArray(session?.files) ? session.files : [];
       served = rankLearnings({

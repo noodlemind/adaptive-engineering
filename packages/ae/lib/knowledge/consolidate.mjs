@@ -361,21 +361,21 @@ function recheckView({ workspace, home, state, resolved, preselect, scope = 'ful
   // Golden plus the current branch bucket, whichever layer the caller routes to,
   // so status and packets see the same learnings. A subordinate branch twin of
   // a protected golden learning is not a separate learning.
-  let learnings = [], allLearnings = [];
+  let learnings = [], allLearnings = [], branchKey = null;
   try {
     const layered = loadLayeredLearnings({ workspace, home });
     learnings = activeLearnings(layered.learnings.filter(l => !l.subordinate));
     const dir = storeDir(workspace, { home });
-    const key = layered.context?.branchKey;
+    branchKey = layered.context?.branchKey ?? null;
     // Reference targets include inactive learnings from both layers.
     // Only a bucket the overlay accepted (not one excluded for ancestry).
     // Only the packet checks learning-body references, so status never lists them.
-    if (scope !== 'due') allLearnings = [...listLearnings(dir), ...(layered.layered && key && isSafeBucketKey(key) ? listLearnings(bucketDirFor(dir, key)) : [])];
+    if (scope !== 'due') allLearnings = [...listLearnings(dir), ...(layered.layered && branchKey && isSafeBucketKey(branchKey) ? listLearnings(bucketDirFor(dir, branchKey)) : [])];
   } catch { learnings = []; allLearnings = []; }
   let reviewRequired = [];
   try { reviewRequired = feedbackSummary({ workspace, home, learnings }).review_required; } catch { reviewRequired = []; }
   try {
-    return { state, ...recheckSummary({ workspace, home, learnings, allLearnings, reviewRequired, resolved, preselect, scope }) };
+    return { state, ...recheckSummary({ workspace, home, branchKey, learnings, allLearnings, reviewRequired, resolved, preselect, scope }) };
   } catch (error) {
     // The error text can name paths or record content, so only a fixed sentence and a Node error code are shown.
     const counts = scope === 'due' ? { stale_exposed: 0, review_required: 0, failure_clusters: 0 } : { stale_exposed: 0, review_required: 0, failure_clusters: 0, finding_clusters: 0, broken_references: 0 };

@@ -367,6 +367,30 @@ test('run-journal clusters are context only and never make consolidation due', t
   assert.equal(status.due, false);
 });
 
+test('stale exposure stays with the delivered layer and branch in both status and the packet', t => {
+  const f = fixture(t);
+  initGit(f.ws);
+  writeRecheckConfig(f.ws, { home: f.home, recheck: 'on' });
+  const id = f.bound('runtime', 'claim', 'src/worker.mjs');
+  const context = deriveGitContext({ workspace: f.ws, home: f.home });
+  const bucket = ensureBucket(f.dir, { key: context.branchKey, branch: context.branch });
+  const local = 'learnings/runtime/claim.md';
+  fs.mkdirSync(path.dirname(path.join(bucket, local)), { recursive: true });
+  fs.renameSync(path.join(f.dir, local), path.join(bucket, local));
+  f.put('src/worker.mjs', 'export const changed = 2;\n');
+  const options = { recordRoot: f.ws, workspace: f.ws, home: f.home, planPath: PLAN_A };
+  recordExposure({ ...options, delivered: [{ id }] });
+  const delivered = [{ id, layer: 'branch' }];
+  recordExposure({ ...options, delivered, branchKey: 'other-branch' });
+  assert.equal(f.status().recheck.counts.stale_exposed, 0);
+  assert.deepEqual(f.packet({ recheck: true }).recheck.stale_exposed, []);
+  recordExposure({ ...options, delivered, branchKey: context.branchKey });
+  assert.equal(f.status().recheck.counts.stale_exposed, 1);
+  const [claim] = f.packet({ recheck: true }).recheck.stale_exposed;
+  assert.equal(claim.id, id);
+  assert.equal(claim.exposures, 1);
+});
+
 test('status and packet see the same golden plus branch learnings', t => {
   const f = fixture(t);
   initGit(f.ws);

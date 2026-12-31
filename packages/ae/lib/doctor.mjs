@@ -37,7 +37,7 @@ import { readStructuralIndex } from './repo-map/structural-index.mjs';
 import { grammarStatus, packageGrammarRoots } from './repo-map/treesitter-extractor.mjs';
 import { assertNoSymlinkAncestors } from './fs-safe.mjs';
 import { leftoverWorkspaceArtifacts } from './migrate-layout.mjs';
-import { checkoutRuntimeDir, ensureCheckoutRuntimeDir, planReadDirs } from './project-layout.mjs';
+import { ensureCheckoutRuntimeDir, planReadDirs } from './project-layout.mjs';
 import { inspectCheckReadiness } from './check-readiness.mjs';
 import { discoverCapabilities } from './capability-catalog.mjs';
 import { nativeHookCommand } from './hosts/native-hook.mjs';

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { repeatEvidenceFromServed } from '../lib/repeat-mistake.mjs';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { consolidateCandidates, consolidateStatus } from '../lib/knowledge/consolidate.mjs';
 import { readFeedbackConfig, storeDir, writeFeedbackConfig, writeStoreConfig } from '../lib/knowledge/store.mjs';
@@ -411,6 +412,26 @@ test('third pass A: a retired protected golden does not hide its active branch t
   writeFeedbackConfig(c.ws, { home: c.home, feedback: 'suggest' });
   assert.deepEqual(knowledgeFeedbackStatus({ workspace: c.ws, home: c.home }).learnings.map(r => [r.id, r.exposed]), [['sql/dup', 5]], 'the active twin keeps its status row');
   assert.deepEqual(feedbackPruningCheck({ workspace: c.ws, home: c.home }).pruningCandidates, ['sql/dup'], 'and its K8 candidacy');
+});
+
+test('repeat checks and feedback require a delivery on the current branch', t => {
+  const c = twins(t);
+  const file = c.twin.file;
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('status: active',
+    'status: active\nauthority: correction\napplies: saving records\nshows: replaceRow'));
+  const options = { recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN };
+  const check = () => repeatEvidenceFromServed({ ...options, delivered: '+replaceRow(row)' });
+  const feedback = () => validateFeedbackFields({ recalled: [{ id: c.twin.id, verdict: 'helped' }] }, options);
+  const delivered = [c.twin];
+  recordExposure({ ...options, delivered, branchKey: branchKeyFor('feature/y') });
+  assert.deepEqual(check(), [], 'an identical correction was shown on another branch');
+  assert.throws(feedback, /never delivered/);
+  const { entries } = recordExposure({ ...options, delivered, branchKey: branchKeyFor('feature/x') });
+  assert.deepEqual(check().map(row => row.learning), [c.twin.id]);
+  assert.equal(feedback().recalled[0].id, c.twin.id);
+  for (const entry of entries) delete entry.version;
+  publishReviewRecord(c.ws, exposureRel(PLAN), { version: 1, plan: PLAN, entries }, { home: c.home });
+  assert.deepEqual(check(), [], 'an unversioned exposure cannot prove which correction was delivered');
 });
 
 test('branch exposure stays on the branch that recorded it', t => {

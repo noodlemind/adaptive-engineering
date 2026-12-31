@@ -10,6 +10,7 @@ import { createRedactor } from './redact.mjs';
 import { externalPlansDir, normalizePlanRel, checkoutRuntimeDir } from './project-layout.mjs';
 import { loadNamedChecks } from './checks.mjs';
 import { CODE_REVIEWERS, DOCUMENT_REVIEWERS, FLOW_REVIEWER, LANGUAGE_REVIEWER_IDS } from './review-preparation.mjs';
+import { matchesExposureBranch } from './learning-feedback.mjs';
 import { hasCommand } from './command-names.mjs';
 
 // Consolidation re-check (agent memory plan, Phase 2). Every signal here is
@@ -493,7 +494,9 @@ function findingClusters(workspace, ctx) {
  * exposure, total count, plans. `omitted` counts the plan records left out by
  * the preselect and the cap.
  */
-function exposureIndex(workspace, home) {
+const exposureKey = ({ id, layer }) => layer === 'branch' ? `${id}#branch` : id;
+
+function exposureIndex(workspace, home, branchKey) {
   const runtimeDir = checkoutRuntimeDir(workspace, { home });
   const listed = listRecordNames(runtimeDir, 'learning/exposures', /^plan-[a-f0-9]{64}\.json$/);
   const valid = listed.names.map(name => readJson(runtimeDir, `learning/exposures/${name}`))
@@ -503,26 +506,27 @@ function exposureIndex(workspace, home) {
   const kept = newestRecords(valid, latest, listed.omitted);
   for (const record of kept.records) {
     for (const entry of record.entries) {
-      if (typeof entry?.id !== 'string') continue;
-      const row = index.get(entry.id) || { last: null, count: 0, plans: new Set() };
+      if (!matchesExposureBranch(entry, branchKey)) continue;
+      const key = exposureKey(entry);
+      const row = index.get(key) || { last: null, count: 0, plans: new Set() };
       const at = safeTime(entry.lastExposedAt);
       if (at && (!row.last || timeMs(at) > timeMs(row.last))) row.last = at;
       row.count += Number.isInteger(entry.count) && entry.count >= 1 ? entry.count : 0;
       row.plans.add(record.plan);
-      index.set(entry.id, row);
+      index.set(key, row);
     }
   }
   return { index, omitted: kept.omitted, truncated: listed.truncated };
 }
 
 /** Exposed learnings whose recorded source bindings no longer match the checkout. */
-function staleExposed(workspace, learnings, home) {
-  const { index: exposed, omitted, truncated } = exposureIndex(workspace, home);
+function staleExposed(workspace, learnings, home, branchKey) {
+  const { index: exposed, omitted, truncated } = exposureIndex(workspace, home, branchKey);
   if (!exposed.size) return { rows: [], omitted, truncated };
   const repository = learnings.some(l => String(l.fm.applicability_version) === String(APPLICABILITY_VERSION)) ? repoId(workspace) : null;
   const cache = new Map(), out = [];
   for (const learning of learnings) {
-    const exposure = exposed.get(learning.id);
+    const exposure = exposed.get(exposureKey(learning));
     if (!exposure) continue;
     const applicability = learningApplicability({ workspace, fm: learning.fm, repository, cache });
     if (applicability.state !== 'needs-review') continue;
@@ -634,11 +638,11 @@ const plansAtLeast = n => row => row.plan_count >= n;
  * opened, and `counts` holds only `stale_exposed`, `review_required` and
  * `failure_clusters` (named-check evidence clusters only).
  */
-export function recheckSummary({ workspace, home, learnings, allLearnings = learnings, reviewRequired: reviewIds = [], resolved = new Map(), preselect = SCAN_CAP * 2, scope = 'full' }) {
+export function recheckSummary({ workspace, home, branchKey = null, learnings, allLearnings = learnings, reviewRequired: reviewIds = [], resolved = new Map(), preselect = SCAN_CAP * 2, scope = 'full' }) {
   const reviewRequired = reviewIds.map(safeLearningId);
   const ctx = { workspace, home, planDirs: externalPlanDirs(workspace, home), declared: declaredChecks(workspace, home), journalPlans: new Map() };
   const evidence = evidenceClusters(workspace, resolved, preselect, home);
-  const { rows: stale, omitted: exposureOmitted, truncated: exposureTruncated } = staleExposed(workspace, learnings, home);
+  const { rows: stale, omitted: exposureOmitted, truncated: exposureTruncated } = staleExposed(workspace, learnings, home, branchKey);
   const dueCounted = evidence.dueClusters.map(row => ({ id: row.id, ...shownPlans(row, ctx) })).filter(plansAtLeast(RECHECK_PLAN_THRESHOLD));
   const max_cluster_plans = dueCounted.reduce((n, row) => Math.max(n, row.plan_count), 0);
   if (scope === 'due') {
