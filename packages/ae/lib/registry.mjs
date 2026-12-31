@@ -508,8 +508,8 @@ async function dispatchLane(entry, rest, ctx, lane, events) {
   }
 }
 
-async function orientResultOf(argv) {
-  const { result } = await computeOrientResult(argv);
+async function orientResultOf(argv, { output } = {}) {
+  const { result } = await computeOrientResult(argv, { output });
   return result;
 }
 

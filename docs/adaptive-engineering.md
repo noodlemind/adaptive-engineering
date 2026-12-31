@@ -267,7 +267,7 @@ AE records which learnings each context pack delivered for a plan. When the work
 | `suggest` | Shows verdicts to `/consolidate`, adds exposure and verdict counts to `ae learnings` and `ae knowledge status`, and has `ae doctor` point out learnings delivered five or more times without helping |
 | `on` | Also makes consolidation due when a learning was judged `wrong`, and puts disputed learnings first |
 
-When verifying a plan, AE checks for a repeated mistake only if the context pack delivered that version of the correction. A correction that ranked highly but did not fit in the pack cannot trigger the check. For branch learnings, the delivery must also match the current branch.
+When verifying a plan, AE checks for a repeated mistake only if the context pack or orientation read delivered that version of the correction. A correction that ranked highly but did not fit cannot trigger the check. Agent summaries can replace learnings with a count, so AE skips delivery credit for those reads. For branch learnings, the delivery must also match the current branch.
 
 Exposure counts are lower bounds for this worktree. For branch learnings, AE counts only records that identify the current branch. Feedback never retires, disputes, confirms or promotes a learning by itself.
 

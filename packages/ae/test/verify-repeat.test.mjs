@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { listLearnings, storeDir } from '../lib/knowledge/store.mjs';
+import { readExposure } from '../lib/learning-feedback.mjs';
 import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { binPath, runHarness } from './helpers/cli.mjs';
 import { initGit, recordSuccessfulEdit, writeChecks, writeVersionedPlan, writeNoLearningDecision } from './helpers/cli-fixtures.mjs';
@@ -399,6 +400,26 @@ test('an instruction is not a diff predicate', () => {
   const passed = verify(c);
   assert.equal(passed.status, 0, passed.stderr + passed.stdout);
   assert.equal(JSON.parse(passed.stdout).outcome, 'passed');
+});
+
+test('an agent summary cannot credit an omitted correction or block the next verification', () => {
+  const c = ctx();
+  teach(c);
+  const gate = harness(c, ['gate', '--plan', c.plan, '--phase', 'implement']);
+  assert.equal(gate.status, 0, gate.stderr + gate.stdout);
+  const query = ['orient', '--read', '--context-version', '2', '--query', TRIGGER];
+  const summary = harness(c, [...query, '--output', 'agent']);
+  assert.equal(summary.status, 0, summary.stderr + summary.stdout);
+  assert.doesNotMatch(summary.stdout, /sql\/raw-concatenation|Raw Concatenation/);
+  assert.equal(readExposure(c.ws, c.plan, { home: c.harnessHome }), null);
+  const missed = harness(c, ['orient', '--read', '--context-version', '2', '--query', 'compile weekly reports']);
+  assert.deepEqual(JSON.parse(missed.stdout).slice.learnings, []);
+  fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), BAD);
+  assert.equal(JSON.parse(verify(c).stdout).outcome, 'passed');
+  const shown = harness(c, [...query, '--output', 'json-envelope']);
+  assert.equal(shown.status, 0, shown.stderr + shown.stdout);
+  assert.match(shown.stdout, /Raw Concatenation/);
+  assert.equal(JSON.parse(verify(c).stdout).outcome, 'repeated-mistake');
 });
 
 test('a compact read returns the correction it checks and never substitutes a later edit', () => {

@@ -27,12 +27,14 @@ export function compactLearnings(rows) {
   return rows.slice(0, 3).map(compactLearning);
 }
 
-function recordReadLearnings(workspace, flags, slice) {
+function recordReadLearnings(workspace, flags, slice, output) {
+  // The agent renderer can replace the entire list with a count or truncate it.
+  if (output === 'agent') return;
   const planPath = slice?.activePlan?.path;
   const rows = slice?.learnings;
   if (!planPath || !rows?.length) return;
   let delivered = rows;
-  if (flags.compact) {
+  if (flags.compact && output !== 'json') {
     const shown = compactLearnings(rows);
     delivered = rows.filter((row, i) => shown[i]?.title && shown[i].shows === row.shows);
   }
@@ -42,7 +44,7 @@ function recordReadLearnings(workspace, flags, slice) {
   recordExposure({ recordRoot: planRecordRoot(workspace), workspace, home, planPath, delivered, branchKey });
 }
 
-export function readOrientSlice({ workspace, copilotHome, flags = {}, query = '', files, graphPreparation } = {}) {
+export function readOrientSlice({ workspace, copilotHome, flags = {}, query = '', files, graphPreparation, output } = {}) {
   const facts = collectOrientationFacts({ workspace, copilotHome, flags, query, files, graphPreparation });
   const q = facts.query;
   const record = flags.contextVersion === 2 ? buildContextRecord({ workspace, flags, query: q, facts }) : null;
@@ -53,7 +55,7 @@ export function readOrientSlice({ workspace, copilotHome, flags = {}, query = ''
         ...(facts.active ? { activePlan: facts.active.path } : {}),
         contextSnapshot: record ? { version: 2, state: record.coverage.sourceState, sourceState: record.sourceState, plan: record.task.plan, contractDigest: record.task.contractDigest, policyDigest: record.policyDigest, evidence: record.evidence, evidenceOmitted: record.coverage.evidenceOmitted } : null,
       }, false, { home: flags.harnessHome || flags.home });
-      recordReadLearnings(workspace, flags, record ? record.slice : facts.slice);
+      recordReadLearnings(workspace, flags, record ? record.slice : facts.slice, output);
     } catch {
       process.stderr.write('repeat check was not armed\n');
     }

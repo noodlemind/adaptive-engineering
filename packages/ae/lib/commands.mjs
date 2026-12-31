@@ -922,7 +922,7 @@ export async function cmdIndex(argv) {
   return codeFailed ? 1 : 0;
 }
 
-export async function computeOrientResult(argv) {
+export async function computeOrientResult(argv, { output } = {}) {
   const flags = parseFlags(argv);
   const workspace = path.resolve(flags.workspace);
   const copilotHome = resolveCopilotHome(flags.copilotHome);
@@ -938,7 +938,7 @@ export async function computeOrientResult(argv) {
     }
   }
   if (flags.read) {
-    const result = readOrientSlice({ workspace, copilotHome, flags, query, files: flags.files, graphPreparation });
+    const result = readOrientSlice({ workspace, copilotHome, flags, query, files: flags.files, graphPreparation, output });
     return { flags, workspace, copilotHome, query, result, read: true };
   }
   const result = runOrient({ workspace, copilotHome, flags, query });
