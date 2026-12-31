@@ -34,7 +34,7 @@ copy. New revisions cancel older runs of the same workflow and ref.
 | Linux fast tier (pull requests) | Most source behavior and prompt contracts on Node 22 | Console log, file inventory and installed-delivery transcripts |
 | Complete suite (author's machine; CI on dispatch) | Every test file before review | Receipt line in the PR description; full manifests on dispatch |
 | Windows-sensitive subset (pull requests) | Win32 behavior users hit first, on every relevant revision | Subset console log and file-presence inventory |
-| Twelve Windows test shards (manual) | Complete source behavior on the primary platform, with each file assigned once | Selected inventory, exact file timings, counts, console logs, transcripts and process diagnostics |
+| Twelve Windows test shards (manual) | Complete source behavior on the primary platform, with each file assigned once | Selected inventory, exact file timings, counts, console logs and delivery transcripts |
 | Windows final gate | The subset or all shards passed; the inventory is complete; native CLI, redaction and descendant termination work | Combined inventory verdict and native probe output |
 | Package installation (Linux on PRs; Linux and Windows on dispatch) | The exact archive installs offline and hydrates a runnable `ae` | Archive, checksum and source metadata |
 | Documentation | Canonical pages build with Jekyll | Pages artifact |
@@ -54,7 +54,7 @@ the source suite and recorded 100.21 aggregate test-minutes. The slow
 cases drive real CLI commands and many Git subprocesses. These are elapsed test
 durations, not CPU time.
 
-`scripts/ci-tests.mjs` assigns the longest estimated files first to four balanced
+`scripts/ci-tests.mjs` assigns the longest estimated files first to twelve balanced
 shards. Each runner keeps two workers. Unknown files receive a default weight and
 still run. Every shard emits its selected inventory and completion records; the
 final gate requires their union to match the current discovered inventory exactly

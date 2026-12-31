@@ -113,11 +113,8 @@ jobs:
 
       - name: Harness test suite (Windows)
         env:
-          HARNESS_PARENT_PROFILE_LOG: ${{ github.workspace }}/.harness/diagnostics/windows-parent-full
           HARNESS_PROOF_LOG: ${{ github.workspace }}/delivery-transcripts.jsonl
         run: |
-          $preloadRoot = $env:GITHUB_WORKSPACE.Replace('\', '/')
-          $env:NODE_OPTIONS = '--require="' + $preloadRoot + '/packages/ae/test/helpers/domain-parent-profile.cjs"'
           node scripts/ci-tests.mjs --shard ${{ matrix.shard }} --shards 12 2>&1 | Tee-Object -FilePath windows-tests.log
           exit $LASTEXITCODE
 
@@ -131,7 +128,6 @@ jobs:
             windows-tests.log
             ci-test-results/
             delivery-transcripts.jsonl
-            .harness/diagnostics/windows-parent-full/
 
 
   windows:
