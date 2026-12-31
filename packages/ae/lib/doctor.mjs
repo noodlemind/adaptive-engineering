@@ -629,7 +629,8 @@ export function feedbackPruningCheck({ workspace, home } = {}) {
   try {
     if (feedbackState({ workspace, home }) === 'off') return null;
     const learnings = loadLayeredLearnings({ workspace, home }).learnings.filter((l) => isActiveFm(l.fm));
-    const candidates = pruningCandidates({ columns: feedbackColumns({ workspace, home }), learnings });
+    const branchKey = deriveGitContext({ workspace, home }).branchKey;
+    const candidates = pruningCandidates({ columns: feedbackColumns({ workspace, home, branchKey }), learnings });
     const golden = candidates.filter((c) => c.layer !== 'branch');
     const branch = candidates.filter((c) => c.layer === 'branch');
     const label = (c) => `${c.id} (exposed ${c.exposed}, helped 0)`;

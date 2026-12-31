@@ -333,6 +333,7 @@ function finalize(workspace, flags, partial, { skipEvidence = false, plan = null
     home: flags.harnessHome || flags.home || process.env.HARNESS_HOME,
     session: readSession(workspace, { home: flags.harnessHome || flags.home }),
     delivered: readProductDiff(workspace, { base: flags.base || 'HEAD', planPath: partial.plan, timeout: 30000 }) || '',
+    planPath: plan?.path || partial.plan || null,
   }) : [];
   const outcome = typeCheckOnly ? 'type-check-only' : repeatEvidence.length ? 'repeated-mistake' : resolved;
   const failedChecks = checks

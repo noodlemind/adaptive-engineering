@@ -1,6 +1,9 @@
 import { tokenize } from './tokenize.mjs';
 import { rankLearnings } from './knowledge/retrieve.mjs';
 import { reviewHash } from './review-preparation.mjs';
+import { loadLayeredLearnings } from './knowledge/overlay.mjs';
+import { learningVersion, readExposure } from './learning-feedback.mjs';
+import { planRecordRoot } from './plan-authority.mjs';
 
 function text(value) {
   if (value == null) return '';
@@ -20,12 +23,13 @@ function tokenOverlap(left, right) {
   return count;
 }
 
-export function judgeRepeat({ testsPassed, delivered, rejected, applies, doesNotApply } = {}) {
+export function judgeRepeat({ testsPassed, delivered, rejected, applies, doesNotApply, scope = '' } = {}) {
   if (blank(delivered) || blank(rejected)) return { ok: false, reason: 'missing' };
   if (testsPassed !== true) return { ok: false, reason: 'tests-failed' };
 
-  const outside = tokenOverlap(delivered, doesNotApply);
-  const inside = tokenOverlap(delivered, applies);
+  // Scope is the task. A does-not-apply sentence pasted into the diff does not clear a present shows token.
+  const outside = tokenOverlap(scope, doesNotApply);
+  const inside = tokenOverlap(scope, applies);
   if (outside > 0 && outside >= inside) return { ok: true, reason: 'out-of-scope' };
 
   const rejectedTokens = tokenize(rejected);
@@ -35,10 +39,17 @@ export function judgeRepeat({ testsPassed, delivered, rejected, applies, doesNot
   return { ok: true, reason: 'clear' };
 }
 
+function isDiffFileHeader(line) {
+  return line.startsWith('+++ b/')
+    || line.startsWith('+++ a/')
+    || line.startsWith('+++ /dev/null')
+    || line.startsWith('+++ "');
+}
+
 function addedDiffText(diff) {
   return String(diff || '')
     .split('\n')
-    .filter((line) => line.startsWith('+') && !line.startsWith('+++ '))
+    .filter((line) => line.startsWith('+') && !isDiffFileHeader(line))
     .map((line) => line.slice(1))
     .join('\n');
 }
@@ -50,16 +61,41 @@ function showsLiterally(shows, added) {
   return added.includes(shows);
 }
 
-export function repeatEvidenceFromServed({ workspace, home, session, delivered }) {
+function rowsFromExposure(entries, learnings) {
+  const byKey = new Map((learnings || []).map((learning) => [`${learning.id}#${learning.layer === 'branch' ? 'branch' : 'golden'}`, learning]));
+  const rows = [];
+  for (const entry of entries || []) {
+    if (!entry || typeof entry.id !== 'string') continue;
+    const layer = entry.layer === 'branch' ? 'branch' : 'golden';
+    const learning = byKey.get(`${entry.id}#${layer}`);
+    if (!learning?.fm) continue;
+    if (typeof entry.version === 'string' && entry.version !== learningVersion(learning)) continue;
+    rows.push({
+      id: learning.id,
+      applies: learning.fm.applies,
+      does_not_apply: learning.fm.does_not_apply,
+      shows: learning.fm.shows,
+      authority: learning.fm.authority,
+    });
+  }
+  return rows;
+}
+
+export function repeatEvidenceFromServed({ workspace, home, session, delivered, planPath = null }) {
   let served = [];
   try {
-    const files = Array.isArray(session?.files) ? session.files : [];
-    served = rankLearnings({
-      workspace,
-      query: session?.lastQuery || '',
-      home,
-      ...(files.length ? { signals: files } : {}),
-    });
+    const exposed = planPath ? readExposure(planRecordRoot(workspace), planPath, { home }) : null;
+    if (exposed) {
+      served = rowsFromExposure(exposed.entries, loadLayeredLearnings({ workspace, home }).learnings);
+    } else {
+      const files = Array.isArray(session?.files) ? session.files : [];
+      served = rankLearnings({
+        workspace,
+        query: session?.lastQuery || '',
+        home,
+        ...(files.length ? { signals: files } : {}),
+      });
+    }
   } catch {
     return [];
   }
@@ -72,6 +108,7 @@ export function repeatEvidenceFromServed({ workspace, home, session, delivered }
       rejected: shows,
       applies: learning.applies,
       doesNotApply: learning.does_not_apply,
+      scope: session?.lastQuery || '',
     });
     const method = verdict.reason === 'repeated-mistake' ? 'token-containment' : verdict.reason === 'clear' && !blank(learning.applies) && tokenize(shows).length === 0 && showsLiterally(shows, added) ? 'literal-containment' : null;
     if (!method) return [];

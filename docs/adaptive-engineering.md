@@ -265,7 +265,7 @@ AE records which learnings each context pack delivered for a plan. When the work
 | `suggest` | Shows verdicts to `/consolidate`, adds exposure and verdict counts to `ae learnings` and `ae knowledge status`, and has `ae doctor` point out learnings delivered five or more times without helping |
 | `on` | Also makes consolidation due when a learning was judged `wrong`, and puts disputed learnings first |
 
-Exposure counts cover the current worktree and are lower bounds. Feedback never retires, disputes, confirms or promotes a learning by itself.
+Exposure counts are lower bounds for this worktree. For branch learnings, AE counts only records that identify the current branch. Feedback never retires, disputes, confirms or promotes a learning by itself.
 
 ### Re-checking learnings
 

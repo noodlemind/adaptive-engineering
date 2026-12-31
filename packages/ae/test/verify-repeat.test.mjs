@@ -224,9 +224,9 @@ test('verify repeats the stored shows phrase when the diff never quotes the clai
   assert.equal(fs.readFileSync(learning.file).equals(before), true);
 
   fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), 'function replaceRow(row) { store.write(row); return row; }\nA task asks to remove the audit stamp.\n');
-  const scopedOut = verify(c);
-  assert.equal(scopedOut.status, 0, scopedOut.stderr + scopedOut.stdout);
-  assert.equal(JSON.parse(scopedOut.stdout).outcome, 'passed');
+  const stillRepeated = verify(c);
+  assert.equal(stillRepeated.status, 2, stillRepeated.stderr + stillRepeated.stdout);
+  assert.equal(JSON.parse(stillRepeated.stdout).outcome, 'repeated-mistake');
   assert.equal(fs.readFileSync(learning.file).equals(before), true);
 
   fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), 'function save(row) { row.auditStamp = clock.now(); store.write(row); return row; }\n');
@@ -266,9 +266,9 @@ test('verify repeats a short symbol the tokenizer drops and ignores a longer nam
   assert.equal(JSON.parse(longer.stdout).outcome, 'passed');
 
   fs.writeFileSync(file, 'const id = 1;\nA task asks to remove the audit stamp.\n');
-  const scopedOut = verify(c);
-  assert.equal(scopedOut.status, 0, scopedOut.stderr + scopedOut.stdout);
-  assert.equal(JSON.parse(scopedOut.stdout).outcome, 'passed');
+  const stillRepeated = verify(c);
+  assert.equal(stillRepeated.status, 2, stillRepeated.stderr + stillRepeated.stdout);
+  assert.equal(JSON.parse(stillRepeated.stdout).outcome, 'repeated-mistake');
 });
 
 test('verify repeats an operator symbol the tokenizer drops', () => {
@@ -278,6 +278,30 @@ test('verify repeats an operator symbol the tokenizer drops', () => {
   const repeated = verify(c);
   assert.equal(repeated.status, 2, repeated.stderr + repeated.stdout);
   assert.equal(JSON.parse(repeated.stdout).outcome, 'repeated-mistake');
+});
+
+test('verify repeats an added line that starts with the refused operator', () => {
+  const c = ctx();
+  teachAudit(c, '++');
+  fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), '++ counter;\n');
+  const repeated = verify(c);
+  assert.equal(repeated.status, 2, repeated.stderr + repeated.stdout);
+  assert.equal(JSON.parse(repeated.stdout).outcome, 'repeated-mistake');
+});
+
+test('verify keeps a passed diff when the served correction is edited afterward', () => {
+  const c = ctx();
+  teachAudit(c, 'replaceRow');
+  const learning = listLearnings(storeDir(c.ws, { home: c.harnessHome })).find((row) => row.id === 'sql/save-skips-the-audit-stamp');
+  assert.ok(learning);
+  const before = fs.readFileSync(learning.file, 'utf8');
+  const edited = before.replace('shows: "replaceRow"', 'shows: "auditStamp"');
+  assert.notEqual(edited, before);
+  fs.writeFileSync(learning.file, edited);
+  fs.writeFileSync(path.join(c.ws, 'src', 'example.js'), 'function save(row) { row.auditStamp = clock.now(); store.write(row); return row; }\n');
+  const passed = verify(c);
+  assert.equal(passed.status, 0, passed.stderr + passed.stdout);
+  assert.equal(JSON.parse(passed.stdout).outcome, 'passed');
 });
 
 test('verify repeats a dotted call stored as shows', () => {

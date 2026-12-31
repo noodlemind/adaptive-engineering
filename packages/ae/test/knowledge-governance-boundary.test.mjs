@@ -21,9 +21,9 @@ import { writeFeedbackConfig } from '../lib/knowledge/store.mjs';
 import { listingView } from '../lib/knowledge/listing.mjs';
 import { learningVersion, publishFeedbackRecord, recordExposure } from '../lib/learning-feedback.mjs';
 import { feedbackPruningCheck } from '../lib/doctor.mjs';
-import { bucketDirFor, readBucketMeta, isSafeBucketKey } from '../lib/knowledge/overlay.mjs';
+import { bucketDirFor, readBucketMeta, isSafeBucketKey, loadLayeredLearnings } from '../lib/knowledge/overlay.mjs';
 import { retrievalExclusion } from '../lib/knowledge/retrieve.mjs';
-import { branchKeyFor } from '../lib/git-context.mjs';
+import { branchKeyFor, deriveGitContext } from '../lib/git-context.mjs';
 import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
 import { runOrient } from '../lib/orient.mjs';
 
@@ -612,8 +612,10 @@ test('no recall feedback path reaches the promote, retire, dispute or learning-c
   const ep = writeFixEpisode(ws, 'docs/solutions/logic/fb.md');
   assert.equal(applyOps({ workspace: ws, home, opsPath: writeOps(ws, [{ op: 'ADD', domain: 'logic', slug: 'fb-claim', trigger: 'feedback boundary', body: 'A claim judged wrong.', episodes: [ep] }]) }).exitCode, 0);
   const { dir } = ensureStore(ws, { home });
-  const [learning] = listLearnings(dir);
-  for (let i = 0; i < 6; i++) recordExposure({ recordRoot: ws, workspace: ws, home, planPath: 'docs/plans/p1.md', delivered: [{ id: learning.id }] });
+  const learning = loadLayeredLearnings({ workspace: ws, home }).learnings.find((item) => item.id === 'logic/fb-claim');
+  assert.ok(learning, 'the seeded learning is visible to the layered reader');
+  const branchKey = learning.layer === 'branch' ? deriveGitContext({ workspace: ws, home }).branchKey : null;
+  for (let i = 0; i < 6; i++) recordExposure({ recordRoot: ws, workspace: ws, home, planPath: 'docs/plans/p1.md', delivered: [learning], branchKey });
   publishFeedbackRecord({ workspace: ws, home, operation: 'd'.repeat(64), planPath: 'docs/plans/p1.md', captureDate: '2026-11-09', feedback: { recalled: [{ id: learning.id, verdict: 'wrong', version: learningVersion(learning) }] } });
   assert.equal(writeFeedbackConfig(ws, { home, feedback: 'on' }).pass, true);
   const snapshot = () => JSON.stringify({ learnings: listLearnings(dir).map((l) => [l.id, l.fm, l.body]), governance: [...readGovernance(dir).entries()] });

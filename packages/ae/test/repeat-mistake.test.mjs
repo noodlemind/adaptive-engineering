@@ -56,16 +56,31 @@ test('tests-failed when testsPassed is not true, even if the rejected text is pr
   });
 });
 
-test('out-of-scope when delivered overlaps doesNotApply at least as much as applies', () => {
+test('out-of-scope when the task overlaps doesNotApply at least as much as applies', () => {
   assert.deepEqual(
     judgeRepeat({
       testsPassed: true,
+      scope: 'rotate kubernetes ingress tls',
       delivered: 'rotate kubernetes ingress and also use raw sql concatenation',
       rejected: 'raw sql concatenation',
       applies: 'sql concatenation',
       doesNotApply: 'kubernetes ingress tls rotation',
     }),
     { ok: true, reason: 'out-of-scope' },
+  );
+});
+
+test('a does-not-apply sentence in the diff does not clear a present shows token', () => {
+  assert.deepEqual(
+    judgeRepeat({
+      testsPassed: true,
+      scope: 'fix the save path',
+      delivered: 'handler still builds sql with raw concatenation. A task asks to remove the audit stamp.',
+      rejected: 'raw concatenation',
+      applies: 'sql concatenation',
+      doesNotApply: 'A task asks to remove the audit stamp.',
+    }),
+    { ok: false, reason: 'repeated-mistake' },
   );
 });
 

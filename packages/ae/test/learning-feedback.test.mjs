@@ -15,7 +15,7 @@ import { publishReviewRecord, recordHash } from '../lib/review.mjs';
 import { checkoutRuntimeDir, projectStoreDir } from '../lib/project-layout.mjs';
 import { ensureStore } from '../lib/knowledge/store.mjs';
 import { knowledgeFeedbackStatus } from '../lib/knowledge/status.mjs';
-import { branchKeyFor } from '../lib/git-context.mjs';
+import { branchKeyFor, deriveGitContext } from '../lib/git-context.mjs';
 import { spawnSync } from 'node:child_process';
 import { initGit } from './helpers/cli-fixtures.mjs';
 import { loadLayeredLearnings } from '../lib/knowledge/overlay.mjs';
@@ -175,10 +175,12 @@ function addLearnings(t, c, slugs) {
   return loadLayeredLearnings({ workspace: c.ws, home: c.home }).learnings;
 }
 
-// Deliver the learning object the way orient does, so the exposure carries its layer.
+// Deliver the learning object the way orient does. A branch learning also stores this checkout's branch key.
+const workspaceBranchKey = (c) => deriveGitContext({ workspace: c.ws, home: c.home }).branchKey;
 const expose = (c, planPath, id, times) => {
   const learning = loadLayeredLearnings({ workspace: c.ws, home: c.home }).learnings.find(l => l.id === id && !l.subordinate) || { id };
-  for (let i = 0; i < times; i++) recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath, delivered: [learning], now: new Date(Date.UTC(2026, 10, 1, i)) });
+  const branchKey = learning.layer === 'branch' ? workspaceBranchKey(c) : null;
+  for (let i = 0; i < times; i++) recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath, delivered: [learning], branchKey, now: new Date(Date.UTC(2026, 10, 1, i)) });
 };
 
 test('exposure totals sum every plan record in the workspace and skip records whose plan does not match the file', t => {
@@ -188,7 +190,8 @@ test('exposure totals sum every plan record in the workspace and skip records wh
   const forged = path.join(checkoutRuntimeDir(c.ws, { home: c.home }), 'learning/exposures', `plan-${'0'.repeat(64)}.json`);
   fs.writeFileSync(forged, JSON.stringify({ version: 1, plan: 'docs/plans/forged.md', entries: [{ id: c.id, count: 50, lastExposedAt: '2027-01-01T00:00:00.000Z' }] }));
   const layer = c.learnings[0].layer === 'branch' ? 'branch' : 'golden';
-  assert.deepEqual(exposureTotals(c.ws, { home: c.home }).get(c.id), { exposed: 3, last_exposed: '2026-11-01T01:00:00.000Z', layers: { [layer]: { exposed: 3, last_exposed: '2026-11-01T01:00:00.000Z' } } });
+  const branchKey = layer === 'branch' ? workspaceBranchKey(c) : null;
+  assert.deepEqual(exposureTotals(c.ws, { home: c.home, branchKey }).get(c.id), { exposed: 3, last_exposed: '2026-11-01T01:00:00.000Z', layers: { [layer]: { exposed: 3, last_exposed: '2026-11-01T01:00:00.000Z' } } });
   assert.equal(exposureTotals(path.join(c.ws, 'missing'), { home: c.home }).size, 0);
 });
 
@@ -273,7 +276,8 @@ test('review 2: every exposure record is read, so no plan vanishes past 512 reco
     publishReviewRecord(c.ws, `learning/exposures/plan-${recordHash(p)}.json`, { version: 1, plan: p, entries: [{ id: 'logic/other', count: 1, lastExposedAt: '2026-11-01T00:00:00.000Z' }] }, { home: c.home });
     n++;
   }
-  assert.equal(exposureTotals(c.ws, { home: c.home }).get(c.id).exposed, 6);
+  const branchKey = c.learnings[0].layer === 'branch' ? workspaceBranchKey(c) : null;
+  assert.equal(exposureTotals(c.ws, { home: c.home, branchKey }).get(c.id).exposed, 6);
 });
 
 test('review 3: a protected golden learning and its branch twin give one status row and one K8 candidate, and exposure stays in its layer', t => {
@@ -403,10 +407,48 @@ test('third pass A: a retired protected golden does not hide its active branch t
   const layered = loadLayeredLearnings({ workspace: c.ws, home: c.home }).learnings;
   assert.deepEqual(layered.map(l => [l.fm.status, Boolean(l.subordinate)]), [['retired', false], ['active', true]], 'precondition: retired golden plus active subordinate twin');
   const twin = layered[1];
-  for (let i = 0; i < 5; i++) recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [twin] });
+  for (let i = 0; i < 5; i++) recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [twin], branchKey: branchKeyFor('feature/x') });
   writeFeedbackConfig(c.ws, { home: c.home, feedback: 'suggest' });
   assert.deepEqual(knowledgeFeedbackStatus({ workspace: c.ws, home: c.home }).learnings.map(r => [r.id, r.exposed]), [['sql/dup', 5]], 'the active twin keeps its status row');
   assert.deepEqual(feedbackPruningCheck({ workspace: c.ws, home: c.home }).pruningCandidates, ['sql/dup'], 'and its K8 candidacy');
+});
+
+test('branch exposure stays on the branch that recorded it', t => {
+  const c = twins(t);
+  const here = branchKeyFor('feature/x');
+  const there = branchKeyFor('feature/y');
+  recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: [c.twin], branchKey: here });
+  recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: 'docs/plans/other.md', delivered: [c.twin], branchKey: there });
+  const onHere = exposureTotals(c.ws, { home: c.home, branchKey: here }).get('sql/dup');
+  assert.equal(onHere.layers.branch.exposed, 1);
+  assert.equal(onHere.exposed, 1);
+  const onThere = exposureTotals(c.ws, { home: c.home, branchKey: there }).get('sql/dup');
+  assert.equal(onThere.layers.branch.exposed, 1);
+  assert.equal(onThere.exposed, 1);
+  assert.equal(readExposure(c.ws, PLAN, { home: c.home }).entries.find((entry) => entry.layer === 'branch').branch, here);
+  publishReviewRecord(c.ws, `learning/exposures/plan-${recordHash('docs/plans/legacy.md')}.json`, { version: 1, plan: 'docs/plans/legacy.md', entries: [{ id: 'sql/dup', layer: 'branch', count: 4, lastExposedAt: '2026-11-01T00:00:00.000Z' }] }, { home: c.home });
+  assert.equal(exposureTotals(c.ws, { home: c.home, branchKey: here }).get('sql/dup').layers.branch.exposed, 1);
+  const unscoped = exposureTotals(c.ws, { home: c.home }).get('sql/dup');
+  assert.equal(unscoped.layers.branch.exposed, 4);
+  assert.equal(unscoped.exposed, 4);
+});
+
+test('an unsafe branch key does not replace an unscoped exposure count', t => {
+  const c = twins(t);
+  const plan = 'docs/plans/unsafe-branch.md';
+  publishReviewRecord(c.ws, exposureRel(plan), {
+    version: 1,
+    plan,
+    entries: [
+      { id: 'sql/dup', layer: 'branch', count: 2, lastExposedAt: '2026-11-01T00:00:00.000Z' },
+      { id: 'sql/dup', layer: 'branch', branch: '../bad', count: 9, lastExposedAt: '2026-11-02T00:00:00.000Z' },
+    ],
+  }, { home: c.home });
+  recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: plan, delivered: [{ id: 'logic/unrelated' }] });
+  const kept = readExposure(c.ws, plan, { home: c.home });
+  assert.equal(kept.entries.some((entry) => entry.branch === '../bad'), false);
+  assert.equal(kept.entries.find((entry) => entry.id === 'sql/dup' && entry.layer === 'branch' && !entry.branch).count, 2);
+  assert.equal(exposureTotals(c.ws, { home: c.home }).get('sql/dup').layers.branch.exposed, 2);
 });
 
 test('fifth pass K8: branch-layer candidates get branch guidance, never the golden-only --why and retire commands', t => {
@@ -421,7 +463,7 @@ test('fifth pass K8: branch-layer candidates get branch guidance, never the gold
   fs.writeFileSync(branchOnly, fs.readFileSync(path.join(bucket, 'learnings', 'sql', 'dup.md'), 'utf8').replace('t dup', 't only'));
   const layered = loadLayeredLearnings({ workspace: c.ws, home: c.home }).learnings;
   assert.deepEqual(layered.map(l => [l.id, l.layer, Boolean(l.subordinate)]), [['sql/dup', 'branch', false], ['sql/only', 'branch', false]], 'precondition: a shadowing branch learning and a branch-only one');
-  for (let i = 0; i < 5; i++) recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: layered });
+  for (let i = 0; i < 5; i++) recordExposure({ recordRoot: c.ws, workspace: c.ws, home: c.home, planPath: PLAN, delivered: layered, branchKey: branchKeyFor('feature/x') });
   writeFeedbackConfig(c.ws, { home: c.home, feedback: 'suggest' });
   const k8 = feedbackPruningCheck({ workspace: c.ws, home: c.home });
   assert.equal(k8.pass, false);
@@ -531,7 +573,8 @@ test('third pass F: the K8 candidate list is capped at 20 with a count of the re
   }
   const learnings = loadLayeredLearnings({ workspace: c.ws, home: c.home }).learnings;
   assert.equal(learnings.length, 25);
-  publishReviewRecord(c.ws, exposureRel(PLAN), { version: 1, plan: PLAN, entries: learnings.map(l => ({ id: l.id, layer: l.layer === 'branch' ? 'branch' : 'golden', count: 5, lastExposedAt: '2026-11-01T00:00:00.000Z' })) }, { home: c.home });
+  const branchKey = workspaceBranchKey(c);
+  publishReviewRecord(c.ws, exposureRel(PLAN), { version: 1, plan: PLAN, entries: learnings.map(l => ({ id: l.id, layer: l.layer === 'branch' ? 'branch' : 'golden', ...(l.layer === 'branch' && branchKey ? { branch: branchKey } : {}), count: 5, lastExposedAt: '2026-11-01T00:00:00.000Z' })) }, { home: c.home });
   writeFeedbackConfig(c.ws, { home: c.home, feedback: 'suggest' });
   const k8 = feedbackPruningCheck({ workspace: c.ws, home: c.home });
   assert.equal(k8.pruningCandidates.length, 20);

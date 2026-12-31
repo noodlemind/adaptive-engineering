@@ -50,7 +50,7 @@ test('installed product proof entry rejects placeholders and proves broken/fixed
   assert.equal(f.cli('install', '--json').status, 0);
   const script = path.join(f.copilot, 'skills/harness-doctor/scripts/product-proof.mjs');
   assert.ok(fs.existsSync(script), 'proof script must be discovered in the clean installed skill');
-  const plan = JSON.parse(f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Preserve API', '--verification-check', 'behavior', '--json').stdout).path;
+  const plan = JSON.parse(f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Preserve API', '--verification-check', 'behavior', '--impacted', 'src/example.js', '--json').stdout).path;
   assert.equal(f.cli('gate', '--plan', plan, '--json').status, 0);
   f.hook('record-successful-edit.mjs', { tool_name: 'replace_string_in_file', tool_input: { filePath: 'src/example.js' }, tool_response: 'File edited successfully' });
   const map = '.harness/product-flow.json';
@@ -126,7 +126,7 @@ test('installed package proves behavior, hook layout, stale replay and completio
   assert.deepEqual(orientation.layout.roots, [], 'an inactive workspace must not widen task scope');
   assert.equal(orientation.layout.workspaceFile, null);
   assert.equal(orientation.layout.domainSuggestion, null);
-  const plan = JSON.parse(f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Preserve API', '--verification-check', 'behavior', '--json').stdout).path;
+  const plan = JSON.parse(f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Preserve API', '--verification-check', 'behavior', '--impacted', 'src/example.js', '--json').stdout).path;
   assert.equal(f.cli('gate', '--plan', plan, '--json').status, 0);
   f.hook('record-successful-edit.mjs', { tool_name: 'replace_string_in_file', tool_input: { filePath: 'src/example.js' }, tool_response: 'File edited successfully' });
   const skillPath = path.join(f.copilot, 'skills/create-primitive/SKILL.md'), skillText = fs.readFileSync(skillPath, 'utf8');
@@ -194,7 +194,7 @@ test('completion requires a current finished learning decision and binds it into
 
 test('oversized serialized review records reject without changing current coverage', t => {
   const f = deliveryFixture(t);
-  const plan = JSON.parse(f.cli('plan-new', '--goal', 'Review bytes', '--acceptance', 'Behavior works', '--constraint', 'Keep API', '--verification-check', 'behavior', '--json').stdout).path;
+  const plan = JSON.parse(f.cli('plan-new', '--goal', 'Review bytes', '--acceptance', 'Behavior works', '--constraint', 'Keep API', '--verification-check', 'behavior', '--impacted', 'src/example.js', '--json').stdout).path;
   const packet = JSON.parse(f.cli('review', 'prepare', '--plan', plan, '--base', 'HEAD', '--json').stdout);
   const results = packet.required.map(reviewer => ({ ...scriptedFlowLedger(packet, reviewer), reviewer, status: 'completed', findings: [], residual_risks: [], testing_gaps: [] }));
   const input = path.join(f.ws, '.harness/results.json');
@@ -303,7 +303,7 @@ export function deliveryFixture(t, runtimeRoot = root) {
 
 test('short plans without proof are unlocked drafts and cannot verify', (t) => {
   const f = deliveryFixture(t);
-  const created = f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Keep the exported API', '--json');
+  const created = f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Keep the exported API', '--impacted', 'src/example.js', '--json');
   assert.equal(created.status, 0, created.stderr);
   const plan = JSON.parse(created.stdout).path;
   assert.match(fs.readFileSync(plan, 'utf8'), /plan_lock: false/);
@@ -352,7 +352,7 @@ test('nonregular pinned policy sources cannot hang the CLI authority', { skip: p
 
 test('short plan runs its bound behavior check and rejects broken product', (t) => {
   const f = deliveryFixture(t);
-  const created = f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Keep the exported API', '--verification-check', 'behavior', '--json');
+  const created = f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Keep the exported API', '--verification-check', 'behavior', '--impacted', 'src/example.js', '--json');
   assert.equal(created.status, 0, created.stderr);
   const plan = JSON.parse(created.stdout).path;
   const broken = JSON.parse(f.cli('verify', '--plan', plan, '--base', 'HEAD', '--json').stdout);
@@ -429,7 +429,7 @@ for (const format of ['short', 'full']) for (const learning of ['no-learning', '
     const f = deliveryFixture(t);
     let plan;
     if (format === 'short') {
-      const created = f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Keep the API', '--verification-check', 'behavior', '--json');
+      const created = f.cli('plan-new', '--goal', 'Return two', '--acceptance', 'value is two', '--constraint', 'Keep the API', '--verification-check', 'behavior', '--impacted', 'src/example.js', '--json');
       assert.equal(created.status, 0, created.stderr);
       plan = JSON.parse(created.stdout).path;
     } else plan = writeVersionedPlan(f.ws, { required: ['behavior'], criteria: { AC1: ['behavior'] } });
