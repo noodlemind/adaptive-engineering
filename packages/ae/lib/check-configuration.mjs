@@ -5,7 +5,7 @@ import YAML from 'yaml';
 import { validateCommand } from './checks.mjs';
 import { projectAuthorityFile } from './project-authority.mjs';
 import { assertNoSymlinkAncestors, readFileNoFollow, writeFileContained } from './fs-safe.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { withPlanUpdateLock } from './file-lock.mjs';
 import { trustStatus, formatTrustRecovery } from './trust.mjs';
 
 const MAX_BYTES = 1024 * 1024;

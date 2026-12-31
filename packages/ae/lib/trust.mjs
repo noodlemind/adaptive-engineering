@@ -8,7 +8,7 @@ import { writeFileContained, readFileNoFollow, canonicalPath, assertNoSymlinkAnc
 import { harnessGlobalHome, resolveCopilotHome } from './paths.mjs';
 import { runtimeSetting } from '../corpus/hooks/lib/runtime-identity.mjs';
 import { aeWorktreePrimary } from './worktree.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { withPlanUpdateLock } from './file-lock.mjs';
 
 import { resolveProjectAuthority } from './project-authority.mjs';
 

@@ -33,9 +33,8 @@ import {
   rewriteGovernance,
   inertLine,
 } from './store.mjs';
-import { rebuildIndex, todayClamped } from './apply.mjs';
 import { consolidateStatus, LEARNING_BYTE_CAP, isActiveFm } from './consolidate.mjs';
-import { listBuckets, branchesRoot, bucketDirFor } from './overlay.mjs';
+import { listBuckets, bucketDirFor } from './overlay.mjs';
 import { scanSecrets } from '../secret-scan.mjs';
 import { assertNoSymlinkAncestors, assertRealpathContained, writeFileContained, writeFileContainedExclusive, readFileNoFollow } from '../fs-safe.mjs';
 import { projectStoreDir } from '../project-layout.mjs';
@@ -51,6 +50,27 @@ import {
 } from './store-io.mjs';
 import { runIndexKnowledge } from '../index-knowledge.mjs';
 import { loadManifest } from '../recall-rank.mjs';
+
+export function todayClamped() {
+  // Today's date, ISO-truncated to the day. (Not actually clamped against
+  // anything — a real clock-skew guard would need an external reference.)
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function rebuildIndex(dir) {
+  const active = listLearnings(dir).filter((l) => isActiveFm(l.fm));
+  const lines = [
+    '# Learnings Index',
+    '',
+    '_Rebuilt by `ae consolidate --apply`. One line per active learning._',
+    '',
+    ...active.map((l) => `- [${l.id}] ${inertLine(l.fm.trigger || '')}`),
+    '',
+  ];
+  if (!writeStoreFile(path.join(dir, 'INDEX.md'), lines.join('\n'))) {
+    throw new Error(`refused to rebuild ${path.join(dir, 'INDEX.md')} — the path does not resolve safely inside the knowledge store`);
+  }
+}
 
 function yamlQuote(v) {
   return `"${String(v)
@@ -88,7 +108,7 @@ export function removeEpisodeLink(file, targetPath) {
  * Opt-in commit mode (Milestone 3 Task 6, design §11): when
  * knowledge.commit === 'repo', mirror every ACTIVE learning verbatim into
  * <workspace>/docs/knowledge/learnings/<domain>/<slug>.md plus an INDEX.md in
- * the same format the store's own rebuildIndex (apply.mjs) uses, so a human
+ * the same format the store's own rebuildIndex uses, so a human
  * skimming the product repo sees the same shape `ae learnings` does.
  * The CLI NEVER git-commits the product repo — these files land in the
  * working tree and ride the team's normal PR flow (branch protection is
@@ -217,7 +237,7 @@ export function mirrorLearnings({ workspace, home, log = () => {}, retiredIds = 
     '',
     '> Opt-in commit mode: these learnings are copies from a local store; treat foreign entries as read-only reference.',
     '',
-    // inertLine: same render-side normalization as rebuildIndex (apply.mjs).
+    // inertLine: same render-side normalization as rebuildIndex.
     ...indexEntries.map((l) => `- [${l.id}] ${inertLine(l.fm.trigger || '')}`),
     '',
   ];

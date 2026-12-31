@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readLock } from './lock.mjs';
 import { resolveContainedPath } from './sync.mjs';
 import { readFileNoFollow, writeFileContained } from './fs-safe.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { withPlanUpdateLock } from './file-lock.mjs';
 
 const require = createRequire(import.meta.url);
 const COPY_DIRS = ['bin', 'lib', 'config', 'corpus'];

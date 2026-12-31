@@ -7,7 +7,7 @@ import { runBuildPostingsIndex } from './postings-index.mjs';
 import { resolveIndexDir } from './recall-config.mjs';
 import { readFileNoFollow, assertNoSymlinkAncestors, writeFileContained } from './fs-safe.mjs';
 import { solutionsScanRoots } from './project-layout.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { withPlanUpdateLock } from './file-lock.mjs';
 import YAML from 'yaml';
 import { repoId } from './knowledge/store.mjs';
 import { harnessGlobalHome } from './paths.mjs';

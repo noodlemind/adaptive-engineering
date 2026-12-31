@@ -3,12 +3,12 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { readFileNoFollow } from './fs-safe.mjs';
-import { readReviewRecord, publishReviewRecord, recordHash, runtimeRecordPath } from './review.mjs';
+import { readReviewRecord, publishReviewRecord, runtimeRecordPath } from './review.mjs';
 import { reviewHash } from './review-preparation.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { withPlanUpdateLock } from './file-lock.mjs';
 import { loadNamedChecks } from './checks.mjs';
 import { consolidateStatus } from './knowledge/consolidate.mjs';
-import { primitivePath, validatePrimitiveContent } from './resource-validation.mjs';
+import { primitivePath, validatePrimitiveContent } from './primitive-content.mjs';
 import { verifiedEpisodeRecurrence } from './resource-recurrence.mjs';
 import { checkoutRuntimeDir, solutionsScanRoots } from './project-layout.mjs';
 
@@ -59,7 +59,7 @@ export function resourceCandidates({ workspace, copilotHome, home, dryRun = fals
   const related = [...suspected.values()].filter(e => e.claims.size >= 2).map(e => ({ identity: e.identity, recurrence: 'suspected-semantic', count: e.observations.size, distinctClaims: e.claims.size, detail: e.detail, evidence: [...new Map([...e.observations.values()].map(ref => [ref.path, ref])).values()] }));
   const tags = new Map(), globalRoot = path.join(copilotHome, 'knowledge');
   let categories = [];
-  try { categories = fs.readdirSync(path.join(globalRoot, 'solutions'), { withFileTypes: true }).filter(e => e.isDirectory()); } catch { /* global knowledge absent */ }
+  try { categories = fs.readdirSync(path.join(globalRoot, 'solutions'), { withFileTypes: true }).filter(e => e.isDirectory()); } catch { /* no global knowledge */ }
   for (const category of categories) {
     let names = [];
     try { names = fs.readdirSync(path.join(globalRoot, 'solutions', category.name)).filter(n => n.endsWith('.md')); } catch { continue; }

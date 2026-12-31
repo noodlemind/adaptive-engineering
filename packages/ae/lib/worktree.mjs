@@ -9,7 +9,7 @@ import { readFileNoFollow, writeFileContained } from './fs-safe.mjs';
 import { ensureLocalGitExclude } from './git-local-exclude.mjs';
 import { externalPlansDir, SESSION_PLANS_REL, WORKSPACE_PLANS_REL } from './project-layout.mjs';
 import { linkedPrimaryCheckout } from './knowledge/store.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { withPlanUpdateLock } from './file-lock.mjs';
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CI_TRUE = new Set(['1', 'true', 'TRUE', 'yes', 'YES']);

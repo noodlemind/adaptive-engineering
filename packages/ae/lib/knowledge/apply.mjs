@@ -17,7 +17,6 @@ import {
   readGovernance,
   appendGovernance,
   serializeLearning,
-  inertLine,
   provenanceLines,
   provenanceBytes,
   correctionLines,
@@ -26,7 +25,7 @@ import {
 import { deriveGitContext, isDetachedKey } from '../git-context.mjs';
 import { MAX_OPS_PER_RUN, LEARNING_BYTE_CAP, QUARANTINE_THRESHOLD, DOMAIN_ACTIVE_CAP, isActiveFm, collectEpisodes, splitLedger } from './consolidate.mjs';
 import { scanSecrets } from '../secret-scan.mjs';
-import { absorbOrAbort, mirrorLearnings } from './admin.mjs';
+import { absorbOrAbort, mirrorLearnings, rebuildIndex, todayClamped } from './admin.mjs';
 import { parseMergedFrom } from './listing.mjs';
 import { resolveWriteLayer, ensureBucket, migrateRenamedBucket, episodeEligibleForLayer, storeHasBuckets } from './layer.mjs';
 import { bucketDirFor, readBucketMeta, bucketAncestryOk, isSafeBucketKey } from './overlay.mjs';
@@ -34,6 +33,8 @@ import { readFileNoFollow, assertNoSymlinkAncestors } from '../fs-safe.mjs';
 import { readLearningFile, writeLearningFile, writeStoreFile, readStoreFile } from './store-io.mjs';
 import { episodeResolveRoots } from '../project-layout.mjs';
 import { APPLICABILITY_VERSION, MAX_SOURCE_BINDINGS, applicabilityLines, applicabilityBytes, captureSourceBindings } from './applicability.mjs';
+
+export { rebuildIndex, todayClamped };
 
 const FILE_TOUCHING = new Set(['ADD', 'STRENGTHEN', 'SUPERSEDE', 'MERGE']);
 
@@ -94,12 +95,6 @@ function yamlQuote(v) {
     .replace(/\n/g, '\\n')
     .replace(/\r/g, '\\r')
     .replace(/\t/g, '\\t')}"`;
-}
-
-export function todayClamped() {
-  // Today's date, ISO-truncated to the day. (Not actually clamped against
-  // anything — a real clock-skew guard would need an external reference.)
-  return new Date().toISOString().slice(0, 10);
 }
 
 /**
@@ -1812,19 +1807,4 @@ function composeStrengthenedLearning(target, op, workspace, copilotHome, home) {
         provenance: { commit: fm.commit, branch: fm.branch, base: fm.base },
   });
   return content;
-}
-
-export function rebuildIndex(dir) {
-  const active = listLearnings(dir).filter((l) => isActiveFm(l.fm));
-  const lines = [
-    '# Learnings Index',
-    '',
-    '_Rebuilt by `ae consolidate --apply`. One line per active learning._',
-    '',
-        ...active.map((l) => `- [${l.id}] ${inertLine(l.fm.trigger || '')}`),
-    '',
-  ];
-    if (!writeStoreFile(path.join(dir, 'INDEX.md'), lines.join('\n'))) {
-    throw new Error(`refused to rebuild ${path.join(dir, 'INDEX.md')} — the path does not resolve safely inside the knowledge store`);
-  }
 }

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { readFileNoFollow, assertNoSymlinkAncestors, writeFileContainedExclusive } from './fs-safe.mjs';
-import { withPlanUpdateLock } from './plan-update.mjs';
+import { withPlanUpdateLock } from './file-lock.mjs';
 import path from 'node:path';
 import { projectStoreDir } from './project-layout.mjs';
 import { linkedPrimaryCheckout } from './knowledge/store.mjs';
