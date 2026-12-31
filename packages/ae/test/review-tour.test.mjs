@@ -1873,6 +1873,15 @@ function inflatePreparationRefs(f, aliases) {
   });
 }
 
+function addReviewSourceAlias(workspace) {
+  // Git for Windows traverses junctions. Only the forged refs should introduce this alias.
+  fs.appendFileSync(path.join(workspace, '.gitignore'), '/alias-src\n');
+  const src = path.join(workspace, 'src');
+  const alias = path.join(workspace, 'alias-src');
+  fs.symlinkSync(src, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(fs.realpathSync.native(alias), fs.realpathSync.native(src));
+}
+
 test('case-variant, reserved, and symlink-ancestor preparation refs cannot drop mandatory reviewers', t => {
   const cases = [];
   const caseFixture = requiredReviewFixture(t);
@@ -1902,7 +1911,7 @@ test('case-variant, reserved, and symlink-ancestor preparation refs cannot drop 
   for (let index = 1; index <= 8; index++) {
     fs.writeFileSync(path.join(symlinkWorkspace, 'src', `copy-${index}.js`), `export const copy${index} = ${index};\n`);
   }
-  fs.symlinkSync('src', path.join(symlinkWorkspace, 'alias-src'), process.platform === 'win32' ? 'junction' : 'dir');
+  addReviewSourceAlias(symlinkWorkspace);
   initGit(symlinkWorkspace);
   fs.writeFileSync(path.join(symlinkWorkspace, 'src/example.js'), 'export function run() { return 1; }\n');
   assert.equal(approveProject({ workspace: symlinkWorkspace, home: symlinkHome, copilotHome: symlinkCopilot }).trusted, true);
@@ -3444,9 +3453,9 @@ test('review tour source order stays current across locales', t => {
   assert.equal(cli('assemble', '--plan', planPath, '--packet', packet.id, '--file', resultsFile).status, 0);
   const helper = path.join(dir, 'tour-locale.mjs');
   fs.writeFileSync(helper, `import fs from 'node:fs';
-import { loadPlan } from ${JSON.stringify(path.join(packageRoot, 'lib/plan-parse.mjs'))};
-import { currentReviewScope } from ${JSON.stringify(path.join(packageRoot, 'lib/review.mjs'))};
-import { createReviewTour, validateReviewTour } from ${JSON.stringify(path.join(packageRoot, 'lib/review-tour.mjs'))};
+import { loadPlan } from ${JSON.stringify(new URL('../lib/plan-parse.mjs', import.meta.url).href)};
+import { currentReviewScope } from ${JSON.stringify(new URL('../lib/review.mjs', import.meta.url).href)};
+import { createReviewTour, validateReviewTour } from ${JSON.stringify(new URL('../lib/review-tour.mjs', import.meta.url).href)};
 const state = JSON.parse(fs.readFileSync(process.env.TOUR_STATE, 'utf8'));
 const plan = loadPlan(state.workspace, state.planPath, { home: state.home });
 const packet = JSON.parse(fs.readFileSync(state.packetPath, 'utf8'));
@@ -3530,7 +3539,7 @@ test('optional verify rejects case-variant, reserved, and symlink-ancestor prepa
   fs.writeFileSync(path.join(workspace, '.gitignore'), '.harness/\n');
   const planPath = writeVersionedPlan(workspace);
   fs.writeFileSync(path.join(workspace, 'src/copy-1.js'), 'export const copy1 = 1;\n');
-  fs.symlinkSync('src', path.join(workspace, 'alias-src'), process.platform === 'win32' ? 'junction' : 'dir');
+  addReviewSourceAlias(workspace);
   initGit(workspace);
   fs.writeFileSync(path.join(workspace, 'src/example.js'), 'export function run() { return 1; }\n');
   assert.equal(approveProject({ workspace, home, copilotHome }).trusted, true);
