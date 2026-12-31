@@ -51,9 +51,9 @@ Read `<copilot-home>/skills/api-integration/references/credential-stores.md` wit
    printf '%s' "$CONFLUENCE_PAT" | ae api secret set <name>
    ```
    Verify readiness with `ae api secret check <name> --json` (returns boolean availability and length only — never the secret).
-4. **Execute API calls & capture scrubbed notes to Blink:**
+4. **Execute bounded requests.**
    ```bash
-   ae api call <name> /content/search --query "cql=title~Architecture" --save-note arch-index
+   ae api call <name> /content/search --query "cql=title~Architecture"
    ```
-   Responses have secret variants scrubbed, byte-capped, and framed as untrusted data. Use `--save-note <slug>` (or `ae api save <name> <slug> --body ...`) to persist sanitized findings under `integrations/<name>/<slug>.md` in Blink.
-5. **Delegate when needed:** For large multi-page API exploration or untrusted payload extraction, delegate to `@api-integrator` (read-only workspace tools, no edit authority).
+   Responses have secret variants scrubbed, byte-capped, and framed as untrusted data. Only for authorized persistence, use `--save-note <slug>` (or `ae api save <name> <slug> --body ...`) to persist sanitized findings under `integrations/<name>/<slug>.md` in Blink.
+5. **Delegate when needed.** Give `@api-integrator` an explicit scope. Registration, HTTP calls and saving notes are separate effects. A lookup alone permits no persistence. Never delegate product edits. Apply the same method and approval limits to every caller.

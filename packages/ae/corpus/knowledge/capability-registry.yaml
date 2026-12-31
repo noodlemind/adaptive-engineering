@@ -77,6 +77,7 @@ capabilities:
     version: 2
     origin: starter
     triggers: [review diff, independent code review, PR findings]
+    eval_suite: packages/ae/test/principles-review.test.mjs
     usage_count: 0
   codebase-context: {type: skill, status: active, owner: developer-experience, version: 1, origin: starter}
   compound-learnings:

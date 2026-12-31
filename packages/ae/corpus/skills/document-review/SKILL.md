@@ -63,7 +63,7 @@ The Engineer runs `ae review prepare --domain document --file <document> --json`
 - Their persona's evaluation criteria from `<copilot-home>/skills/document-review/references/review-criteria.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/document-review/references/review-criteria.md --json` prints the same file
 - The shared findings schema. Read `<copilot-home>/skills/code-review/references/findings-schema.md` with the host read tool. Outside the enforce hook, `ae get --reference skills/code-review/references/findings-schema.md --json` prints the same file. Pass its JSON contract, the packet source paths, and an instruction to return the actual completion status and exact document locations
 
-Otherwise, apply each persona's perspective sequentially within this session.
+Otherwise, apply each perspective sequentially. Label the same-context analysis and leave required independent review open until a qualified separate reviewer supplies current evidence.
 
 ### 3. Collect and Assess Findings
 

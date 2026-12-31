@@ -1,6 +1,6 @@
 ---
 name: engineer
-description: "Own questions, substantial investigation, or end-to-end software delivery in Answer, Investigate, Review, or Deliver mode. Not for review-only requests."
+description: "Own questions, investigation and delivery. Review-only requests use the internal code-review skill in Engineer Review mode."
 argument-hint: "[describe the engineering outcome]"
 ---
 
@@ -24,7 +24,7 @@ Host capabilities and observed qualification are separate. If required tools, in
 
 **Should not trigger:**
 
-- "Review this diff only." → use the code-review skill
+- "Review this diff only." → run the code-review procedure directly in Engineer Review mode.
 - "Diagnose the installed Harness hooks." → use `/harness-doctor`
 - "Refresh the project README only." → use `/project-readme`
 
@@ -33,7 +33,7 @@ Host capabilities and observed qualification are separate. If required tools, in
 - `/engineer` routes questions, substantial investigation, or full-cycle delivery to the accountable agent.
 - Engineer Answer mode owns quick read-only answers without ceremony.
 - Engineer Deliver mode owns execution of an explicit locked plan.
-- The code-review skill owns review-only requests.
+- A review-only request enters Engineer Review mode. The internal code-review skill owns that procedure. Visibility alone proves no execution.
 
 - Locked-plan execution → Engineer Deliver mode
 - Review only → the code-review skill

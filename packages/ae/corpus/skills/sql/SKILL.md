@@ -40,9 +40,9 @@ Apply SQL and PostgreSQL guidance as an on-demand skill. Use this for query work
    - Use `EXPLAIN` / `EXPLAIN ANALYZE` guidance when performance is the point of the change.
    - Confirm rollback or forward-fix strategy for risky migrations.
 6. **Review route**:
-   - Use `@sql-reviewer` for SQL/query/schema review.
-   - Add `@data-integrity-guardian` for migrations, backfills, constraints, or persistent data risk.
-   - Add `@performance-oracle` for hot-path or large-table query risk.
+   - Before preparation, declare required `@sql-reviewer` coverage for result sets and schema behavior.
+   - Include `@data-integrity-guardian` for required migration or write safety judgment and `@performance-oracle` for required scale analysis.
+   - Check the finished-diff packet and reprepare for missing requirements.
 
 ## Guardrails
 

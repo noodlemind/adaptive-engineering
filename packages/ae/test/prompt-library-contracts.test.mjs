@@ -9,6 +9,8 @@ import { estimateTokens } from '../lib/token-meter.mjs';
 import { CONTEXT_PACK_MAX_BYTES } from '../lib/context-pack.mjs';
 import { hasCommand, describeCommand } from '../lib/registry.mjs';
 import { harnessControlCommand } from '../corpus/hooks/lib/tool-payload.mjs';
+import './principles-eval.test.mjs';
+import './principles-review.test.mjs';
 // Keep projection behavior and standalone/drift controls in the named prompt-contracts check.
 import './engineer-exports.test.mjs';
 import './host-projection.test.mjs';
@@ -417,9 +419,14 @@ test('review runs once on the finished diff and stops after two rounds', () => {
   assert.match(budget, /once before `ae verify`/i);
   assert.match(budget, /not after each task/i);
   assert.match(budget, /cap the default at three/i);
-  assert.match(budget, /files the fix touched/i);
+  assert.match(budget, /new packet.*all required/i);
+  assert.doesNotMatch(budget, /only the files|count a finding only/i);
   assert.match(budget, /two rounds/i);
-  assert.match(budget, /defect in the spec/i);
+  assert.match(budget, /outside repair scope/i);
+  const index = principles.split('## smallest-change')[0];
+  for (const [, name] of principles.matchAll(/^## ([a-z-]+)$/gm)) {
+    assert.ok(index.includes('| ' + name + ' |'), 'Missing delivery index entry for ' + name);
+  }
   const surfaces = [
     'packages/ae/corpus/agents/engineer.agent.md',
     'packages/ae/corpus/instructions/harness-global.instructions.md',
@@ -481,7 +488,7 @@ test('delivery keeps the smallest change and review flags extra code', () => {
   assert.doesNotMatch(read('packages/ae/corpus/agents/spec-flow-analyzer.agent.md'), /Unicode, timezone/);
   assert.match(
     read('packages/ae/corpus/agents/pattern-recognition-specialist.agent.md'),
-    /three similar lines until a fourth copy/,
+    /independent reasons to change/,
   );
   assert.doesNotMatch(read('packages/ae/corpus/agents/security-sentinel.agent.md'), /defense gaps/);
   const perspectives = read('packages/ae/corpus/skills/code-review/references/review-perspectives.md');

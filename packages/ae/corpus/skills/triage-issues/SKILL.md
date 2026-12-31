@@ -79,4 +79,4 @@ Place each issue in one of four quadrants:
 
 - Read-only. Do not modify issue files or change priorities without user approval.
 - Be honest about effort — don't underestimate to make the backlog look manageable.
-- Consider dependencies — an issue that unblocks three others should rank higher.
+- Explain which dependency, impact or uncertainty would change the ranking. Treat the order as advice only.

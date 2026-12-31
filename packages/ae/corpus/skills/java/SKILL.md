@@ -40,7 +40,7 @@ Apply Java engineering guidance as an on-demand skill. Use this inside the norma
    - Run broader project checks when the touched surface is shared.
    - Confirm changed files match the plan or stated request.
 6. **Review route**:
-   - Do not dispatch reviewers after a task. The finished-diff budget includes `@java-reviewer` when the diff is Java.
+   - Before preparation, declare `@java-reviewer` when lifecycle or compatibility needs independent judgment. A Java path alone does not guarantee a slot. Check the finished-diff packet and reprepare for missing requirements.
 
 ## Guardrails
 

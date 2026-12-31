@@ -41,8 +41,8 @@ Apply Python engineering guidance as an on-demand skill. Use this inside the nor
    - Run type checks or linters when present and relevant.
    - Confirm changed files match the plan or stated request.
 6. **Review route**:
-   - Use `@python-reviewer` for Python correctness, typing, async, and test review.
-   - Add `@sql-reviewer`, `@aws-reviewer`, or `@security-sentinel` when those boundaries are touched.
+   - Before preparation, declare `@python-reviewer` when Python correctness, typing or async behavior needs independent judgment.
+   - Declare required SQL, AWS or security coverage there too. Check the finished-diff packet and reprepare for missing requirements.
 
 ## Guardrails
 
