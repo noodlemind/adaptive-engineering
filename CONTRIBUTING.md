@@ -28,15 +28,15 @@ npm run check:engineer # generated Engineer files match the contract
 npm run check:release  # versions, packaged assets and prompt budgets
 ```
 
-CI runs the full suite on Linux and Windows for every pull request.
+Before opening or updating a pull request, run `node scripts/full-suite.mjs` from the repository root. Paste the passing receipt in the PR description. Use `node scripts/full-suite.mjs --check` to confirm that it matches your current commit.
 
-On macOS, `/var` is a symlink and AE refuses redirected temporary paths. Run tests with the resolved temporary directory:
+[Pull request CI](.github/CI.md) runs a fast Linux suite and a Windows subset for relevant changes. You can dispatch the complete suites on both systems.
+
+On macOS, resolve the temporary directory before testing. AE refuses paths redirected through the `/var` symlink.
 
 ```bash
-TMPDIR="$(cd "$TMPDIR" && pwd -P)/" npm test
+export TMPDIR="$(cd "$TMPDIR" && pwd -P)/"
 ```
-
-One release-workflow test (`archive hash refusal ...`) expects `sha256sum` in `/usr/bin`, so it fails on macOS. CI runs it on Linux.
 
 ## Where to make changes
 

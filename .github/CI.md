@@ -75,18 +75,16 @@ useful job count while every test file still executes once per platform.
 
 ## Conditional work
 
-Package candidates run for changes inside `packages/ae/`, the package workflow,
-root npm configuration or license files. Both operating systems install their
-exact archive. Pull requests install on Linux with Node 24 only. Manual
-qualification (workflow dispatch) installs on both systems with Node 20 and 24 and the Git integration
-regressions on every OS/runtime; run it before a release. On pull requests
-those regressions would repeat files that the full Linux suite runs on every PR
-and the complete Windows suite runs nightly.
+Pull requests that change package files, CI inputs, root npm configuration
+or license files install and exercise the packed archive on Linux with Node 24.
+Before a release, run the **AE package candidate** workflow manually on the
+release branch. It installs the archive and runs Git integration tests on
+Linux and Windows with Node 20 and 24. Dispatch **Harness Tests** and
+**Harness on Windows** separately for complete source coverage.
 
-Documentation runs when its workflow, renderer, site templates or one of its
-Markdown inputs changes. The input list follows
-`scripts/build-docs.mjs`. Publishing still requires a manual run with the publish
-input enabled.
+Documentation changes listed in [the workflow](workflows/docs.yml) build a
+site artifact on pull requests. Matching pushes to `main` publish automatically
+to GitHub Pages. A manual run publishes only when its `publish` input is enabled.
 
 Linux source jobs always report on pull requests. The Windows workflow always
 starts, and its scope job skips the Windows jobs for unrelated changes, so its
