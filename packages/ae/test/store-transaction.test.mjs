@@ -10,7 +10,7 @@ import { applyOps } from '../lib/knowledge/apply.mjs';
 import { setLearningStatus } from '../lib/knowledge/lifecycle.mjs';
 import { runRemember } from '../lib/knowledge/remember.mjs';
 import { purgeEpisode, purgeAll, rebuildStore } from '../lib/knowledge/admin.mjs';
-import { ensureStore, storeDir, listLearnings, writeStoreConfig, withStoreTransaction } from '../lib/knowledge/store.mjs';
+import { ensureStore, listLearnings, writeStoreConfig, withStoreTransaction } from '../lib/knowledge/store.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -344,6 +344,27 @@ test('a transaction whose intent journal cannot be written is refused, not run u
 
   assert.deepEqual(listLearnings(dir).map((l) => l.id).sort(), before, 'the refused transaction wrote nothing');
   assert.equal(fs.existsSync(path.join(dir, '.lock')), false, 'and it still released the lock');
+});
+
+test('a failed first ae knowledge on preserves an ignored freeze setting', () => {
+  const c = ctx();
+  const { dir } = ensureStore(c.ws, { home: c.harnessHome });
+  const config = path.join(dir, 'config.json');
+  const frozen = '{"mode":"freeze"}\r\n';
+  fs.writeFileSync(config, frozen);
+  fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '\n/config.json\n');
+  const hook = installFailingCommitHook(dir);
+  const failed = runCli(c, ['knowledge', 'on']);
+  assert.notEqual(failed.status, 0, failed.stdout);
+  assert.match(failed.stdout + failed.stderr, /E_STORE_TRANSACTION_FAILED/);
+  assert.equal(fs.readFileSync(config, 'utf8'), frozen);
+  fs.rmSync(config);
+  assert.notEqual(runCli(c, ['knowledge', 'on']).status, 0);
+  assert.equal(fs.existsSync(config), false);
+  fs.rmSync(hook);
+  const retry = runCli(c, ['knowledge', 'on']);
+  assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(config, 'utf8')).mode, 'on');
 });
 
 test('a real git commit failure (applyOps) rolls back the store, reports nonzero, and releases the lock', () => {

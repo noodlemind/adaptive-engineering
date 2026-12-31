@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { test } from 'node:test';
 
@@ -14,7 +15,6 @@ import { setLearningStatus } from '../lib/knowledge/lifecycle.mjs';
 import { ensureBucket } from '../lib/knowledge/layer.mjs';
 import {
   ensureStore,
-  storeDir,
   listLearnings,
   parsePorcelainZ,
   withStoreTransaction,
@@ -195,7 +195,7 @@ test('R1: a symlinked bucket meta.json / INDEX.md cannot be written through', ()
 });
 
 const RAW_FS_ALLOW = new Map([
-    ['knowledge/store-io.mjs', ['lstatSync', 'mkdirSync', 'readdirSync', 'renameSync', 'rmSync']],
+    ['knowledge/store-io.mjs', ['lstatSync', 'mkdirSync', 'readdirSync', 'renameSync', 'rmSync', 'rmdirSync']],
     ['knowledge/store.mjs', ['existsSync', 'mkdirSync', 'readdirSync', 'realpathSync', 'renameSync', 'rmSync', 'statSync']],
     ['knowledge/admin.mjs', ['cpSync', 'existsSync', 'mkdirSync', 'readdirSync', 'renameSync', 'rmSync', 'rmdirSync']],
     ['knowledge/apply.mjs', ['existsSync', 'readFileSync']],
@@ -572,6 +572,7 @@ test('R4: a mid-fn uncommitted rollback that finds a foreign lock aborts the tra
     fs.rmSync(lockPath, { recursive: true, force: true });
     fs.mkdirSync(lockPath, { recursive: true });
     fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ token: 'other-writer', pid: 4242 }) + '\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'other-writer.txt'), 'pending\n');
     rolledBack = rollbackUncommitted();
     return { commitMessage: 'must never be committed' };
   });
@@ -579,6 +580,7 @@ test('R4: a mid-fn uncommitted rollback that finds a foreign lock aborts the tra
   assert.equal(rolledBack, false, 'a rollback that lost the lock must report failure');
   assert.equal(tx.ok, false, 'the transaction must refuse to commit after a lost lock');
   assert.match(String(tx.error?.message || ''), /taken over by another writer/i);
+  assert.equal(fs.readFileSync(path.join(dir, 'other-writer.txt'), 'utf8'), 'pending\n');
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8')).token,
     'other-writer',
@@ -675,6 +677,9 @@ test('R6: a present-but-unreadable .gitignore is never clobbered', () => {
   const tx = withStoreTransaction(c.ws, { home: c.harnessHome, label: 'gitignore-clobber' }, () => ({ commitMessage: 'noop' }));
   assert.equal(tx.ok, true, String(tx.error || ''));
   assert.equal(fs.statSync(path.join(dir, '.gitignore')).size, huge.length, 'an unexplained read failure must never become a rewrite');
+  const tracked = spawnSync('git', ['ls-files', '.lock', QUARANTINE_DIR], { cwd: dir, encoding: 'utf8' });
+  assert.equal(tracked.status, 0, tracked.stderr);
+  assert.equal(tracked.stdout, '');
 });
 
 test('R6: a crash recovery whose rollback cannot clean the tree refuses to run', { skip: process.getuid?.() === 0 ? 'root ignores the read-only directory mode this test relies on' : false }, () => {

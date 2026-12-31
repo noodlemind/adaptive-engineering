@@ -83,6 +83,84 @@ export function learningPathParts(file) {
   return p && p.kind === 'learning' ? p : null;
 }
 
+// The first transaction has no HEAD to reset to. Git's index omits ignored
+// files and can normalize bytes, so capture the fresh store and index literally.
+function initialStoreFiles(root) {
+  const paths = new Map();
+  const dirs = [''];
+  let remaining = DEFAULT_MAX_BYTES;
+  function capture(rel) {
+    const file = assertNoSymlinkAncestors(root, rel);
+    if (!file) throw new Error('unsafe initial store path');
+    const stat = fs.lstatSync(file);
+    if (stat.isDirectory()) {
+      dirs.push(rel);
+      paths.set(rel, null);
+    } else {
+      const bytes = readFileNoFollow(file, { root, encoding: null, maxBytes: remaining });
+      if (!bytes) throw new Error('unreadable or oversized initial store');
+      remaining -= bytes.length;
+      paths.set(rel, { bytes, mode: stat.mode & 0o777 });
+    }
+    if (paths.size > 4096) throw new Error('too many initial store entries');
+  }
+  for (const dir of dirs) {
+    const folder = assertNoSymlinkAncestors(root, dir);
+    if (!folder) throw new Error('unsafe initial store directory');
+    for (const name of fs.readdirSync(folder)) {
+      // Ignore rules are completed before entry and never rewritten by a transaction.
+      if (!dir && (name === '.git' || name === '.gitignore' || name === '.lock' || name.startsWith('.lock.stale-') || name === QUARANTINE_DIR)) continue;
+      capture(path.join(dir, name));
+    }
+  }
+  const git = assertNoSymlinkAncestors(root, '.git');
+  if (!git) throw new Error('unsafe store Git directory');
+  const metadata = fs.readdirSync(git);
+  if (metadata.includes('index.lock')) throw new Error('store Git index is locked');
+  if (metadata.includes('index')) capture(path.join('.git', 'index'));
+  return paths;
+}
+
+function sameEntry(a, b) {
+  return a === b || Boolean(a && b && a.mode === b.mode && a.bytes.equals(b.bytes));
+}
+
+export function firstStoreRollback(root) {
+  if (!isPlausibleStoreRoot(path.resolve(root))) return null;
+  let before;
+  try {
+    before = initialStoreFiles(root);
+  } catch {
+    return null;
+  }
+  return () => {
+    try {
+      const now = initialStoreFiles(root);
+      for (const [rel, entry] of [...now].reverse()) {
+        if (before.has(rel)) continue;
+        const file = assertNoSymlinkAncestors(root, rel);
+        if (!file) return false;
+        if (entry) fs.rmSync(file);
+        else fs.rmdirSync(file);
+      }
+      for (const [rel, entry] of before) {
+        if (sameEntry(entry, now.get(rel))) continue;
+        if (entry) {
+          if (!writeFileContained(root, rel, entry.bytes, { mode: entry.mode })) return false;
+        } else {
+          const folder = assertNoSymlinkAncestors(root, rel);
+          if (!folder) return false;
+          fs.mkdirSync(folder);
+        }
+      }
+      const after = initialStoreFiles(root);
+      return after.size === before.size && [...before].every(([rel, entry]) => sameEntry(entry, after.get(rel)));
+    } catch {
+      return false;
+    }
+  };
+}
+
 export function storeFileState(file) {
   const p = storePathParts(file);
   if (!p) return 'blocked';

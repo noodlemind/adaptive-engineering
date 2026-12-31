@@ -9,6 +9,7 @@ import { assertNoSymlinkAncestors, assertRealpathContained, readFileNoFollow } f
 import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import { cachedGitObservation } from '../git-observation-cache.mjs';
 import {
+  firstStoreRollback,
   readLearningFile,
   readStoreFile,
   writeStoreFile,
@@ -330,6 +331,9 @@ export function assertStoreSchemaSupported(dir) {
 }
 
 const STORE_IGNORE_ENTRIES = ['/.lock/', '/.lock.stale-*', `/${QUARANTINE_DIR}/`];
+// Git rejects even negative pathspecs with a literal ignored directory prefix.
+const STORE_PATHS = ['--', '.', ':(top,exclude,glob)[.]lock/**', ':(top,exclude,glob)[.]lock.stale-*/**',
+  `:(top,exclude,glob)[.]${QUARANTINE_DIR.slice(1)}/**`];
 
 function ensureStoreGitignore(dir) {
   const gitignore = path.join(dir, '.gitignore');
@@ -956,11 +960,11 @@ export function commitStore(dir, message) {
       stderr: `refusing to stage the store: a symlink stands at store-owned director${plantedDirs.length > 1 ? 'ies' : 'y'} ${plantedDirs.join(', ')} — staging it would commit the link into store history and hide every learning under it`,
     };
   }
-  const addRes = spawnGitSync(['add', '-A'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
+  const addRes = spawnGitSync(['add', '-A', ...STORE_PATHS], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   if (addRes.status !== 0) {
     return { committed: false, ok: false, stderr: addRes.stderr || `git add exited ${addRes.status}` };
   }
-  const statusRes = spawnGitSync(['status', '--porcelain', '-z'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
+  const statusRes = spawnGitSync(['status', '--porcelain', '-z', ...STORE_PATHS], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   if (statusRes.status !== 0) {
     return { committed: false, ok: false, stderr: statusRes.stderr || `git status exited ${statusRes.status}` };
   }
@@ -1314,7 +1318,7 @@ export function rollbackStore(dir, targetSha) {
   if (reset.error || reset.status !== 0) {
     return { ok: false, stderr: reset.error ? reset.error.message : reset.stderr || `git reset exited ${reset.status}` };
   }
-  const clean = spawnGitSync(['clean', '-fd'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
+  const clean = spawnGitSync(['clean', '-fd', ...STORE_IGNORE_ENTRIES.flatMap(rule => ['-e', rule])], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   if (clean.error || clean.status !== 0) {
     return { ok: false, stderr: clean.error ? clean.error.message : clean.stderr || `git clean exited ${clean.status}` };
   }
@@ -1405,7 +1409,7 @@ export function parsePorcelainZ(stdout) {
 /** The store's current HEAD commit sha, or null on a store with no commits
  * yet (`git rev-parse HEAD` fails closed rather than throwing). */
 function currentHeadSha(dir) {
-  const res = spawnGitSync(['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+  const res = spawnGitSync(['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   return res.status === 0 ? res.stdout.trim() : null;
 }
 
@@ -1422,7 +1426,7 @@ function currentHeadSha(dir) {
  * not actually inspect.
  */
 function dirtyPaths(dir) {
-  const res = spawnGitSync(['status', '--porcelain', '-uall', '-z'], { cwd: dir, encoding: 'utf8' });
+  const res = spawnGitSync(['status', '--porcelain', '-uall', '-z', ...STORE_PATHS], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   if (res.error || res.status !== 0) return null;
   return parsePorcelainZ(res.stdout).map((e) => e.path);
 }
@@ -1522,7 +1526,7 @@ function journalDirtySet(journal) {
  */
 function discardResiduePath(dir, rel, targetSha) {
   const ref = targetSha || 'HEAD';
-  const opts = { cwd: dir, encoding: 'utf8' };
+  const opts = { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() };
   spawnGitSync(['reset', '-q', ref, '--', rel], opts);
   if (spawnGitSync(['checkout', '-q', '--', rel], opts).status === 0) return;
   // Not present in `ref` at all — the dead writer planted it.
@@ -1610,7 +1614,7 @@ function healSymlinkedStoreDirectories(dir, git) {
     // Restore the subtree from the last commit. Both halves, exactly as
     // discardResiduePath does: `reset` first so a staged deletion cannot make
     // `checkout` a no-op, then `checkout` to materialize the files again.
-    const opts = { cwd: dir, encoding: 'utf8' };
+    const opts = { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() };
     spawnGitSync(['reset', '-q', 'HEAD', '--', rel], opts);
     spawnGitSync(['checkout', '-q', '--', rel], opts);
   }
@@ -1870,6 +1874,7 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   // catches up — it can never make checkpointSha wrong the way a
   // hand-maintained value could.
   let checkpointSha = git ? currentHeadSha(dir) : null;
+  const restoreInitial = git && !checkpointSha ? firstStoreRollback(dir) : null;
   // `owner` stamps the journal with the SAME token the lock carries, so
   // `clearTxnJournal` can refuse to delete a journal another writer owns (P2).
   const journalBase = { pid: process.pid, at: new Date().toISOString(), label: label || null, owner: token };
@@ -1883,14 +1888,16 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   // already dirty cannot drive a per-path recovery either.
   if (git) {
     const dirty = dirtyPaths(dir);
-    if (dirty === null || !writeTxnJournal(dir, { ...journalBase, checkpoint: checkpointSha, dirty })) {
+    if ((!checkpointSha && !restoreInitial) || dirty === null || !writeTxnJournal(dir, { ...journalBase, checkpoint: checkpointSha, dirty })) {
       clearTxnJournal(dir, { token });
       releaseStoreLock(lockPath, token);
       return {
         ok: false,
         locked: false,
         rolledBack: false,
-        error: new Error('store transaction journal could not be written — refusing to run unmarked (crash residue would be indistinguishable from a hand edit)'),
+        error: new Error(!checkpointSha && !restoreInitial
+          ? 'could not capture the initial store for rollback'
+          : 'store transaction journal could not be written — refusing to run unmarked (crash residue would be indistinguishable from a hand edit)'),
         committed: false,
         result: null,
         dir,
@@ -1901,6 +1908,7 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   }
   function recordCheckpoint() {
     if (!git) return;
+    requireOwnership();
     checkpointSha = currentHeadSha(dir);
     // The intra-transaction commit just cleaned the tree, so whatever is
     // dirty from here on is unambiguously this transaction's own work — even
@@ -1927,6 +1935,13 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   // Set once a rollback finds the lock in somebody else's hands: the `finally`
   // must then leave that lock strictly alone.
   let lockLost = false;
+  function stillOwnsStore() {
+    if (lockOwnership(lockPath, token) !== 'owned') lockLost = true;
+    return !lockLost;
+  }
+  function requireOwnership() {
+    if (!stillOwnsStore()) throw new StoreTransactionAbort('store lock was taken over by another writer');
+  }
   // Set by ANY failed guardedRollback. This is the structural half of S4: a
   // transaction that could not discard what it meant to discard must never
   // reach `commitStore`, no matter what `fn` does with the boolean it was
@@ -1953,7 +1968,14 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
    */
   function guardedRollback({ toHead = false } = {}) {
     if (!git) return false;
-    const res = toHead ? rollbackStore(dir) : rollbackStore(dir, checkpointSha);
+    if (!stillOwnsStore()) {
+      rollbackFailed = true;
+      rollbackError = 'store lock was taken over by another writer before rollback';
+      return false;
+    }
+    const res = restoreInitial && !checkpointSha && !currentHeadSha(dir)
+      ? { ok: restoreInitial(), stderr: 'could not restore the initial store and Git index' }
+      : rollbackStore(dir, toHead ? null : checkpointSha);
     // `.lock` is gitignored (S2), so `git clean -fd` no longer sweeps it — but
     // verify ownership rather than assume it: a rollback taken MID-`fn`
     // (rollbackToCheckpoint) must never let this transaction keep writing after
@@ -1973,6 +1995,7 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   try {
     let result;
     try {
+      requireOwnership();
       result = fn({
         dir,
         git,
@@ -1980,6 +2003,7 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
         rollbackToCheckpoint: () => guardedRollback(),
         rollbackUncommitted: () => guardedRollback({ toHead: true }),
       });
+      requireOwnership();
     } catch (err) {
       const isAbort = err instanceof StoreTransactionAbort;
       const rolledBack = isAbort ? false : guardedRollback();

@@ -241,7 +241,9 @@ test('a transaction that loses its lock mid-flight leaves the new holder alone',
     fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ token: 'thief', pid: 999999 }) + '\n', 'utf8');
     return { commitMessage: 'test: steal' };
   });
-  assert.equal(tx.ok, true, 'the run itself completes');
+  assert.equal(tx.ok, false, 'a displaced writer cannot claim completion');
+  assert.equal(tx.committed, false);
+  assert.match(tx.error.message, /taken over by another writer/);
   assert.ok(fs.existsSync(lockPath), "the thief's lock was NOT deleted by our release");
   assert.equal(JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8')).token, 'thief');
 });
@@ -344,6 +346,133 @@ test('rollbackStore reports failure when the tree is still dirty despite a zero 
     const res = rollbackStore(dir, 'f'.repeat(40));
   assert.equal(res.ok, false);
   assert.equal(fs.readFileSync(path.join(dir, 'learnings', 'sql', 'tracked-edit.md'), 'utf8'), 'y\n');
+});
+
+test('store rollback uses its own history even when a parent Git process selects another repository', () => {
+  const foreign = openStore(ctx());
+  const other = path.join(foreign, 'other.txt');
+  fs.writeFileSync(other, 'leave alone\n');
+  const c = ctx();
+  const home = c.harnessHome;
+  const { dir } = ensureStore(c.ws, { home });
+  const inherited = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+  let tx;
+  try {
+    process.env.GIT_DIR = path.join(foreign, '.git');
+    process.env.GIT_WORK_TREE = foreign;
+    tx = withStoreTransaction(c.ws, { home }, () => {
+      fs.writeFileSync(path.join(dir, 'partial.md'), 'partial\n');
+      throw new Error('deliberate failure');
+    });
+  } finally {
+    for (const [key, value] of Object.entries(inherited)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  assert.equal(tx.rolledBack, true, tx.error?.message);
+  assert.equal(fs.existsSync(path.join(dir, 'partial.md')), false);
+  assert.equal(fs.readFileSync(other, 'utf8'), 'leave alone\n');
+});
+
+test('a displaced transaction cannot publish the next writer’s files or overwrite its journal', () => {
+  for (const checkpoint of [false, true]) {
+    const c = ctx();
+    const dir = openStore(c);
+    const journal = path.join(dir, '.git', 'harness-txn.json');
+    const before = git(dir, ['rev-parse', 'HEAD']).stdout;
+    const tx = withStoreTransaction(c.ws, { home: c.harnessHome }, ({ recordCheckpoint }) => {
+      fs.writeFileSync(path.join(dir, '.lock', 'owner.json'), '{"token":"other-writer","pid":4242}\n');
+      fs.writeFileSync(journal, '{"owner":"other-writer"}\n');
+      fs.writeFileSync(path.join(dir, 'other-writer.txt'), 'pending\n');
+      if (checkpoint) recordCheckpoint();
+      return { commitMessage: 'must not land' };
+    });
+    assert.equal(tx.ok, false);
+    assert.equal(tx.committed, false);
+    assert.match(tx.error.message, /taken over by another writer/);
+    assert.equal(git(dir, ['rev-parse', 'HEAD']).stdout, before);
+    assert.equal(fs.readFileSync(path.join(dir, 'other-writer.txt'), 'utf8'), 'pending\n');
+    assert.equal(JSON.parse(fs.readFileSync(journal, 'utf8')).owner, 'other-writer');
+  }
+});
+
+test('a failed first transaction rolls back its own writes and preserves the original store', () => {
+  const c = ctx();
+  const home = c.harnessHome;
+  const { dir } = ensureStore(c.ws, { home });
+  const index = path.join(dir, 'INDEX.md');
+  const seed = fs.readFileSync(index, 'utf8');
+  const settings = path.join(dir, 'config.json');
+  fs.writeFileSync(settings, '{"mode":"suggest"}\n');
+  const tx = withStoreTransaction(c.ws, { home }, () => {
+    fs.writeFileSync(index, 'partial\n');
+    fs.writeFileSync(path.join(dir, 'partial.md'), 'partial\n');
+    throw new Error('failed before initial commit');
+  });
+  assert.equal(tx.ok, false);
+  assert.equal(tx.rolledBack, true, tx.error?.message);
+  assert.equal(tx.committed, false);
+  assert.equal(fs.readFileSync(index, 'utf8'), seed);
+  assert.equal(fs.readFileSync(settings, 'utf8'), '{"mode":"suggest"}\n');
+  assert.equal(fs.existsSync(path.join(dir, 'partial.md')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.lock')), false);
+  assert.match(fs.readFileSync(path.join(dir, '.gitignore'), 'utf8'), /^\/\.lock\/$/m);
+  assert.notEqual(git(dir, ['rev-parse', '--verify', 'HEAD']).status, 0);
+  const next = withStoreTransaction(c.ws, { home }, () => ({ commitMessage: 'first successful write' }));
+  assert.equal(next.ok, true, next.error?.message);
+  assert.equal(git(dir, ['ls-files', '.lock']).stdout, '');
+});
+
+test('rollback after the first staging restores both the prior index and the working file', () => {
+  const c = ctx();
+  const home = c.harnessHome;
+  const { dir } = ensureStore(c.ws, { home });
+  const settings = path.join(dir, 'config.json');
+  fs.writeFileSync(path.join(dir, '.gitignore'), '/config.json\n');
+  fs.writeFileSync(settings, '{"mode":"on"}\n');
+  assert.equal(git(dir, ['add', '-f', 'config.json']).status, 0);
+  fs.writeFileSync(settings, '{"mode":"suggest"}\n');
+  const tx = withStoreTransaction(c.ws, { home }, () => {
+    fs.writeFileSync(settings, '{"mode":"off"}\n');
+    fs.writeFileSync(path.join(dir, 'partial.md'), 'partial\n');
+    assert.equal(git(dir, ['add', '-A']).status, 0);
+    throw new Error('failed after staging');
+  });
+  assert.equal(tx.rolledBack, true, tx.error?.message);
+  assert.equal(tx.error.message, 'failed after staging');
+  assert.equal(git(dir, ['ls-files']).stdout.trim(), 'config.json');
+  assert.equal(git(dir, ['show', ':config.json']).stdout, '{"mode":"on"}\n');
+  assert.equal(fs.readFileSync(settings, 'utf8'), '{"mode":"suggest"}\n');
+  assert.equal(fs.existsSync(path.join(dir, 'partial.md')), false);
+});
+
+test('first rollback ignores Git filters and preserves the exact staged index and file bytes', () => {
+  const c = ctx();
+  const home = c.harnessHome;
+  const { dir } = ensureStore(c.ws, { home });
+  const settings = path.join(dir, 'config.json');
+  const freeze = '{"mode":"freeze"}\r\n';
+  fs.writeFileSync(settings, freeze);
+  fs.writeFileSync(path.join(dir, '.gitattributes'), 'config.json text eol=lf\n');
+  fs.writeFileSync(path.join(dir, '.gitignore'), '/branches/\n');
+  assert.equal(git(dir, ['add', 'config.json']).status, 0);
+  assert.equal(git(dir, ['update-index', '--skip-worktree', 'config.json']).status, 0);
+  assert.equal(git(dir, ['add', '-N', 'INDEX.md']).status, 0);
+  const staged = fs.readFileSync(path.join(dir, '.git', 'index'));
+  const tx = withStoreTransaction(c.ws, { home }, () => {
+    fs.writeFileSync(settings, '{"mode":"on"}\n');
+    const bucket = path.join(dir, 'branches', 'feature');
+    fs.mkdirSync(bucket, { recursive: true });
+    fs.writeFileSync(path.join(bucket, 'meta.json'), '{}\n');
+    assert.equal(git(dir, ['add', '-A']).status, 0);
+    throw new Error('failed with a partial branch');
+  });
+  assert.equal(tx.rolledBack, true, tx.error?.message);
+  assert.equal(tx.error.message, 'failed with a partial branch');
+  assert.equal(fs.existsSync(path.join(dir, 'branches')), false);
+  assert.equal(fs.readFileSync(settings, 'utf8'), freeze);
+  assert.deepEqual(fs.readFileSync(path.join(dir, '.git', 'index')), staged);
 });
 
 test('rollbackToCheckpoint discards a post-materialization write back to the checkpoint', () => {
