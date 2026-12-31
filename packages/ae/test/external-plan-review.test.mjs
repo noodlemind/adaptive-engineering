@@ -229,10 +229,37 @@ test('a bound document review accepts an alias above its state home but rejects 
 test('a link below the state home cannot re-enter the same plan store', t => {
   const f = fixture(t);
   const link = path.join(path.dirname(f.plan), 'back');
-  fs.symlinkSync(f.dir, link, process.platform === 'win32' ? 'junction' : 'dir');
-  const file = path.join(link, path.relative(fs.realpathSync.native(f.dir), fs.realpathSync.native(f.plan)));
-  assert.equal(fs.readFileSync(file, 'utf8'), fs.readFileSync(f.plan, 'utf8'));
-  assert.throws(() => selectedDocumentSources(f.ws, [file], { home: f.home }), /current project store/);
+  const alias = path.join(f.dir, 'into-plans');
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(f.dir, link, kind);
+  fs.symlinkSync(path.dirname(f.plan), alias, kind);
+  const plan = loadPlan(f.ws, f.plan, { home: f.home });
+  const suffix = path.relative(fs.realpathSync.native(f.dir), fs.realpathSync.native(f.plan));
+  for (const entry of [link, path.join(alias, 'back')]) {
+    const file = path.join(entry, suffix);
+    assert.equal(fs.readFileSync(file, 'utf8'), fs.readFileSync(f.plan, 'utf8'));
+    assert.throws(() => selectedDocumentSources(f.ws, [file], { home: f.home }), /current project store/);
+    assert.equal(readReviewFile(f.ws, { origin: 'project-plan', path: file }, { plan }), null);
+  }
+});
+
+test('a packet becomes stale when an alias starts crossing the plan store, even with unchanged bytes', t => {
+  const f = fixture(t);
+  const alias = path.join(f.dir, 'above');
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  const plans = path.dirname(f.plan);
+  fs.mkdirSync(alias);
+  fs.symlinkSync(f.dir, path.join(alias, 'back'), kind);
+  fs.symlinkSync(f.dir, path.join(plans, 'back'), kind);
+  const file = path.join(alias, 'back', path.relative(fs.realpathSync.native(f.dir), fs.realpathSync.native(f.plan)));
+  const prepared = f.cli('review', 'prepare', '--domain', 'document', '--file', file, '--base', 'HEAD');
+  assert.equal(prepared.status, 0, prepared.stderr + prepared.stdout);
+  fs.renameSync(alias, alias + '-saved');
+  fs.symlinkSync(plans, alias, kind);
+  assert.equal(fs.realpathSync.native(file), fs.realpathSync.native(f.plan));
+  const stale = f.assemble(JSON.parse(prepared.stdout));
+  assert.equal(stale.status, 2, stale.stderr + stale.stdout);
+  assert.match(stale.stderr + stale.stdout, /stale|changed/);
 });
 
 test('a redirected plans directory cannot authorize files from a sibling project', t => {

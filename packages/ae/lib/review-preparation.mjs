@@ -114,7 +114,10 @@ function projectPlanLocation(workspace, file, { plan, home } = {}) {
     if (!raw.startsWith(canonicalHome + path.sep)) {
       rawHome = path.parse(raw).root;
       for (const part of path.relative(rawHome, path.dirname(raw)).split(path.sep)) {
-        if (canonicalPath(rawHome) === canonicalHome) break;
+        const prefix = canonicalPath(rawHome);
+        if (prefix === canonicalHome) break;
+        // An alias above home must not enter the store and then loop back to home.
+        if (prefix.startsWith(canonicalHome + path.sep)) return null;
         rawHome = path.join(rawHome, part);
       }
       if (canonicalPath(rawHome) !== canonicalHome) return null;
