@@ -70,6 +70,7 @@ export function buildLearningsLines(learnings) {
 }
 
 const LEARNINGS_HEADER = '## Learnings (memory)';
+const BLOCKED_PACK = '# Harness Context Pack\n\n## Context blocked\nThe goal, constraints or intent sources exceed this pack budget. Read the full plan and `ae orient --read --context-version 2` before editing.\n\n## Next tools\n- `ae orient --read --context-version 2`\n';
 const TRUNCATION_MARKER = '…(truncated to 2KB budget)';
 
 export function learningsSectionBytes(packBody) {
@@ -342,7 +343,7 @@ function fitDeliveryPack(body, planPath) {
   if (Buffer.byteLength(body, 'utf8') <= MAX_BYTES) return body;
   // An oversized contract is an explicit read barrier, never a partial goal
   // presented as sufficient editing context.
-  return '# Harness Context Pack\n\n## Context blocked\nThe goal, constraints or intent sources exceed this pack budget. Read the full plan and `ae orient --read --context-version 2` before editing.\n\n## Next tools\n- `ae orient --read --context-version 2`\n';
+  return BLOCKED_PACK;
 }
 
 function placeBeforeHeading(body, heading, block) {
@@ -427,10 +428,10 @@ function trimLearningRows(body) {
 function clipUnpinned(body) {
   const intentAt = headingAt(body, '## Intent sources');
   const gateAt = headingAt(body, '## Gate (preview)');
-  if (intentAt === -1 || gateAt < intentAt) return body;
+  if (intentAt === -1 || gateAt < intentAt) return BLOCKED_PACK;
   const pinned = body.slice(intentAt, gateAt);
   const passAt = body.indexOf('\n- pass:', gateAt);
-  if (passAt === -1) return body;
+  if (passAt === -1) return BLOCKED_PACK;
   const passEnd = body.indexOf('\n', passAt + 1);
   let gateEnd = passEnd === -1 ? body.length : passEnd;
   if (body.startsWith('\n- coverage:', gateEnd)) {

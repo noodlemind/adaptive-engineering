@@ -243,6 +243,18 @@ test('a packed context still prints every intent path on one line and does not s
   assert.equal(body.includes(planBody), false);
 });
 
+test('oversized intent sources prompt a full read in a delivery pack or when no gate preview is available', () => {
+  const sources = Array.from({ length: 30 }, (_, i) => ({ path: `specs/long-path-${i}/${'章'.repeat(28)}.md`, kind: 'spec' }));
+  for (const extra of [{ gatePreview: { pass: false }, trust: { state: 'trusted', trusted: true, reason: 'fixture' } }, {}]) {
+    const body = buildContextPack({ recall: [], plans: [], intentSources: sources, ...extra });
+    assert.ok(Buffer.byteLength(body) <= CONTEXT_PACK_MAX_BYTES);
+    assert.match(body, /## Context blocked/);
+    assert.match(body, /Read the full plan/);
+    assert.doesNotMatch(body, /specs\/long-path-|\uFFFD/);
+    assert.equal(sources.length, 30);
+  }
+});
+
 test('a pinned intent pack clips neighborhood and next tools without splitting the path line', () => {
   const paths = [
     'specs/refund-buyer/spec.md',
