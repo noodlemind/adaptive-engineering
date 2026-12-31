@@ -318,7 +318,7 @@ export function absorbHandEdits({ workspace, home, log = () => {} }) {
   const dir = storeDir(workspace, { home });
   if (!fs.existsSync(dir) || !fs.existsSync(path.join(dir, '.git'))) return empty;
 
-  const status = spawnGitSync(['status', '--porcelain', '-uall', '-z'], { cwd: dir, encoding: 'utf8' });
+  const status = spawnGitSync(['status', '--porcelain', '-uall', '-z'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
   // Fail CLOSED (P2): a spawn error or a non-zero `git status` exit used to be
   // coerced to an empty string — read as "tree is clean" — so a later
   // transaction rollback (git reset --hard + clean -fd) could silently destroy

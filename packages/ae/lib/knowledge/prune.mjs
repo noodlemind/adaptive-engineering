@@ -1,4 +1,5 @@
 import { spawnGitSync } from '../../corpus/hooks/lib/git-executable.mjs';
+import { gitMetadataEnvironment } from '../../corpus/hooks/lib/product-diff.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { storeDir, withStoreTransaction, StoreTransactionAbort, listLearnings } from './store.mjs';
@@ -14,6 +15,7 @@ function mergedBranches(workspace, defaultBranch) {
   for (const ref of [`origin/${defaultBranch.name}`, defaultBranch.name]) {
     const res = spawnGitSync(['branch', '--format=%(refname:short)', '--merged', ref], {
       cwd: workspace,
+      env: gitMetadataEnvironment(),
       encoding: 'utf8',
       timeout: 10_000,
     });

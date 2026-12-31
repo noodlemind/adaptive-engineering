@@ -78,6 +78,21 @@ function seedHumanLearning(c, slug) {
   return `sql/${slug}`;
 }
 
+test('consolidate rejects missing, null or malformed operations without exposing their contents', () => {
+  const c = ctx();
+  const ops = path.join(c.ws, 'ops.json');
+  for (const contents of [undefined, 'null', 'private123']) {
+    if (contents !== undefined) fs.writeFileSync(ops, contents);
+    const result = run(c, ['consolidate', '--apply', '--ops', ops]);
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    assert.doesNotMatch(result.stdout + result.stderr, /private123/);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.rejected?.[0]?.code, 'E_SCHEMA', result.stdout);
+    assert.deepEqual(output.applied, []);
+    assert.equal(output.committed, false);
+  }
+});
+
 test('valid ADD writes a provisional learning, consumes the ledger, and commits', () => {
   const c = ctx();
   const opsPath = writeOps(c.ws, [ADD(c.ws)]);

@@ -724,11 +724,11 @@ export function applyOps({
 
   let parsed;
   try {
-    parsed = operations || JSON.parse(readFileNoFollow(opsPath, { maxBytes: 1024 * 1024 }));
-  } catch (err) {
-    return { applied: [], governed: [], rejected: [fail('E_SCHEMA', `unreadable ops file: ${err.message}`)], committed: false, exitCode: 1 };
+    parsed = operations ?? JSON.parse(readFileNoFollow(opsPath, { maxBytes: 1024 * 1024 }) ?? '');
+  } catch {
+    return { applied: [], governed: [], rejected: [fail('E_SCHEMA', 'ops file must be readable JSON')], committed: false, exitCode: 1 };
   }
-  if (parsed.schema !== 1 || !Array.isArray(parsed.ops)) {
+  if (parsed?.schema !== 1 || !Array.isArray(parsed.ops)) {
     return { applied: [], governed: [], rejected: [fail('E_SCHEMA', 'ops file must be { schema: 1, ops: [...] }')], committed: false, exitCode: 1 };
   }
 
@@ -1738,13 +1738,16 @@ export function applyOps({
     return { applied: inner.applied, governed: inner.governed, rejected: inner.rejected, committed: false, exitCode: inner.exitCode, ...staleExtra };
   }
 
-    return {
+  const indexRoot = inner.layer === 'branch' && isSafeBucketKey(inner.bucketKey)
+    ? bucketDirFor(tx.dir, inner.bucketKey)
+    : tx.dir;
+  return {
     applied: inner.applied,
     rejected: inner.rejected,
     committed: tx.committed,
     exitCode: 0,
     storeDir: tx.dir,
-    indexPath: path.join(tx.dir, 'INDEX.md'),
+    indexPath: path.join(indexRoot, 'INDEX.md'),
     governed: inner.governed,
     layer: inner.layer,
     bucketKey: inner.bucketKey ?? null,
