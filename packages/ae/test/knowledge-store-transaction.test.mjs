@@ -376,16 +376,17 @@ test('store rollback uses its own history even when a parent Git process selects
 });
 
 test('a displaced transaction cannot publish the next writer’s files or overwrite its journal', () => {
-  for (const checkpoint of [false, true]) {
+  for (const action of ['complete', 'record', 'commit']) {
     const c = ctx();
     const dir = openStore(c);
     const journal = path.join(dir, '.git', 'harness-txn.json');
     const before = git(dir, ['rev-parse', 'HEAD']).stdout;
-    const tx = withStoreTransaction(c.ws, { home: c.harnessHome }, ({ recordCheckpoint }) => {
+    const tx = withStoreTransaction(c.ws, { home: c.harnessHome }, ({ recordCheckpoint, commitCheckpoint }) => {
       fs.writeFileSync(path.join(dir, '.lock', 'owner.json'), '{"token":"other-writer","pid":4242}\n');
       fs.writeFileSync(journal, '{"owner":"other-writer"}\n');
       fs.writeFileSync(path.join(dir, 'other-writer.txt'), 'pending\n');
-      if (checkpoint) recordCheckpoint();
+      if (action === 'record') recordCheckpoint();
+      if (action === 'commit') commitCheckpoint('must not publish');
       return { commitMessage: 'must not land' };
     });
     assert.equal(tx.ok, false);
@@ -395,6 +396,39 @@ test('a displaced transaction cannot publish the next writer’s files or overwr
     assert.equal(fs.readFileSync(path.join(dir, 'other-writer.txt'), 'utf8'), 'pending\n');
     assert.equal(JSON.parse(fs.readFileSync(journal, 'utf8')).owner, 'other-writer');
   }
+});
+
+test('growth past the initial snapshot limit cannot prevent a rollback', () => {
+  const c = ctx();
+  const home = c.harnessHome;
+  const { dir } = ensureStore(c.ws, { home });
+  const config = path.join(dir, 'config.json');
+  fs.writeFileSync(config, '{"mode":"freeze"}\n');
+  const large = path.join(dir, 'staged-data');
+  const tx = withStoreTransaction(c.ws, { home }, () => {
+    fs.writeFileSync(config, '{"mode":"on"}\n');
+    fs.writeFileSync(large, '');
+    fs.truncateSync(large, 10_000_001);
+    throw new Error('transaction grew beyond the limit');
+  });
+  assert.equal(tx.rolledBack, true, tx.error?.message);
+  assert.equal(fs.readFileSync(config, 'utf8'), '{"mode":"freeze"}\n');
+  assert.equal(fs.existsSync(large), false);
+});
+
+test('store commits leave previously staged quarantine files out of history', () => {
+  const c = ctx();
+  const home = c.harnessHome;
+  const { dir } = ensureStore(c.ws, { home });
+  fs.mkdirSync(path.join(dir, QUARANTINE_DIR));
+  const rel = QUARANTINE_DIR + '/private.txt';
+  fs.writeFileSync(path.join(dir, rel), 'quarantined\n');
+  assert.equal(git(dir, ['add', '-f', rel]).status, 0);
+  const tx = withStoreTransaction(c.ws, { home }, () => ({ commitMessage: 'store only' }));
+  assert.equal(tx.ok, true, tx.error?.message);
+  assert.equal(tx.committed, true);
+  assert.equal(git(dir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', rel]).stdout, '');
+  assert.equal(git(dir, ['show', ':' + rel]).stdout, 'quarantined\n');
 });
 
 test('a failed first transaction rolls back its own writes and preserves the original store', () => {

@@ -313,7 +313,7 @@ function wipe(file) {
 const ABSORBABLE_CODES = new Set(['M', 'A', 'T']);
 const UNMERGED_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 
-export function absorbHandEdits({ workspace, home, log = () => {} }) {
+export function absorbHandEdits({ workspace, home, log = () => {}, commitCheckpoint }) {
   const empty = { absorbed: [], deleted: [], committed: false };
   const dir = storeDir(workspace, { home });
   if (!fs.existsSync(dir) || !fs.existsSync(path.join(dir, '.git'))) return empty;
@@ -575,7 +575,8 @@ export function absorbHandEdits({ workspace, home, log = () => {} }) {
     if (fs.existsSync(root)) rebuildIndex(root);
   }
   const ids = [...absorbed.map((a) => a.id), ...deleted].join(', ');
-  const commitRes = commitStore(dir, `human edit: ${ids}`);
+  const message = `human edit: ${ids}`;
+  const commitRes = commitCheckpoint ? commitCheckpoint(message) : commitStore(dir, message);
   if (!commitRes.ok) {
     return { absorbed, deleted, committed: false, ok: false, stderr: commitRes.stderr };
   }
@@ -587,15 +588,14 @@ export function absorbHandEdits({ workspace, home, log = () => {} }) {
   return { absorbed, deleted, committed: commitRes.committed };
 }
 
-export function absorbOrAbort({ workspace, home, log = () => {}, recordCheckpoint = () => {} }) {
-  const result = absorbHandEdits({ workspace, home, log });
+export function absorbOrAbort({ workspace, home, log = () => {}, commitCheckpoint }) {
+  const result = absorbHandEdits({ workspace, home, log, commitCheckpoint });
   if (result.ok === false) {
     throw new StoreTransactionAbort(
       `absorbing a hand edit failed to commit: ${result.stderr || 'git commit failed'}`,
       { stderr: result.stderr }
     );
   }
-  if (result.committed) recordCheckpoint();
   return result;
 }
 
@@ -780,9 +780,9 @@ export function purgeEpisode({ workspace, target, copilotHome, home, log = () =>
         mirrorLearnings({ workspace, home, log, retiredIds: result.removedLearnings || [] });
       },
     },
-    ({ dir, recordCheckpoint }) => {
+    ({ dir, commitCheckpoint }) => {
     try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
     }
@@ -959,9 +959,9 @@ export function purgeAll({ workspace, home, log = () => {} }) {
         mirrorLearnings({ workspace, home, retiredIds: result.idsBeforeReset || [] });
       },
     },
-    ({ dir, recordCheckpoint }) => {
+    ({ dir, commitCheckpoint }) => {
     try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
     }
@@ -1049,9 +1049,9 @@ export function rebuildStore({ workspace, home, yes, copilotHome, log = () => {}
         mirrorLearnings({ workspace, home, retiredIds: result.archivedIds || [] });
       },
     },
-    ({ dir, recordCheckpoint }) => {
+    ({ dir, commitCheckpoint }) => {
     try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
     }

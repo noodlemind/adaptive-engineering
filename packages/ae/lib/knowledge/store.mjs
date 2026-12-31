@@ -972,7 +972,7 @@ export function commitStore(dir, message) {
     return { committed: false, ok: true };
   }
   const commitRes = spawnGitSync(
-    ['-c', 'user.name=harness', '-c', 'user.email=harness@local', 'commit', '-q', '-m', message],
+    ['-c', 'user.name=harness', '-c', 'user.email=harness@local', 'commit', '--only', '-q', '-m', message, ...STORE_PATHS],
     { cwd: dir, encoding: 'utf8', timeout: 15000, env: gitMetadataEnvironment() }
   );
   if (commitRes.status !== 0) {
@@ -1739,7 +1739,9 @@ export class StoreTransactionAbort extends Error {
  * recoverInterruptedTransaction above — a dead writer's uncommitted residue is
  * discarded rather than absorbed as human authority by the next transaction),
  * all BEFORE calling
- * `fn({ dir, git, recordCheckpoint, rollbackToCheckpoint, rollbackUncommitted })`.
+ * `fn({ dir, git, requireOwnership, commitCheckpoint, recordCheckpoint, rollbackToCheckpoint, rollbackUncommitted })`.
+ * Use commitCheckpoint for intermediate commits so the writer is checked
+ * before staging and the rollback floor advances only after success.
  * `rollbackUncommitted` is the same guarded rollback narrowed to "discard what
  * is uncommitted" rather than "reset to the checkpoint" — the only shape an
  * `fn` that made its own failed sub-commit attempt needs, and the reason no
@@ -1942,6 +1944,12 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
   function requireOwnership() {
     if (!stillOwnsStore()) throw new StoreTransactionAbort('store lock was taken over by another writer');
   }
+  function commitCheckpoint(message) {
+    requireOwnership();
+    const result = commitStore(dir, message);
+    if (result.committed) recordCheckpoint();
+    return result;
+  }
   // Set by ANY failed guardedRollback. This is the structural half of S4: a
   // transaction that could not discard what it meant to discard must never
   // reach `commitStore`, no matter what `fn` does with the boolean it was
@@ -1999,7 +2007,9 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
       result = fn({
         dir,
         git,
+        requireOwnership,
         recordCheckpoint,
+        commitCheckpoint,
         rollbackToCheckpoint: () => guardedRollback(),
         rollbackUncommitted: () => guardedRollback({ toHead: true }),
       });

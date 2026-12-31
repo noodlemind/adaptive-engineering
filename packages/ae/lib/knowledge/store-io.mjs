@@ -85,7 +85,7 @@ export function learningPathParts(file) {
 
 // The first transaction has no HEAD to reset to. Git's index omits ignored
 // files and can normalize bytes, so capture the fresh store and index literally.
-function initialStoreFiles(root) {
+function initialStoreFiles(root, before = null) {
   const paths = new Map();
   const dirs = [''];
   let remaining = DEFAULT_MAX_BYTES;
@@ -96,13 +96,17 @@ function initialStoreFiles(root) {
     if (stat.isDirectory()) {
       dirs.push(rel);
       paths.set(rel, null);
+    } else if (before && before.get(rel)?.bytes.length !== stat.size) {
+      // The failed write can exceed the admission budget. New and resized
+      // files need only a path for removal or replacement.
+      paths.set(rel, { bytes: null });
     } else {
       const bytes = readFileNoFollow(file, { root, encoding: null, maxBytes: remaining });
       if (!bytes) throw new Error('unreadable or oversized initial store');
       remaining -= bytes.length;
       paths.set(rel, { bytes, mode: stat.mode & 0o777 });
     }
-    if (paths.size > 4096) throw new Error('too many initial store entries');
+    if (!before && paths.size > 4096) throw new Error('too many initial store entries');
   }
   for (const dir of dirs) {
     const folder = assertNoSymlinkAncestors(root, dir);
@@ -135,7 +139,7 @@ export function firstStoreRollback(root) {
   }
   return () => {
     try {
-      const now = initialStoreFiles(root);
+      const now = initialStoreFiles(root, before);
       for (const [rel, entry] of [...now].reverse()) {
         if (before.has(rel)) continue;
         const file = assertNoSymlinkAncestors(root, rel);

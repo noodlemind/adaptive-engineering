@@ -346,6 +346,42 @@ test('a transaction whose intent journal cannot be written is refused, not run u
   assert.equal(fs.existsSync(path.join(dir, '.lock')), false, 'and it still released the lock');
 });
 
+test('an intermediate commit cannot publish another writer’s work after losing the lock', () => {
+  for (const handEdit of [true, false]) {
+    const c = ctx();
+    const home = c.harnessHome;
+    seedLearning(c);
+    const { dir } = ensureStore(c.ws, { home });
+    if (handEdit) handEditBody(listLearnings(dir)[0].file, 'A hand edit pending absorption.');
+    const head = () => spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim();
+    const before = head();
+    const ledger = path.join(dir, 'consolidated.jsonl');
+    const originalLedger = fs.readFileSync(ledger, 'utf8');
+    const learning = listLearnings(dir)[0].file;
+    const originalLearning = fs.readFileSync(learning, 'utf8');
+    const incoming = path.join(dir, 'incoming.txt');
+    const journal = path.join(dir, '.git', 'harness-txn.json');
+    const invalid = ADD(c.ws, { slug: 'failure', trigger: 123, episodePath: 'docs/solutions/perf/failure.md' });
+    const output = applyOps({
+      workspace: c.ws, home, layer: 'golden', approve: true,
+      operations: { schema: 1, ops: handEdit ? [] : [invalid] },
+      log(message) {
+        if (!message.includes('layer override')) return;
+        fs.writeFileSync(path.join(dir, '.lock', 'owner.json'), '{"token":"replacement","pid":4242}\n');
+        fs.writeFileSync(journal, '{"owner":"replacement"}\n');
+        fs.writeFileSync(incoming, 'pending\n');
+      },
+    });
+    assert.equal(output.committed, false);
+    assert.equal(output.exitCode, 1);
+    assert.equal(head(), before, handEdit ? 'hand edit' : 'failure record');
+    assert.equal(fs.readFileSync(ledger, 'utf8'), originalLedger);
+    assert.equal(fs.readFileSync(learning, 'utf8'), originalLearning);
+    assert.equal(fs.readFileSync(incoming, 'utf8'), 'pending\n');
+    assert.equal(JSON.parse(fs.readFileSync(journal, 'utf8')).owner, 'replacement');
+  }
+});
+
 test('a failed first ae knowledge on preserves an ignored freeze setting', () => {
   const c = ctx();
   const { dir } = ensureStore(c.ws, { home: c.harnessHome });

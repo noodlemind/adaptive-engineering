@@ -69,9 +69,9 @@ export function pruneBuckets({ workspace, home, branchKey = null, merged = false
     return { pass: false, exitCode: 2, removed: [], preview: [], blockedReason: 'nothing to prune — no knowledge store yet' };
   }
 
-    const tx = withStoreTransaction(workspace, { home, label: 'knowledge: prune' }, ({ dir: txDir, recordCheckpoint }) => {
+    const tx = withStoreTransaction(workspace, { home, label: 'knowledge: prune' }, ({ dir: txDir, commitCheckpoint }) => {
     try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
+      absorbOrAbort({ workspace, home, log, commitCheckpoint });
     } catch (err) {
       if (err instanceof StoreTransactionAbort) throw err;
       // best effort — any other absorb hiccup never blocks a human prune.

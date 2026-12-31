@@ -175,9 +175,9 @@ export function runRemember({ workspace, copilotHome, flags, argv, log = () => {
   if (applied.exitCode !== 0) {
     fs.rmSync(episodeFull, { force: true });
     try {
-      withStoreTransaction(workspace, { home, label: `remember: clear failure bookkeeping for ${episode.path}` }, ({ dir, recordCheckpoint }) => {
+      withStoreTransaction(workspace, { home, label: `remember: clear failure bookkeeping for ${episode.path}` }, ({ dir, commitCheckpoint }) => {
         try {
-          absorbOrAbort({ workspace, home, log, recordCheckpoint });
+          absorbOrAbort({ workspace, home, log, commitCheckpoint });
         } catch (err) {
           if (err instanceof StoreTransactionAbort) throw err;
           // best effort — any OTHER hand-edit absorb failure must never block this cleanup.

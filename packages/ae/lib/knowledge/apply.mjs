@@ -8,7 +8,6 @@ import {
   appendLedger,
   readLedger,
   listLearnings,
-  commitStore,
   normalizeSlug,
   repoId,
   parseLearningFrontmatter,
@@ -814,7 +813,7 @@ export function applyOps({
     };
   }
 
-  function runOnce({ dir, git, recordCheckpoint = () => {}, rollbackToCheckpoint = () => false, rollbackUncommitted = () => false }) {
+  function runOnce({ dir, git, commitCheckpoint, rollbackToCheckpoint = () => false, rollbackUncommitted = () => false }) {
     if (operationReceipt) {
       const file = path.join(dir, 'operations', `${operationReceipt.id}.json`);
       const text = readStoreFile(file);
@@ -897,14 +896,13 @@ export function applyOps({
           }
         }
         appendLedger(dir, entries);
-        const commitRes = commitStore(dir, `consolidate: record failure ${code}`);
+        const commitRes = commitCheckpoint(`consolidate: record failure ${code}`);
         if (!commitRes.ok) {
           if (!rollbackUncommitted()) {
             unrecoverable = `strike recording failed to commit (${commitRes.stderr || 'git commit failed'}) and could not be rolled back`;
           }
           return `strike recording failed to commit: ${commitRes.stderr || 'git commit failed'}`;
         }
-        recordCheckpoint();
       } catch (err) {
         if (err instanceof StoreTransactionAbort) throw err;
       } finally {
@@ -1689,34 +1687,36 @@ export function applyOps({
     return { applied: result.applied, rejected: result.rejected, committed: false, exitCode: 0, dryRun: true, governed: result.governed };
   }
 
-    const tx = withStoreTransaction(
+  const tx = withStoreTransaction(
     workspace,
     {
       home,
       label: 'consolidate: apply',
-            afterCommit: ({ result }) => {
+      afterCommit: ({ result }) => {
         if (result?.kind === 'reject') return;
         mirrorLearnings({ workspace, home, log });
       },
     },
-    ({ dir, git, recordCheckpoint, rollbackToCheckpoint, rollbackUncommitted }) => {
-        deriveRouting();
-        try {
-      absorbOrAbort({ workspace, home, log, recordCheckpoint });
-    } catch (err) {
-      if (err instanceof StoreTransactionAbort) throw err;
-      // best effort — any OTHER hand-edit absorb failure must never block applyOps.
+    ({ dir, git, requireOwnership, commitCheckpoint, rollbackToCheckpoint, rollbackUncommitted }) => {
+      deriveRouting();
+      requireOwnership();
+      try {
+        absorbOrAbort({ workspace, home, log, commitCheckpoint });
+      } catch (err) {
+        if (err instanceof StoreTransactionAbort) throw err;
+        // best effort — any OTHER hand-edit absorb failure must never block applyOps.
+      }
+      const { mode: freshMode } = readStoreConfig(workspace, { home });
+      if (freshMode !== 'on' && !(freshMode === 'suggest' && approve)) {
+        const reason =
+          freshMode === 'suggest'
+            ? 'knowledge mode is suggest — review the ops JSON, then re-run apply with --yes'
+            : `knowledge mode is ${freshMode} — run: ae knowledge on`;
+        return { kind: 'reject', applied: [], governed: [], rejected: [{ code: 'E_MODE', reason }], committed: false, exitCode: 2 };
+      }
+      return runOnce({ dir, git, commitCheckpoint, rollbackToCheckpoint, rollbackUncommitted });
     }
-    const { mode: freshMode } = readStoreConfig(workspace, { home });
-    if (freshMode !== 'on' && !(freshMode === 'suggest' && approve)) {
-      const reason =
-        freshMode === 'suggest'
-          ? 'knowledge mode is suggest — review the ops JSON, then re-run apply with --yes'
-          : `knowledge mode is ${freshMode} — run: ae knowledge on`;
-      return { kind: 'reject', applied: [], governed: [], rejected: [{ code: 'E_MODE', reason }], committed: false, exitCode: 2 };
-    }
-    return runOnce({ dir, git, recordCheckpoint, rollbackToCheckpoint, rollbackUncommitted });
-  });
+  );
 
   if (!tx.ok) {
     if (tx.locked) {
