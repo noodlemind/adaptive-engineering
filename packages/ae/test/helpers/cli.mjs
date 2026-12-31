@@ -14,6 +14,12 @@ import { approveTrust } from './trust.mjs';
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
 
+export function hookCommandSource(command) {
+  return process.platform === 'win32'
+    ? Buffer.from(command.match(/-EncodedCommand ([A-Za-z0-9+/=]+)$/)[1], 'base64').toString('utf16le')
+    : command;
+}
+
 /** One temp harness root per test process, so index and recall share it without touching ~/.harness. */
 let sharedHarnessHome;
 export function cliHarnessHome() {

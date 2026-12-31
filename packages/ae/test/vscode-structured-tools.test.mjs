@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
+import { hookCommandSource } from './helpers/cli.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const settingsModule = pathToFileURL(path.join(packageRoot, 'lib/vscode-settings.mjs')).href;
@@ -86,7 +87,7 @@ test('VS Code upgrade keeps one hook registration and binds hooks, MCP and the s
   for (const [event, commands] of Object.entries(bundle.hooks)) {
     assert.equal(new Set(commands.map(hook => hook.command)).size, commands.length, `${event} keeps one registration per command`);
   }
-  const failureCommands = (bundle.hooks.PostToolUseFailure || []).map(hook => hook.command);
+  const failureCommands = (bundle.hooks.PostToolUseFailure || []).map(hook => hookCommandSource(hook.command));
   assert.ok(failureCommands.some(command => command.includes('record-successful-edit.mjs')));
   assert.ok(failureCommands.some(command => command.includes('observe-delivery-failure.mjs')));
   assert.equal(fs.readFileSync(ownHook, 'utf8'), '{"version":1,"hooks":{}}\n');

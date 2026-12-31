@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -28,11 +30,10 @@ function makeTempDir(t, prefix) {
   return dir;
 }
 
-function makeFakeBlink(t, { handler = null } = {}) {
+function makeFakeBlink(t) {
   const dir = makeTempDir(t, 'ae-fake-blink-');
   const logFile = path.join(dir, 'calls.ndjson');
   const scriptFile = path.join(dir, 'blink.mjs');
-  const wrapperFile = path.join(dir, 'blink');
   fs.writeFileSync(
     scriptFile,
     `#!/usr/bin/env node
@@ -81,13 +82,16 @@ process.stdout.write(JSON.stringify({
 `,
     { encoding: 'utf8', mode: 0o755 }
   );
-  fs.writeFileSync(
-    wrapperFile,
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(scriptFile)} "$@"\n`,
-    { encoding: 'utf8', mode: 0o755 }
-  );
+  const { spawnSync } = childProcess;
+  t.mock.method(childProcess, 'spawnSync', (bin, args, options) => {
+    if (bin !== scriptFile) return spawnSync(bin, args, options);
+    assert.equal(options.shell, false);
+    return spawnSync(process.execPath, [scriptFile, ...args], options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   return {
-    blinkBin: wrapperFile,
+    blinkBin: scriptFile,
     logFile,
     readCalls() {
       if (!fs.existsSync(logFile)) return [];

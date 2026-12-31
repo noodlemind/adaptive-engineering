@@ -252,38 +252,15 @@ test('a 70000-byte VS Code app package.json still yields product name and versio
 
 test('orient --read --context-version 2 omits collected inventory rather than crossing the 32 KiB barrier', t => {
   const f = orientFixture(t);
-  const files = [];
-  for (let i = 0; i < 39; i++) {
-    const rel = `src/file-${String(i).padStart(2, '0')}.mjs`;
-    fs.mkdirSync(path.join(f.workspace, 'src'), { recursive: true });
-    fs.writeFileSync(path.join(f.workspace, rel), `export const value${i} = ${i};\n`);
-    files.push(rel);
-  }
+  const files = seedNamedFiles(f);
   const vscodeRoot = path.join(f.aeHome, 'vscode-extensions');
   fs.mkdirSync(vscodeRoot, { recursive: true });
   assert.equal(f.inventory('refresh', '--editor', 'vscode', '--plugins-root', vscodeRoot).status, 0);
-  let result = f.invoke('--read', '--context-version', '2', ...files.flatMap(rel => ['--file', rel]));
-  while (result.slice.inventory?.collected === true && result.slice.inventory.omitted !== true && Buffer.byteLength(JSON.stringify(result)) < 31800 && files.length < 60) {
-    const rel = `src/extra-${files.length}.mjs`;
-    fs.writeFileSync(path.join(f.workspace, rel), 'export const extra = 1;\n');
-    files.push(rel);
-    result = f.invoke('--read', '--context-version', '2', ...files.flatMap(rel => ['--file', rel]));
-  }
-  let compacted = null;
-  let lo = 1;
-  let hi = 250;
-  while (lo <= hi) {
-    const padLen = Math.floor((lo + hi) / 2);
-    const pad = `${'b'.repeat(padLen)}.mjs`;
-    fs.writeFileSync(path.join(f.workspace, pad), 'export const beta = 1;\n');
-    result = f.invoke('--read', '--context-version', '2', ...[...files, pad].flatMap(rel => ['--file', rel]));
-    if (result.coverage.renderBarrier || result.slice.inventory?.omitted === true || result.slice.inventory == null) {
-      compacted = result;
-      hi = padLen - 1;
-    } else {
-      lo = padLen + 1;
-    }
-  }
+  const omitted = result => result.coverage.renderBarrier || result.slice.inventory?.omitted === true || result.slice.inventory == null;
+  const approached = approachBudget(f, files, omitted);
+  let compacted = approached.result;
+  if (!omitted(compacted)) compacted = searchPadLength(f, approached.files, omitted)?.result;
+  if (compacted?.coverage.renderBarrier) compacted = searchPadLength(f, approached.files.slice(0, -1), omitted)?.result;
   assert.ok(compacted, 'fixture never compacted collected inventory');
   assert.equal(compacted.coverage.renderBarrier, false);
   assert.ok(Buffer.byteLength(JSON.stringify(compacted)) <= 32768);

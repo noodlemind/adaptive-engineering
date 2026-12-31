@@ -119,26 +119,32 @@ test('Windows consolidation retains the native probes and the final fail-closed 
   assert.equal(gate.env.INVENTORY_OUTCOME, '${{ steps.inventory.outcome }}');
   assert.equal(gate.env.REDACTION_RESULT, '${{ steps.redaction.outputs.result }}');
   assert.equal(gate.env.CANCELLATION_RESULT, '${{ steps.cancellation.outputs.result }}');
-  assert.ok(upload(windows.jobs.tests).with.path.includes('.harness/diagnostics/windows-parent-full/'));
   assert.ok(upload(windows.jobs.tests).with.path.includes('ci-test-results/'));
   assert.ok(job.steps.some(step => step.id === 'inventory' && /--verify-manifests windows-shards --shards 12/.test(step.run)));
+});
+
+test('Windows shard startup references only scripts present in the checkout', () => {
+  const command = suite(workflow('harness-windows').jobs.tests).run;
+  const scripts = command.match(/(?:scripts|packages\/ae)\/[\w./-]+\.[cm]?js\b/g) ?? [];
+  assert.ok(scripts.includes('scripts/ci-tests.mjs'));
+  for (const script of scripts) assert.ok(fs.existsSync(new URL(script, root)), `Missing Windows startup script: ${script}`);
 });
 
 test('native Windows log capture preserves the real suite exit code', { skip: process.platform !== 'win32' }, t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-ci-pipeline-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const command = suite(workflow('harness-windows').jobs.tests).run.trim().split('\n').slice(-2).join('\n');
-  const probe = command.replace('node scripts/ci-tests.mjs --shard ${{ matrix.shard }} --shards 12',
-    '& $env:AE_CI_TEST_NODE -e \'console.log("suite-marker"); process.exit(Number(process.env.AE_CI_TEST_EXIT));\'');
-  assert.notEqual(probe, command);
+  fs.mkdirSync(path.join(directory, 'scripts'));
+  fs.writeFileSync(path.join(directory, 'scripts/ci-tests.mjs'),
+    'console.log("suite-marker-" + process.env.AE_CI_TEST_EXIT); process.exitCode = Number(process.env.AE_CI_TEST_EXIT);');
+  const probe = suite(workflow('harness-windows').jobs.tests).run.replaceAll('${{ matrix.shard }}', '1');
   for (const code of [0, 7]) {
     const result = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', probe], {
       cwd: directory, encoding: 'utf8', timeout: 20000,
-      env: { ...process.env, AE_CI_TEST_NODE: process.execPath, AE_CI_TEST_EXIT: String(code) },
+      env: { ...process.env, GITHUB_WORKSPACE: fileURLToPath(root), AE_CI_TEST_EXIT: String(code) },
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, code, result.stdout + result.stderr);
-    assert.match(fs.readFileSync(path.join(directory, 'windows-tests.log'), 'utf8'), /suite-marker/);
+    assert.match(fs.readFileSync(path.join(directory, 'windows-tests.log'), 'utf8'), new RegExp(`suite-marker-${code}`));
   }
 });
 

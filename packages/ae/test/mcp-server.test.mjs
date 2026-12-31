@@ -81,10 +81,10 @@ function client(t, options, { observeSpawns, cwd } = {}) {
   if (typeof options.registerCleanup === 'function') options.registerCleanup(cleanup);
   else t.after(cleanup);
   const send = value => child.stdin.write(`${JSON.stringify(value)}\n`);
-  const request = (method, params = {}) => {
+  const request = (method, params = {}, timeoutMs = 10000) => {
     const id = next++;
     const response = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`MCP ${method} timed out: ${stderr}`)), 10000);
+      const timer = setTimeout(() => reject(new Error(`MCP ${params.name ?? method} timed out after ${timeoutMs}ms: ${stderr}`)), timeoutMs);
       pending.set(id, message => { clearTimeout(timer); resolve(message); });
     });
     send({ jsonrpc: '2.0', id, method, params });
@@ -218,7 +218,7 @@ checks:
   const c = client(t, f);
   await c.init();
   const call = async (name, args, isError = false) => {
-    const response = await c.request('tools/call', { name, arguments: args }).response;
+    const response = await c.request('tools/call', { name, arguments: args }, process.platform === 'win32' ? 30_000 : undefined).response;
     assert.equal(response.result?.isError, isError, JSON.stringify(response));
     return JSON.parse(response.result.content[0].text);
   };

@@ -109,11 +109,9 @@ test('overlapping uninstall cannot leave a require-existing upgrade half-applied
   const owned = JSON.parse(fs.readFileSync(lockPath, 'utf8')).files;
   fs.rmSync(skillPath);
   const upgrade = spawn(process.execPath, [bin, 'upgrade', '--target', 'vscode', '--require-existing', '--json', '--copilot-home', f.copilotHome, '--ae-home', f.aeHome, '--workspace', f.workspace], {
-    cwd: f.workspace, env: f.env,
+    cwd: f.workspace, env: f.env, stdio: 'ignore', timeout: 120000,
   });
   const upgradeClosed = new Promise(resolve => upgrade.on('close', resolve));
-  upgrade.stdout.resume();
-  upgrade.stderr.resume();
   const started = Date.now();
   while (!fs.existsSync(skillPath) && upgrade.exitCode === null && Date.now() - started < 60000) {
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -121,6 +119,9 @@ test('overlapping uninstall cannot leave a require-existing upgrade half-applied
   assert.equal(fs.existsSync(skillPath), true);
   const uninstall = f.cli('uninstall', '--json');
   const upgradeStatus = await upgradeClosed;
+  assert.equal(upgradeStatus, 0);
+  assert.ifError(uninstall.error);
+  assert.equal(uninstall.status, 0, uninstall.stderr || uninstall.stdout);
   const lockExists = fs.existsSync(lockPath);
   const leftover = owned.filter(relative => fs.existsSync(path.join(f.copilotHome, relative)));
   assert.equal(lockExists, false, `upgrade=${upgradeStatus} uninstall=${uninstall.status} ${uninstall.stdout}${uninstall.stderr}`);

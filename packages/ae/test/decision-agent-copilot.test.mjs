@@ -178,7 +178,7 @@ test('configured discovery binds ordinary file reads of SKILL.md and rejects uns
   fs.mkdirSync(path.join(fixtureRoot, 'escaped/deep'), { recursive: true });
   fs.symlinkSync(path.join(fixtureRoot, 'escaped/deep'), alias, process.platform === 'win32' ? 'junction' : 'dir');
   const escaped = `${alias}/../create-primitive/SKILL.md`;
-  assert.equal(fs.readFileSync(escaped, 'utf8'), 'ESCAPED\n');
+  assert.equal(fs.readFileSync(escaped, 'utf8'), process.platform === 'win32' ? fs.readFileSync(included, 'utf8') : 'ESCAPED\n');
   assert.equal(guard('read_skill', { filePath: escaped }).permissionDecision, 'deny');
   assert.equal(guard('read_file', { filePath: pathToFileURL(included).href }).continue, true);
   for (const uri of [
@@ -400,7 +400,7 @@ test('configured discovery binds original skill paths and denies encoded, glob, 
   assert.equal(guard({ toolName: 'read_file', toolArgs: { filePath: excluded } }).permissionDecision, 'deny');
   assert.equal(guard({ toolName: 'read_file', toolArgs: { filePath: path.join(includedDir, 'SKILL%2Emd') } }).permissionDecision, 'deny');
   assert.equal(guard({ toolName: 'read_file', toolArgs: { filePath: included.replace(/SKILL\.md$/, 'SKILL%2Emd') } }).permissionDecision, 'deny');
-  assert.equal(guard({ toolName: 'read_file', toolArgs: { filePath: included.replace('/SKILL.md', '%2FSKILL.md') } }).permissionDecision, 'deny');
+  assert.equal(guard({ toolName: 'read_file', toolArgs: { filePath: includedDir + '%2FSKILL.md' } }).permissionDecision, 'deny');
   assert.equal(guard({ toolName: 'read_file', toolArgs: { filePath: `${excluded}::$DATA` } }).permissionDecision, 'deny');
   assert.equal(guard({ toolName: 'read_file', toolArgs: { filePath: `${excluded}::$data` } }).permissionDecision, 'deny');
   assert.equal(guard({ toolName: 'grep_search', toolArgs: { glob: 'SKILL.[m,x]d', query: 'secret' } }).permissionDecision, 'deny');
