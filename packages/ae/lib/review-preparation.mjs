@@ -108,15 +108,23 @@ function projectPlanLocation(workspace, file, { plan, home } = {}) {
   if (path.isAbsolute(path.relative(home, raw))) return null;
   try {
     const canonicalHome = canonicalPath(home);
+    const plans = externalPlansDir(workspace, { home });
+    if (!assertNoSymlinkAncestors(home, path.relative(home, plans))) return null;
+    let rawHome = canonicalHome;
+    if (!raw.startsWith(canonicalHome + path.sep)) {
+      rawHome = path.parse(raw).root;
+      for (const part of path.relative(rawHome, path.dirname(raw)).split(path.sep)) {
+        if (canonicalPath(rawHome) === canonicalHome) break;
+        rawHome = path.join(rawHome, part);
+      }
+      if (canonicalPath(rawHome) !== canonicalHome) return null;
+    }
+    if (!assertNoSymlinkAncestors(rawHome, path.relative(rawHome, raw))) return null;
+    const root = canonicalPath(plans);
     const full = canonicalPath(raw);
-    const root = canonicalPath(externalPlansDir(workspace, { home }));
     const rel = path.relative(root, full);
     if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-    const fromHome = path.relative(canonicalHome, full);
-    if (!fromHome || fromHome === '..' || fromHome.startsWith(`..${path.sep}`) || path.isAbsolute(fromHome)) return null;
-    const rawHome = fromHome.split(path.sep).reduce(parent => path.dirname(parent), raw);
-    if (canonicalPath(rawHome) !== canonicalHome || !assertNoSymlinkAncestors(rawHome, path.relative(rawHome, raw))) return null;
-    return { root: canonicalHome, rel: fromHome, full };
+    return { root: canonicalHome, rel: path.relative(canonicalHome, full), full };
   } catch { return null; }
 }
 

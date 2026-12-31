@@ -119,6 +119,7 @@ test('overlapping uninstall cannot leave a require-existing upgrade half-applied
   assert.equal(fs.existsSync(skillPath), true);
   const uninstall = f.cli('uninstall', '--json');
   const upgradeStatus = await upgradeClosed;
+  assert.equal(upgradeStatus, 0);
   assert.ifError(uninstall.error);
   assert.equal(uninstall.status, 0, uninstall.stderr || uninstall.stdout);
   const lockExists = fs.existsSync(lockPath);

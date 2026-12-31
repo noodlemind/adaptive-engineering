@@ -218,12 +218,36 @@ test('a bound document review accepts an alias above its state home but rejects 
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const alias = path.join(temp, 'alias');
   fs.symlinkSync(f.dir, alias, process.platform === 'win32' ? 'junction' : 'dir');
-  const file = path.join(alias, path.relative(f.dir, f.plan));
+  const file = path.join(alias, path.relative(fs.realpathSync.native(f.dir), fs.realpathSync.native(f.plan)));
   const ref = { origin: 'project-plan', path: file };
   assert.equal(readReviewFile(f.ws, ref, { plan }), fs.readFileSync(f.plan, 'utf8'));
   const redirected = path.join(path.dirname(f.plan), 'redirected.md');
   fs.symlinkSync(f.plan, redirected, 'file');
   assert.equal(readReviewFile(f.ws, { ...ref, path: path.join(path.dirname(file), 'redirected.md') }, { plan }), null);
+});
+
+test('a link below the state home cannot re-enter the same plan store', t => {
+  const f = fixture(t);
+  const link = path.join(path.dirname(f.plan), 'back');
+  fs.symlinkSync(f.dir, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const file = path.join(link, path.relative(fs.realpathSync.native(f.dir), fs.realpathSync.native(f.plan)));
+  assert.equal(fs.readFileSync(file, 'utf8'), fs.readFileSync(f.plan, 'utf8'));
+  assert.throws(() => selectedDocumentSources(f.ws, [file], { home: f.home }), /current project store/);
+});
+
+test('a redirected plans directory cannot authorize files from a sibling project', t => {
+  const f = fixture(t);
+  const sibling = path.join(f.home, 'projects', 'sibling', 'plans');
+  const file = path.join(sibling, 'private.md');
+  fs.mkdirSync(sibling, { recursive: true });
+  fs.writeFileSync(file, 'Sibling document');
+  const root = path.dirname(f.plan);
+  fs.renameSync(root, root + '-saved');
+  fs.symlinkSync(sibling, root, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => selectedDocumentSources(f.ws, [file], { home: f.home }), /current project store/);
+  const result = f.cli('review', 'prepare', '--domain', 'document', '--file', file, '--base', 'HEAD');
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(result.stdout + result.stderr, /Sibling document/);
 });
 
 test('in-process plan-bound document review uses explicit home for a custom-home plan file', t => {
