@@ -19,10 +19,29 @@ const keptRecord = (message, reason) => Object.assign(fail(message), { reason })
 // ENOTDIR: a regular file (or another non-directory) stands where a directory on the record's path belongs.
 const inspectReason = error => error?.code === 'ENOTDIR' ? 'not-directory' : 'unreadable-now';
 
+// Windows can report a missing leaf instead of ENOTDIR.
+function recordStat(loc, relative) {
+  const leaf = fs.lstatSync(path.join(loc.home, relative), { throwIfNoEntry: false });
+  if (leaf) return leaf;
+  let directory = loc.home;
+  for (const part of path.dirname(relative).split(path.sep)) {
+    directory = path.join(directory, part);
+    const parent = fs.lstatSync(directory, { throwIfNoEntry: false });
+    if (!parent) break;
+    if (parent.isDirectory()) continue;
+    if (parent.isSymbolicLink()) {
+      const target = fs.statSync(directory, { throwIfNoEntry: false });
+      if (!target || target.isDirectory()) break;
+    }
+    throw Object.assign(new Error('retained record parent is not a directory'), { code: 'ENOTDIR' });
+  }
+  return undefined;
+}
+
 function readRecord(loc, relative) {
   const file = path.join(loc.home, relative);
   let stat;
-  try { stat = fs.lstatSync(file, { throwIfNoEntry: false }); }
+  try { stat = recordStat(loc, relative); }
   catch (error) { throw keptRecord(`retained record cannot be inspected now: ${error.message}`, inspectReason(error)); }
   if (!stat) return null;
   // A record behind a symlinked directory on its path is never read through; it is named as such.
@@ -70,7 +89,7 @@ function writeRecord(loc, relative, value, immutable = false, durable = false) {
   // remove, not a redirected directory.
   if (!assertNoSymlinkAncestors(loc.home, path.dirname(relative))) throw deferred('retained record path is redirected', 'redirected');
   let leaf;
-  try { leaf = fs.lstatSync(path.join(loc.home, relative), { throwIfNoEntry: false }); }
+  try { leaf = recordStat(loc, relative); }
   catch (error) { throw deferred(`retained record cannot be inspected now: ${error.message}`, inspectReason(error)); }
   if (leaf && !leaf.isFile()) throw deferred('retained record name holds a symlink or another non-regular entry, which is never replaced', 'not-regular', { notRegular: true });
   if (!assertNoSymlinkAncestors(loc.home, relative)) throw deferred('retained record path is redirected', 'redirected');

@@ -146,6 +146,28 @@ test('a regular file or a symlink to one at requests makes prepare and record re
   }
 });
 
+test('a missing leaf lookup distinguishes an absent archive from a blocked directory on Windows', t => {
+  const f = fixture(t), { prepared, input } = prepare(f, 0);
+  const archive = path.join(f.home, 'decision-archives', path.basename(prepared.storePath, '.json'));
+  const requests = path.join(archive, 'requests'), requestId = 'a'.repeat(64);
+  const record = () => recordDecision({ ...f, now: 1002, input: { schema: 1, requestId } });
+  const retry = () => prepareDecision({ ...f, now: 1001, input: { ...input, intent: 'Run it again.' } });
+  const { lstatSync } = fs;
+  t.mock.method(fs, 'lstatSync', (file, options) => options?.throwIfNoEntry === false && path.dirname(file) === requests ? undefined : lstatSync(file, options));
+  assert.throws(record, /unknown decision request/);
+  assert.throws(retry, /task decision budget exhausted/);
+  for (const blocked of [archive, requests]) {
+    fs.mkdirSync(path.dirname(blocked), { recursive: true });
+    fs.writeFileSync(blocked, 'kept');
+    assert.throws(record, { archiveFault: { file: `requests/${requestId}.json`, reason: 'not-directory' } });
+    assert.throws(retry, /move it out of the way/);
+    fs.unlinkSync(blocked);
+  }
+  fs.symlinkSync(prepared.storePath, requests, 'file');
+  assert.throws(record, { archiveFault: { file: `requests/${requestId}.json`, reason: 'not-directory' } });
+  assert.throws(retry, /move it out of the way/);
+});
+
 // Isolated review of PR #127 at 1c2bde4a.
 
 function archivedFirst(t, maxDecisions = 1) {
