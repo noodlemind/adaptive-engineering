@@ -105,21 +105,19 @@ function projectPlanLocation(workspace, file, { plan, home } = {}) {
   if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.(?:md|hplan)$/.test(file) || /[\0\r\n]/.test(file)) return null;
   home = plan ? planHome(workspace, plan, home) : (home || harnessGlobalHome());
   const raw = path.resolve(file);
-  let full;
+  if (path.isAbsolute(path.relative(home, raw))) return null;
   try {
-    const rawHome = [home, harnessGlobalHome()].find(candidate => {
-      const relative = path.relative(candidate, raw);
-      return relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) && canonicalPath(candidate) === canonicalPath(home);
-    });
-    if (!rawHome || !assertNoSymlinkAncestors(rawHome, path.relative(rawHome, raw))) return null;
-    full = canonicalPath(raw);
+    const canonicalHome = canonicalPath(home);
+    const full = canonicalPath(raw);
+    const root = canonicalPath(externalPlansDir(workspace, { home }));
+    const rel = path.relative(root, full);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+    const fromHome = path.relative(canonicalHome, full);
+    if (!fromHome || fromHome === '..' || fromHome.startsWith(`..${path.sep}`) || path.isAbsolute(fromHome)) return null;
+    const rawHome = fromHome.split(path.sep).reduce(parent => path.dirname(parent), raw);
+    if (canonicalPath(rawHome) !== canonicalHome || !assertNoSymlinkAncestors(rawHome, path.relative(rawHome, raw))) return null;
+    return { root: canonicalHome, rel: fromHome, full };
   } catch { return null; }
-  let root;
-  try { root = canonicalPath(externalPlansDir(workspace, { home })); } catch { return null; }
-  const rel = path.relative(root, full);
-  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-  const canonicalHome = canonicalPath(home);
-  return { root: canonicalHome, rel: path.relative(canonicalHome, full), full };
 }
 
 /** Rederive the selected project's store rather than trusting a root in a packet. */

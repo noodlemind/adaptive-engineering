@@ -210,6 +210,22 @@ test('in-process document review uses the selected custom home for an external p
   assert.equal(assembled.coverage.complete, true, JSON.stringify(assembled.coverage));
 });
 
+test('a bound document review accepts an alias above its state home but rejects a redirected plan within it', t => {
+  const f = fixture(t);
+  const plan = loadPlan(f.ws, f.plan, { home: f.home });
+  assert.ok(plan);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-review-alias-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const alias = path.join(temp, 'alias');
+  fs.symlinkSync(f.dir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const file = path.join(alias, path.relative(f.dir, f.plan));
+  const ref = { origin: 'project-plan', path: file };
+  assert.equal(readReviewFile(f.ws, ref, { plan }), fs.readFileSync(f.plan, 'utf8'));
+  const redirected = path.join(path.dirname(f.plan), 'redirected.md');
+  fs.symlinkSync(f.plan, redirected, 'file');
+  assert.equal(readReviewFile(f.ws, { ...ref, path: path.join(path.dirname(file), 'redirected.md') }, { plan }), null);
+});
+
 test('in-process plan-bound document review uses explicit home for a custom-home plan file', t => {
   const f = fixture(t);
   const prior = { AE_HOME: process.env.AE_HOME, HARNESS_HOME: process.env.HARNESS_HOME, COPILOT_HOME: process.env.COPILOT_HOME };
