@@ -348,6 +348,22 @@ test('rollbackStore reports failure when the tree is still dirty despite a zero 
   assert.equal(fs.readFileSync(path.join(dir, 'learnings', 'sql', 'tracked-edit.md'), 'utf8'), 'y\n');
 });
 
+test('rollback restores a previous checkpoint after an intermediate commit and later edits', () => {
+  const c = ctx();
+  const dir = openStore(c);
+  const checkpoint = git(dir, ['rev-parse', 'HEAD']).stdout.trim();
+  const index = path.join(dir, 'INDEX.md');
+  const original = fs.readFileSync(index, 'utf8');
+  fs.writeFileSync(index, 'new revision\n');
+  assert.equal(git(dir, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'later']).status, 0);
+  fs.writeFileSync(index, 'partial edit\n');
+  const restored = rollbackStore(dir, checkpoint);
+  assert.equal(restored.ok, true, restored.stderr);
+  assert.equal(git(dir, ['rev-parse', 'HEAD']).stdout.trim(), checkpoint);
+  assert.equal(fs.readFileSync(index, 'utf8'), original);
+  assert.equal(git(dir, ['status', '--porcelain']).stdout, '');
+});
+
 test('store rollback uses its own history even when a parent Git process selects another repository', () => {
   const foreign = openStore(ctx());
   const other = path.join(foreign, 'other.txt');
@@ -429,6 +445,15 @@ test('store commits leave previously staged quarantine files out of history', ()
   assert.equal(tx.committed, true);
   assert.equal(git(dir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', rel]).stdout, '');
   assert.equal(git(dir, ['show', ':' + rel]).stdout, 'quarantined\n');
+  fs.writeFileSync(path.join(dir, rel), 'later edit\n');
+  const failed = withStoreTransaction(c.ws, { home }, () => {
+    fs.writeFileSync(path.join(dir, 'INDEX.md'), 'partial\n');
+    throw new Error('trigger a later rollback');
+  });
+  assert.equal(failed.rolledBack, true, failed.error?.message);
+  assert.equal(git(dir, ['show', ':' + rel]).stdout, 'quarantined\n');
+  assert.equal(fs.readFileSync(path.join(dir, rel), 'utf8'), 'later edit\n');
+  assert.notEqual(fs.readFileSync(path.join(dir, 'INDEX.md'), 'utf8'), 'partial\n');
 });
 
 test('a failed first transaction rolls back its own writes and preserves the original store', () => {

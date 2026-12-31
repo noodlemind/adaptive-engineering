@@ -945,7 +945,7 @@ export function commitStore(dir, message) {
   // DIRECTORY is the one plant that reaches staging: it produces no absorb
   // entry (LEARNING_FILE_RE matches file leaves only), every read path silently
   // returns nothing through it, and `git add -A` records it as a `120000` blob
-  // — after which it is SELF-REVIVING, since every rollback `git reset --hard`
+  // — after which it is SELF-REVIVING, since a rollback
   // re-materializes a tracked path and `git clean -fd` cannot sweep one.
   // Staging happens in exactly this one function, so the refusal belongs here:
   // no present or future caller can reach `git add -A` around it. Detect and
@@ -1289,44 +1289,30 @@ export function acquireStoreLock(lockPath) {
 }
 
 /**
- * Roll back the store's working tree: `git reset --hard [targetSha]` undoes
- * tracked changes back to `targetSha` (or plain current HEAD when omitted —
- * the store's ordinary "discard everything uncommitted" shape), `git clean
- * -fd` sweeps untracked files/dirs. One implementation, shared by every
- * adopter via withStoreTransaction, replacing what used to be duplicated
- * inline in apply.mjs. Exported so a `fn` body that itself makes an
- * intermediate sub-commit (e.g. apply.mjs's recordContentFailure) can
- * discard JUST that partial write on its own sub-commit failure (calling
- * this with no target, since it only ever needs to undo its OWN attempt),
- * keeping the tree clean before returning — otherwise withStoreTransaction's
- * own finalize step would inherit the dirt and risk masking the real
- * rejection behind a generic commit-failure error.
- *
- * VERIFIED, NEVER ASSUMED (S4). Both spawns used to be fire-and-forget and
- * this function returned nothing, so a `git reset --hard` that failed — a
- * stray `.git/index.lock`, a read-only store, a bad target sha — left the
- * materialized mutation sitting in the working tree while every caller
- * proceeded as though the store were clean, and the transaction's own
- * `commitStore` then PUBLISHED exactly what the rollback existed to discard.
- * It now reports `{ ok, stderr }`: both spawns are checked, and — because a
- * zero exit is not the same thing as a clean tree — the tree itself is
- * re-read afterwards and a still-dirty store is a FAILED rollback. Every
- * caller acts on it; none may ignore it.
+ * Restore the stored checkpoint or HEAD, clean new files and verify the result
+ * before any caller may commit. The same exclusions protect the live lock and
+ * quarantine in the index and working tree, even when Git already tracks them.
  */
 export function rollbackStore(dir, targetSha) {
-  const reset = spawnGitSync(targetSha ? ['reset', '--hard', targetSha] : ['reset', '--hard'], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
-  if (reset.error || reset.status !== 0) {
-    return { ok: false, stderr: reset.error ? reset.error.message : reset.stderr || `git reset exited ${reset.status}` };
+  if (targetSha && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(targetSha)) {
+    return { ok: false, stderr: 'invalid store checkpoint' };
   }
-  const clean = spawnGitSync(['clean', '-fd', ...STORE_IGNORE_ENTRIES.flatMap(rule => ['-e', rule])], { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() });
+  // Restore only transaction paths. Runtime files can be staged even if ignored.
+  const opts = { cwd: dir, encoding: 'utf8', env: gitMetadataEnvironment() };
+  const restore = spawnGitSync(['restore', `--source=${targetSha || 'HEAD'}`, '--staged', '--worktree', ...STORE_PATHS], opts);
+  if (restore.status !== 0) {
+    return { ok: false, stderr: restore.error?.message || restore.stderr || `git restore exited ${restore.status}` };
+  }
+  if (targetSha && currentHeadSha(dir) !== targetSha) {
+    const reset = spawnGitSync(['reset', '--soft', targetSha], opts);
+    if (reset.status !== 0) {
+      return { ok: false, stderr: reset.error?.message || reset.stderr || `git reset exited ${reset.status}` };
+    }
+  }
+  const clean = spawnGitSync(['clean', '-fd', ...STORE_IGNORE_ENTRIES.flatMap(rule => ['-e', rule])], opts);
   if (clean.error || clean.status !== 0) {
     return { ok: false, stderr: clean.error ? clean.error.message : clean.stderr || `git clean exited ${clean.status}` };
   }
-  // Exit codes alone are not proof: `git reset --hard <unreachable sha>` and a
-  // partially-applied clean can both leave content behind. Judge the POST
-  // STATE — the same discipline purgeEpisode already applies to its own
-  // completion check. `.lock`/`.quarantine` are gitignored (S2), so they never
-  // show up here as false dirt.
   const remaining = dirtyPaths(dir);
   if (remaining === null) return { ok: false, stderr: 'git status unreadable after rollback — cannot confirm the store is clean' };
   if (remaining.length) return { ok: false, stderr: `store still dirty after rollback: ${remaining.slice(0, 5).join(', ')}` };
@@ -1516,7 +1502,7 @@ function journalDirtySet(journal) {
 /**
  * Discard ONE residue path back to `targetSha` (or HEAD): restore it from that
  * commit when it exists there, remove it outright when it does not (a file the
- * dead writer created). Per-path rather than the whole-tree `git reset --hard`
+ * dead writer created). Per-path rather than a whole-store restore
  * so a path that was already dirty when the journal was written — a human's
  * unabsorbed hand edit, or a non-learning file absorb ignores — is never
  * touched by another path's recovery. The delete half goes through
@@ -1578,7 +1564,7 @@ function clearTxnJournal(dir, { token = null, force = false } = {}) {
  *     (assertNoSymlinkAncestors correctly refuses the whole subtree), so absorb
  *     would see a store-wide "the human deleted everything" and record a
  *     governance `retire` per learning;
- *   - recovery's `git reset --hard` would try to check paths back out THROUGH
+ *   - recovery's restore would try to check paths back out THROUGH
  *     the link;
  *   - `git add -A` would record the link itself as a `120000` blob, after which
  *     it is self-reviving.
@@ -1655,7 +1641,7 @@ function recoverInterruptedTransaction(dir, git, lockPath, token) {
     // thorough discard.
     //
     // A recorded checkpoint can be unreachable (a store rewritten under the
-    // dead writer's feet) — `git reset --hard <sha>` then fails and leaves the
+    // dead writer's feet) — restoring it fails and leaves the
     // residue in place. rollbackStore now REPORTS that (S4), so the fallback to
     // the plain "discard everything uncommitted" reset keys off the honest
     // result rather than re-reading the tree by hand.
@@ -1680,7 +1666,7 @@ function recoverInterruptedTransaction(dir, git, lockPath, token) {
 
 /**
  * Thrown by a withStoreTransaction `fn` to signal a failure that must NOT
- * trigger the standard rollback (git reset --hard + clean -fd). Reserved for
+ * trigger the standard rollback (restore and clean). Reserved for
  * exactly one situation today: absorbHandEdits' own sub-commit failed for a
  * REAL reason (see admin.mjs's absorbOrAbort) — at that point the working
  * tree holds a legitimate, uncommitted human edit that absorbHandEdits
@@ -1758,25 +1744,10 @@ export class StoreTransactionAbort extends Error {
  * commit, simply invoked from inside `fn` now instead of before the lock
  * existed).
  *
- * Rollback target — the checkpoint, not a dirty-content guess: a
- * `checkpointSha` is captured at entry (current HEAD, or null on a store
- * with no commits yet) and advances every time `fn` calls `recordCheckpoint`
- * after landing an intra-transaction commit of its own (absorbOrAbort calls
- * it after a successful absorb sub-commit; apply.mjs's recordContentFailure
- * calls it after a successful strike sub-commit — ANY intra-transaction
- * commit should). On failure, `git reset --hard <checkpointSha>` (or plain
- * `git reset --hard` when checkpointSha is null) discards everything AFTER
- * that point and nothing before it — this is what makes "lands on the
- * absorb commit, not before it" correct BY CONSTRUCTION rather than by
- * inspecting what's currently dirty: an EARLIER version of this guard tried
- * to protect dirty paths that "looked like" an absorbed hand edit, which
- * incorrectly protected a path a transaction's OWN legitimate mutation
- * re-dirtied AFTER an absorb commit already captured it (an in-place
- * human-teaching reteach rewriting the SAME file absorb had just committed),
- * leaving a failed mutation's content visible to readers with nothing
- * rolled back. Resetting to the actual last-known-good commit sha has no
- * such failure mode: the reteach's failed rewrite is simply everything after
- * `checkpointSha`, discarded regardless of which path it touched.
+ * A transaction begins at the current HEAD or a bounded byte snapshot if
+ * there is no commit yet. Each successful commitCheckpoint advances the
+ * rollback target. This preserves a human edit absorbed before a later
+ * operation fails, including when both writes touched the same learning.
  *
  * On `fn` returning normally: stage + commit whatever `fn` left uncommitted,
  * using `(result && result.commitMessage) || label` as the message. A real
@@ -1919,7 +1890,7 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
     // A FAILED REFRESH IS NOT "STRICTLY MORE CONSERVATIVE" — the comment that
     // used to stand here was simply wrong, and the wrongness was load-bearing.
     // Leaving the PREVIOUS journal in place leaves an OLDER checkpoint on
-    // disk, and `recoverInterruptedTransaction` resets `--hard` to exactly
+    // disk, and `recoverInterruptedTransaction` restores exactly
     // that sha: the sub-commit just landed — an absorbed HUMAN HAND EDIT, in
     // absorbOrAbort's case — is then destroyed by the next writer's recovery,
     // which is the one outcome the whole journal exists to prevent. The tree is
@@ -1960,14 +1931,13 @@ export function withStoreTransaction(workspace, { home, label, afterCommit } = {
 
   /**
    * Roll back to the checkpoint and REPORT whether it worked (S4). Returns true
-   * only when git actually reset+cleaned the tree AND this transaction still
+   * only when the store matches its checkpoint and this transaction still
    * holds its lock. A false return is not advisory — every caller must abort;
    * `fn` bodies use it via `rollbackToCheckpoint`, and the terminal paths below
    * carry it into `rolledBack`.
    */
   /**
-   * `toHead: true` discards only what is UNCOMMITTED (a plain
-   * `git reset --hard` + clean) instead of resetting to the checkpoint — the
+   * `toHead: true` discards only uncommitted changes and preserves intermediate commits. This is the
    * shape apply.mjs's `recordContentFailure` needs to undo its own failed
    * strike sub-commit attempt without unwinding to the checkpoint. It used to
    * call `rollbackStore` directly, which set no `rollbackFailed` latch and
