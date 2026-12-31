@@ -9,6 +9,7 @@ import { CONFIG_KEYS, CONFIG_SCHEMA, coerceValue, resolveConfig, setConfigValue 
 import { configResultOf } from '../lib/config-cmd.mjs';
 import { inspectResultOf } from '../lib/inspect-cmd.mjs';
 import { EXIT } from '../lib/style.mjs';
+import { hookCommandSource } from './helpers/cli.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binPath = path.join(packageRoot, 'bin', 'ae.mjs');
@@ -302,7 +303,11 @@ test('config and inspect positionals are not swallowed by boolean or value flags
 });
 
 test('ae config set ae.home persists global default home, refreshes installed hosts, and unset reverts it', t => {
-  const fakeHome = tempDir('ae-global-home-');
+  const fakeHome = fs.realpathSync.native(tempDir('ae-global-home-'));
+  function claudeStartCommand() {
+    const settings = JSON.parse(fs.readFileSync(path.join(fakeHome, '.claude', 'settings.json'), 'utf8'));
+    return hookCommandSource(settings.hooks.SessionStart[0].hooks[0].command);
+  }
   t.after(() => fs.rmSync(fakeHome, { recursive: true, force: true }));
   const env = {
     ...process.env,
@@ -385,8 +390,7 @@ test('ae config set ae.home persists global default home, refreshes installed ho
   assert.equal(hostSetupA.status, 0, hostSetupA.stdout + hostSetupA.stderr);
   assert.equal(JSON.parse(hostSetupA.stdout).roots.home, homeAReal);
 
-  const claudeSettingsA = fs.readFileSync(path.join(fakeHome, '.claude', 'settings.json'), 'utf8');
-  assert.match(claudeSettingsA, new RegExp(homeAReal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.ok(claudeStartCommand().includes(homeAReal));
 
   const repo = path.join(fakeHome, 'repo');
   fs.mkdirSync(repo);
@@ -417,11 +421,10 @@ test('ae config set ae.home persists global default home, refreshes installed ho
   const hookJsonB = JSON.parse(fs.readFileSync(path.join(fakeHome, '.copilot', 'hooks', 'hooks.json'), 'utf8'));
   assert.equal(hookJsonB.hooks.UserPromptSubmit[0].env.AE_HOME, homeB);
 
-  const claudeSettingsB = fs.readFileSync(path.join(fakeHome, '.claude', 'settings.json'), 'utf8');
-  assert.match(claudeSettingsB, new RegExp(homeB.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.ok(claudeStartCommand().includes(homeB));
 
   const claudeSkillB = fs.readFileSync(path.join(fakeHome, '.claude', 'skills', 'engineer', 'SKILL.md'), 'utf8');
-  assert.match(claudeSkillB, new RegExp(homeB.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.ok(claudeSkillB.includes(homeB.replaceAll('\\', '/')));
 
   const hostStatusB = runCli(['host', 'status', '--host', 'claude-code', '--json']);
   assert.equal(hostStatusB.status, 0, hostStatusB.stdout + hostStatusB.stderr);

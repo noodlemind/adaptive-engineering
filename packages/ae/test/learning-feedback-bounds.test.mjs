@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { consolidateCandidates, consolidateStatus } from '../lib/knowledge/consolidate.mjs';
 import { ensureStore, writeFeedbackConfig } from '../lib/knowledge/store.mjs';
@@ -127,7 +126,7 @@ test('exposure carries the delivered layer\'s version when a protected golden an
 
 test('concurrent orientations for one plan do not lose exposure updates', async t => {
   const c = seeded(t);
-  const module = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../lib/learning-feedback.mjs');
+  const module = new URL('../lib/learning-feedback.mjs', import.meta.url).href;
   const script = `const { recordExposure } = await import(${JSON.stringify(module)});
 const [ws, home, plan, prefix] = process.argv.slice(1);
 for (let i = 0; i < 25; i++) recordExposure({ recordRoot: ws, workspace: ws, home, planPath: plan, delivered: [{ id: prefix + '/item-' + String(i).padStart(2, '0') }] });`;

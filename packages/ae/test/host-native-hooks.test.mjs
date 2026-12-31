@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { nativeHookConfig } from '../lib/hosts/native-hook.mjs';
+import { hookCommandSource } from './helpers/cli.mjs';
 import { gitExecutable } from '../corpus/hooks/lib/git-executable.mjs';
 import { configureDiscovery, discoveryPolicy } from '../lib/capability-catalog.mjs';
 import { decisionPolicyFromDiscovery, prepareDecision, observeDecisionInvocation, recordDecision } from '../lib/decision-agent.mjs';
@@ -89,13 +90,10 @@ test('a native judgment approval cannot override a later lifecycle denial', t =>
 test('native hook configuration uses each host dialect and preserves selected roots', t => {
   const { configHome, skillsHome, home } = fixture(t);
   const roots = { configHome, skillsHome, home, packageRoot };
-  const commandSource = command => process.platform === 'win32'
-    ? Buffer.from(command.match(/-EncodedCommand ([A-Za-z0-9+/=]+)$/)[1], 'base64').toString('utf16le')
-    : command;
   for (const host of ['claude-code', 'codex']) {
     const result = nativeHookConfig({ host, ...roots });
     assert.equal(result.path, host === 'codex' ? 'hooks.json' : 'settings.json');
-    const source = commandSource(result.value.hooks.PreToolUse[0].hooks[0].command);
+    const source = hookCommandSource(result.value.hooks.PreToolUse[0].hooks[0].command);
     assert.ok(source.includes('--skills-home'));
     assert.ok(source.includes('--ae-home'));
     for (const root of [configHome, skillsHome, home]) assert.ok(source.includes(root));
@@ -106,7 +104,7 @@ test('native hook configuration uses each host dialect and preserves selected ro
   assert.equal(cursor.value.version, 1);
   assert.equal(cursor.value.hooks.preToolUse[0].failClosed, true);
   assert.equal(cursor.value.hooks.preToolUse[0].hooks, undefined);
-  assert.ok(commandSource(cursor.value.hooks.stop[0].command).includes('--event'));
+  assert.ok(hookCommandSource(cursor.value.hooks.stop[0].command).includes('--event'));
   assert.throws(() => nativeHookConfig({ host: 'unknown', ...roots }), /Unsupported native host/);
 });
 

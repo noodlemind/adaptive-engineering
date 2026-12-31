@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { approveProject } from '../lib/trust.mjs';
+import { resolveShell } from '../lib/exec-policy.mjs';
 import { applyOps } from '../lib/knowledge/apply.mjs';
 import { storeDir, ensureStore } from '../lib/knowledge/store.mjs';
 import { checkoutRuntimeDir } from '../lib/project-layout.mjs';
@@ -482,7 +483,7 @@ test('a script piping into --evidence-quote - under ae bash or ae exec is journa
   const homes = ['--workspace', f.ws, '--harness-home', f.home, '--copilot-home', f.copilot];
   const bash = ae('bash', ...homes, '--', inner('via bash', '"-"'));
   assert.equal(bash.status, 0, bash.stdout + bash.stderr);
-  const exec = ae('exec', ...homes, '--', '/bin/sh', '-c', inner('via exec', "'-'"));
+  const exec = ae('exec', ...homes, '--', ...resolveShell().argv, inner('via exec', "'-'"));
   assert.equal(exec.status, 0, exec.stdout + exec.stderr);
   const json = ae('bash', ...homes, '--json', '--', inner('via bash json', '-'));
   assert.equal(json.status, 0, json.stdout + json.stderr);

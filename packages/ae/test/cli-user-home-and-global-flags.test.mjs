@@ -197,7 +197,7 @@ test('applyHarnessHomeFlag skips valued-flag arguments and missing-value errors 
 });
 
 test('symlinked ancestor directories (e.g. macOS OneDrive) work for --ae-home and AE_HOME while symlinked leaf is still refused', t => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-symlink-ancestor-')));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-symlink-ancestor-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const env = makeIsolatedEnv(root);
   const cloudTarget = path.join(root, 'Library', 'CloudStorage', 'OneDrive-EnterpriseName');
